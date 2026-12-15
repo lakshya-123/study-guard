@@ -253,9 +253,13 @@ jobs:
           Start-Sleep -Seconds 1200
           '@
           Set-Content "$env:RUNNER_TEMP\hold.ps1" $script
-          $holder = Start-Process pwsh -ArgumentList '-NoProfile', '-File', "$env:RUNNER_TEMP\hold.ps1" -PassThru -WindowStyle Hidden
-          foreach ($i in 1..20) { if (Test-Path "$env:RUNNER_TEMP\handle-held.txt") { break }; Start-Sleep -Seconds 1 }
-          if (-not (Test-Path "$env:RUNNER_TEMP\handle-held.txt")) { throw 'could not hold the service open' }
+          $holder = Start-Process pwsh -ArgumentList '-NoProfile', '-File', "$env:RUNNER_TEMP\hold.ps1" -PassThru -WindowStyle Hidden -RedirectStandardOutput "$env:RUNNER_TEMP\hold-out.txt" -RedirectStandardError "$env:RUNNER_TEMP\hold-err.txt"
+          foreach ($i in 1..90) { if ((Test-Path "$env:RUNNER_TEMP\handle-held.txt") -or $holder.HasExited) { break }; Start-Sleep -Seconds 1 }
+          if (-not (Test-Path "$env:RUNNER_TEMP\handle-held.txt")) {
+            Get-Content "$env:RUNNER_TEMP\hold-out.txt", "$env:RUNNER_TEMP\hold-err.txt" -ErrorAction SilentlyContinue
+            Get-Content "$env:RUNNER_TEMP\hold.ps1"
+            throw "could not hold the service open (holder exited: $($holder.HasExited), code $($holder.ExitCode))"
+          }
           "HOLDER=$($holder.Id)" | Out-File -Append $env:GITHUB_ENV
       - name: Install this build over it
         shell: pwsh
