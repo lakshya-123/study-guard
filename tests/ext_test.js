@@ -667,6 +667,17 @@ async function test(name, fn) {
     assert.ok(/10 min of off-task|18 min of off-task/.test(x.chip.getAttribute("aria-label")) || /Study Guard:/.test(x.chip.getAttribute("aria-label")));
   });
 
+  await test("an open pill also moves out of the way the first time the pointer reaches it", async () => {
+    const p = contentPage();
+    p.strip("x", PILL);
+    p.bar().fire("pointerenter");
+    assert.ok(/\blow\b/.test(p.bar().className), "moved to the bottom corner");
+    assert.strictEqual(p.parts().text.textContent, "18 min left", "still open there");
+    p.bar().fire("pointerleave");
+    p.bar().fire("pointerenter");
+    assert.ok(/\blow\b/.test(p.bar().className), "doesn't jump back");
+  });
+
   await test("pill hides Study / Not study where marking isn't offered (#11)", async () => {
     const p = contentPage();
     p.strip("x", Object.assign({}, PILL, { canStudy: false }));

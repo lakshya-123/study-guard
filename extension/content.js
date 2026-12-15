@@ -167,11 +167,12 @@ button:disabled{opacity:.55;cursor:default}
     not.addEventListener("click", (e) => markClick(e, false));
     chip.addEventListener("click", (e) => { if (e && e.isTrusted === false) return; setExpanded(!expanded, true); });
     pill.addEventListener("pointerenter", () => {
+      // The first time the pointer reaches it, the pill gets out of the way of whatever is under it (a
+      // site's sign-in button, say) by moving to the bottom corner. Followed there, it stays and opens.
+      if (!dodged) { dodged = true; render(); return; }
       hovering = true;
       clearTimeout(collapseTimer);
-      if (expanded) return;
-      // A collapsed pill gets out of the way of whatever is under it; followed to its new corner, it opens.
-      if (!dodged) { dodged = true; render(); } else setExpanded(true, true);
+      if (!expanded) setExpanded(true, true);
     });
     pill.addEventListener("pointerleave", () => { hovering = false; if (expanded) collapseLater(3000); });
     pill.addEventListener("focusin", () => clearTimeout(collapseTimer));
