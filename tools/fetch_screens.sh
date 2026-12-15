@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Downloads the "screens" artifact of a Screenshots run and unzips it into /home/claude/screens/<run-id>/.
+# Downloads the pictures of a Screenshots run and unzips them into /home/claude/screens/<run-id>/.
 #   tools/fetch_screens.sh <run-id> [destination-root]
-# Uses only `gh api` (the repository comes from this checkout's origin remote, or $SG_REPO as owner/name).
+# Uses only `gh api`: first the run's "screens" artifact, then (if that download is refused) the zip that
+# the workflow also pushes to the branch screens-results. Repository: this checkout's origin, or $SG_REPO.
 set -euo pipefail
 run="${1:?usage: tools/fetch_screens.sh <run-id> [destination-root]}"
 root="${2:-/home/claude/screens}"
@@ -11,13 +12,30 @@ if [ -z "$repo" ]; then
   url="$(git -C "$(dirname "$0")/.." remote get-url origin)"
   repo="$(sed -E 's#^(https://github\.com/|git@github\.com:)##; s#\.git$##' <<<"$url")"
 fi
-id="$(gh api "repos/$repo/actions/runs/$run/artifacts" --jq '.artifacts[] | select(.name == "screens" and .expired == false) | .id' | head -n1)"
-if [ -z "$id" ]; then echo "run $run has no (unexpired) artifact named screens" >&2; exit 1; fi
 dest="$root/$run"
 mkdir -p "$dest"
 zip="$(mktemp --suffix=.zip)"
 trap 'rm -f "$zip"' EXIT
-gh api -H "Accept: application/vnd.github+json" "repos/$repo/actions/artifacts/$id/zip" > "$zip"
+got=""
+# 1. The run's artifact. (Its download is a redirect to Azure storage, which some networks can't reach.)
+# Set SG_SKIP_ARTIFACT=1 where that storage is known to be out of reach.
+id=""
+[ -n "${SG_SKIP_ARTIFACT:-}" ] || id="$(gh api "repos/$repo/actions/runs/$run/artifacts" --jq '.artifacts[] | select(.name == "screens" and .expired == false) | .id' | head -n1 || true)"
+if [ -n "$id" ] && gh api -H "Accept: application/vnd.github+json" "repos/$repo/actions/artifacts/$id/zip" > "$zip" 2>/dev/null && unzip -tq "$zip" >/dev/null 2>&1; then
+  got="artifact $id"
+fi
+# 2. The same zip on the branch screens-results (only the newest run is kept there), through the git blobs API.
+if [ -z "$got" ]; then
+  sha="$(gh api "repos/$repo/git/trees/screens-results" --jq ".tree[] | select(.path == \"$run.zip\") | .sha" 2>/dev/null || true)"
+  if [ -z "$sha" ]; then
+    latest="$(gh api "repos/$repo/git/trees/screens-results" --jq '.tree[] | select(.path | endswith(".zip")) | .path' 2>/dev/null || true)"
+    echo "run $run: no artifact this machine can download, and screens-results holds ${latest:-nothing} rather than $run.zip" >&2
+    exit 1
+  fi
+  gh api -H "Accept: application/vnd.github.raw" "repos/$repo/git/blobs/$sha" > "$zip"
+  got="screens-results blob $sha"
+fi
+echo "downloaded from $got ($(stat -c %s "$zip") bytes)"
 unzip -o -q "$zip" -d "$dest"
 n="$(find "$dest" -name '*.png' | wc -l)"
 echo "$n screenshots in $dest"

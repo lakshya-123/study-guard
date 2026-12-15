@@ -34,6 +34,9 @@ public static class Shot {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+  [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+  [DllImport("gdi32.dll", SetLastError=true)] static extern bool BitBlt(IntPtr d, int x, int y, int w, int h, IntPtr s, int sx, int sy, int op);
   [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
   public struct DEVMODE {
     [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string dmDeviceName;
@@ -57,8 +60,15 @@ public static class Shot {
   public static void Save(Rectangle r, string path) {
     r.Intersect(Screen());
     if (r.Width <= 0 || r.Height <= 0) throw new Exception("nothing on the screen there");
-    using (var b = new Bitmap(r.Width, r.Height)) {
-      using (var g = Graphics.FromImage(b)) g.CopyFromScreen(r.X, r.Y, 0, 0, r.Size, CopyPixelOperation.SourceCopy | CopyPixelOperation.CaptureBlt);
+    // BitBlt with CAPTUREBLT, so layered (see-through) windows such as the overlays are in the picture.
+    // (Graphics.CopyFromScreen refuses SourceCopy|CaptureBlt on .NET Framework.)
+    using (var b = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppRgb)) {
+      using (var g = Graphics.FromImage(b)) {
+        IntPtr dst = g.GetHdc(); IntPtr src = GetDC(IntPtr.Zero);
+        try {
+          if (!BitBlt(dst, 0, 0, r.Width, r.Height, src, r.X, r.Y, 0x00CC0020 | 0x40000000)) throw new Exception("BitBlt failed " + Marshal.GetLastWin32Error());
+        } finally { ReleaseDC(IntPtr.Zero, src); g.ReleaseHdc(dst); }
+      }
       b.Save(path, ImageFormat.Png);
     }
   }
@@ -137,27 +147,46 @@ function WaitJobs($max) {
     if (((Get-Date) - $old.Started).TotalSeconds -gt 60) {
       try { $old.P.Kill() } catch {}
       $jobs.Remove($old) | Out-Null
-      Fail $old.Name 'Chrome took over 60 s'
+      if ($old.Tries -lt 3) { Say "retrying $($old.Name): took over 60 s"; $retry.Add($old) } else { Fail $old.Name 'Chrome took over 60 s, 3 tries' }
       continue
     }
     Start-Sleep -Milliseconds 150
   }
 }
+$retry = New-Object System.Collections.Generic.List[object]
 function CheckJob($j) {
   $f = Join-Path $Out $j.Name
-  if (-not (Test-Path $f)) { Fail $j.Name "no picture (Chrome exit code $($j.P.ExitCode))"; return }
-  $len = (Get-Item $f).Length
-  if ($len -lt 3000) { Fail $j.Name "picture only $len bytes" }
+  $why = ''
+  if (-not (Test-Path $f)) { $why = "no picture (Chrome exit code $($j.P.ExitCode))" }
+  elseif ((Get-Item $f).Length -lt 3000) { $why = "picture only $((Get-Item $f).Length) bytes" }
+  if ($why) {
+    $logf = Join-Path $j.Profile 'chrome_debug.log'
+    if (Test-Path $logf) {
+      $tail = Get-Content $logf -Tail 6 -ErrorAction SilentlyContinue | Where-Object { $_ -match 'ERROR|FATAL|screenshot' }
+      if ($tail) { Add-Content -Path $logFile -Value ("   chrome log, $($j.Name): " + ($tail -join ' / ')) }
+    }
+    if ($j.Tries -lt 3) { Say "retrying $($j.Name): $why"; $retry.Add($j) } else { Fail $j.Name "$why, 3 tries" }
+  }
   Remove-Item -Recurse -Force $j.Profile -ErrorAction SilentlyContinue
 }
-function Headless($name, $url, $w, $h, $extra) {
+function Headless($name, $url, $w, $h, $extra, $tries = 0) {
   WaitJobs ($Parallel - 1)
   $prof = Join-Path $env:RUNNER_TEMP ('hp-' + [guid]::NewGuid().ToString('n'))
   $file = Join-Path $Out $name
+  Remove-Item $file -ErrorAction SilentlyContinue
   $a = @('--headless=new', "--user-data-dir=`"$prof`"", '--no-first-run', '--no-default-browser-check', '--disable-gpu',
+    '--enable-logging', '--log-level=1',
     '--hide-scrollbars', '--disable-extensions', "--window-size=$w,$h", '--virtual-time-budget=7000', "--screenshot=`"$file`"") + $extra + @("`"$url`"")
   $p = Start-Process -FilePath $Chrome -ArgumentList $a -PassThru -WindowStyle Hidden
-  $jobs.Add([pscustomobject]@{ P = $p; Name = $name; Profile = $prof; Started = Get-Date })
+  $jobs.Add([pscustomobject]@{ P = $p; Name = $name; Profile = $prof; Started = Get-Date; Url = $url; W = $w; H = $h; X = $extra; Tries = $tries + 1 })
+}
+# Waits for every headless picture, taking again (one at a time) those that came out missing.
+function FinishHeadless {
+  WaitJobs 0
+  while ($retry.Count -gt 0) {
+    $again = @($retry); $retry.Clear()
+    foreach ($j in $again) { Headless $j.Name $j.Url $j.W $j.H $j.X $j.Tries; WaitJobs 0 }
+  }
 }
 $sizes = @(
   @{ n = '1366'; w = 1366; h = 768; x = @() },
@@ -243,7 +272,7 @@ foreach ($scen in $names) {
       Headless "$scen`__$r`__$($sz.n).png" "$base/#$hash" $sz.w $sz.h $sz.x
     }
   }
-  WaitJobs 0
+  FinishHeadless
 
   # The desktop and the tray as this scenario leaves them.
   Desktop "$scen`__desktop__screen.png"

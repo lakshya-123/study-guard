@@ -175,3 +175,37 @@ jobs:
           name: screens
           path: screens/
           retention-days: 7
+
+  # The pictures again, as one zip on the branch screens-results (only the newest run is kept there),
+  # for machines that can reach github.com but not the artifact storage. tools/fetch_screens.sh uses it.
+  publish:
+    needs: screens
+    if: always() && needs.screens.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: screens
+          path: screens
+      - name: Push the zip to screens-results
+        env:
+          RUN_ID: ${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir pub && cd pub
+          (cd ../screens && zip -q -r -X "../pub/$RUN_ID.zip" .)
+          printf '%s\n' "$RUN_ID" > latest.txt
+          printf 'Screenshots of run %s (commit %s). Taken by .github/workflows/screens.yml; fetch with tools/fetch_screens.sh.\n' "$RUN_ID" "$SHA" > README.md
+          ls -la
+          git init -q -b screens-results
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Screenshots of run $RUN_ID ($SHA)"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${REPO}.git" screens-results:screens-results
