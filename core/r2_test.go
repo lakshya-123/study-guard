@@ -179,3 +179,80 @@ func TestWeekBarsStudyOnly(t *testing.T) {
 		t.Fatal("goal met with 61 minutes")
 	}
 }
+
+// #11: "This is study" is never offered for a site an off-task rule covers.
+func TestCanMarkStudyFlags(t *testing.T) {
+	s := newSim(t, day2, true)
+	s.chrome("https://www.youtube.com/watch?v=x", "Funny video")
+	s.tabs = append(s.tabs, Tab{ID: 2, WindowID: 1, URL: "https://example.com/page", Title: "Example"},
+		Tab{ID: 3, WindowID: 1, URL: "https://claude.ai/artifact/abc", Title: "Notes"})
+	s.run(31 * time.Minute)
+	byID := map[int]TabDecision{}
+	for _, d := range s.dec {
+		byID[d.ID] = d
+	}
+	if byID[1].CanMarkStudy || !byID[2].CanMarkStudy || byID[3].CanMarkStudy {
+		t.Fatalf("tab flags: youtube %v example %v claude artifact %v", byID[1].CanMarkStudy, byID[2].CanMarkStudy, byID[3].CanMarkStudy)
+	}
+	if bi := s.e.BlockInfoFor(s.wall, "www.youtube.com"); bi.Reason != "limit" || bi.CanMarkStudy {
+		t.Fatalf("block info for youtube: %+v", bi)
+	}
+	if bi := s.e.BlockInfoFor(s.wall, "https://example.com/x"); !bi.CanMarkStudy {
+		t.Fatalf("block info for example.com: %+v", bi)
+	}
+	if bi := s.e.BlockInfoFor(s.wall, ""); bi.CanMarkStudy {
+		t.Fatal("canMarkStudy with no site")
+	}
+	s.app("vlc.exe", "movie")
+	s.run(10 * time.Second)
+	s.chrome("https://example.com/page", "Example")
+	s.run(10 * time.Second)
+	rows := s.e.DayReview()
+	got := map[string]bool{}
+	for _, r := range rows {
+		got[r.Name] = r.CanMarkStudy
+	}
+	if got["youtube.com"] || !got["example.com"] {
+		t.Fatalf("review rows: %+v", rows)
+	}
+	sn := s.e.Snap(s.mono)
+	has := map[string]bool{}
+	for _, x := range sn.NoStudyMark {
+		has[x] = true
+	}
+	if !has["youtube.com"] || has["example.com"] {
+		t.Fatalf("noStudyMark: %v", sn.NoStudyMark)
+	}
+	if s.e.MarkSite("youtube.com", true, s.wall) == nil {
+		t.Fatal("youtube marked as study")
+	}
+}
+
+// The strip's pass text uses whole minutes and the clock, never "4:59".
+func TestPassStripText(t *testing.T) {
+	s := newSim(t, day2, true)
+	s.chrome("https://www.youtube.com/watch?v=x", "Funny video")
+	s.run(31 * time.Minute)
+	s.e.RequestPass()
+	s.run(61 * time.Second)
+	if _, err := s.e.ConfirmPass(s.e.PassSentence()); err != nil {
+		t.Fatal(err)
+	}
+	s.run(30 * time.Second)
+	ends := clockAt(s.e.S.PassUntil, ist)
+	if got, want := s.dec[0].Text, "Pass: 4 min left, ends "+ends; got != want {
+		t.Fatalf("strip %q, want %q", got, want)
+	}
+}
+
+// Shared rule 1: "left" = floor(limit) - floor(used) in every text, like offLeftMin.
+func TestStripLeftUsesSameRule(t *testing.T) {
+	s := newSim(t, day2, true)
+	s.chrome("https://www.youtube.com/watch?v=x", "Funny video")
+	s.run(12*time.Minute + 30*time.Second)
+	sn := s.e.Snap(s.mono)
+	want := "Off-task: 18 min left today"
+	if s.dec[0].Text != want || sn.OffLeftMin != 18 {
+		t.Fatalf("strip %q (want %q), offLeftMin %d", s.dec[0].Text, want, sn.OffLeftMin)
+	}
+}

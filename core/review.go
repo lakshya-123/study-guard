@@ -223,11 +223,17 @@ type BlockInfo struct {
 	Reason   string `json:"reason"`   // limit, focus, night, or other (nothing is blocked right now)
 	EndsText string `json:"endsText"` // "until 4:00 AM", "until the focus block ends at 3:30 PM", ...
 	BackURL  string `json:"backUrl"`  // the last study page seen in Chrome, or ""
+	// CanMarkStudy: offer "This is study" for the blocked site (false for anything an off-task rule
+	// covers, anything already counted as study, or when no site was named).
+	CanMarkStudy bool `json:"canMarkStudy"`
 }
 
 // BlockInfo describes the block in force. It goes by Study Guard's own trusted time once it has ticked;
 // now is used only before the first tick.
-func (e *Engine) BlockInfo(now time.Time) BlockInfo {
+func (e *Engine) BlockInfo(now time.Time) BlockInfo { return e.BlockInfoFor(now, "") }
+
+// BlockInfoFor is BlockInfo for one blocked site (a host or URL; "" for none), with CanMarkStudy for it.
+func (e *Engine) BlockInfoFor(now time.Time, site string) BlockInfo {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.have {
@@ -235,7 +241,7 @@ func (e *Engine) BlockInfo(now time.Time) BlockInfo {
 	}
 	s := e.set()
 	z := e.zone()
-	bi := BlockInfo{Reason: "other", BackURL: e.S.LastStudyURL}
+	bi := BlockInfo{Reason: "other", BackURL: e.S.LastStudyURL, CanMarkStudy: site != "" && e.canMarkStudy(site)}
 	on, why := e.blocking(now)
 	if !on {
 		return bi
@@ -263,6 +269,8 @@ type ReviewRow struct {
 	Bucket  Bucket `json:"bucket"`
 	Seconds int64  `json:"seconds"`
 	Marked  bool   `json:"marked,omitempty"` // marked "This is study" today
+	// CanMarkStudy: offer "This is study" on this row (false for off-task-list items and study).
+	CanMarkStudy bool `json:"canMarkStudy"`
 }
 
 // DayReview lists today's top 15 apps and sites by time, study, essential and off-task alike, so each can
@@ -284,7 +292,7 @@ func (e *Engine) DayReview() []ReviewRow {
 		if kind != ItemSite && kind != ItemApp {
 			continue
 		}
-		rows = append(rows, ReviewRow{Name: name, Kind: kind, Bucket: b, Seconds: ms / 1000, Marked: marked[name]})
+		rows = append(rows, ReviewRow{Name: name, Kind: kind, Bucket: b, Seconds: ms / 1000, Marked: marked[name], CanMarkStudy: e.canMarkStudy(name)})
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].Seconds != rows[j].Seconds {

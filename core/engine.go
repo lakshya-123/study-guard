@@ -111,6 +111,9 @@ type TabDecision struct {
 	Cat     Category `json:"cat"`
 	Subject string   `json:"subject,omitempty"`
 	Reason  string   `json:"reason,omitempty"`
+	// CanMarkStudy: offer "This is study" for this tab's site (false for off-task-list sites, study, and
+	// pages that aren't web sites).
+	CanMarkStudy bool `json:"canMarkStudy"`
 }
 
 // Archive keeps finished days.
@@ -857,6 +860,9 @@ func (e *Engine) Browser(rep BrowserReport, mono time.Duration) []TabDecision {
 	for _, t := range rep.Tabs {
 		v := e.cls.ClassifyURL(t.URL, t.Title)
 		d := TabDecision{ID: t.ID, Do: "ok", Cat: v.Cat, Subject: v.Subject}
+		if v.Kind == ItemSite && v.Name != "" && !t.Incognito {
+			d.CanMarkStudy = e.canMarkStudy(v.Name)
+		}
 		off := v.Cat == CatOffTask || e.overCap(v) || t.Incognito
 		if off {
 			d.Cat = CatOffTask
@@ -871,24 +877,16 @@ func (e *Engine) Browser(rep BrowserReport, mono time.Duration) []TabDecision {
 			case e.watchOnly():
 				d.Do, d.Text = "strip", fmt.Sprintf("Off-task (watch-only today). %s used of %d min", fmtMin(e.S.Day.OffUsedMs()), e.effLimitMin())
 			case e.passActive(now):
-				d.Do, d.Text = "strip", fmt.Sprintf("Pass: %s left", fmtDurShort(e.S.PassUntil.Sub(now)))
+				d.Do, d.Text = "strip", fmt.Sprintf("Pass: %s left, ends %s", FmtMin(e.S.PassUntil.Sub(now).Milliseconds()), clockAt(e.S.PassUntil, e.zone()))
 			case s.Mode == ModeRemind && left <= 0:
 				d.Do, d.Text = "strip", fmt.Sprintf("Past your off-task limit: %s used", fmtMin(e.S.Day.OffUsedMs()))
 			default:
-				if left < 0 {
-					left = 0
-				}
-				d.Do, d.Text = "strip", fmt.Sprintf("Off-task: %s left today", fmtMin(left))
+				d.Do, d.Text = "strip", fmt.Sprintf("Off-task: %s left today", FmtMin(int64(LeftMin(e.effLimitMin(), e.S.Day.OffUsedMs()))*60000))
 			}
 		}
 		out = append(out, d)
 	}
 	return out
-}
-
-func fmtDurShort(d time.Duration) string {
-	d = d.Round(time.Second)
-	return fmt.Sprintf("%d:%02d", int(d.Minutes()), int(d.Seconds())%60)
 }
 
 func blockText(why string) string {
