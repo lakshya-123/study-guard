@@ -8,3 +8,9 @@ h1{font-size:30px;line-height:1.2;margin:8px 0 14px}
 .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:22px}
 button,.btn{font:inherit;font-weight:600;border:1px solid #343b42;background:#1d2125;color:#eef1f3;border-radius:7px;padding:9px 16px;cursor:pointer;text-decoration:none}
 .primary{background:#eef1f3;color:#0d0f11;border-color:#eef1f3}
+.ends{color:#eef1f3;font-size:17px;margin:14px 0 0}
+.mark{margin-top:30px;padding-top:16px;border-top:1px solid #23292e}
+.mark .muted{margin:0}
+.row.tight{margin-top:10px}
+button:disabled{opacity:.55;cursor:default}
+#marknote:empty{display:none}
