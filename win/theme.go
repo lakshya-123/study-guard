@@ -1,0 +1,289 @@
+package win
+
+// This file has no build tag so the tokens and colour rules are tested on any OS.
+//
+// The dark token set from the design system (ui-round1-visual.md, "Design direction"). Study Guard's own
+// windows always use the dark set, whatever the Windows theme. Values are copied exactly from the token
+// table so the native windows match the web pages and the extension.
+
+// Color is an sRGB colour.
+type Color struct{ R, G, B uint8 }
+
+// Hex makes a Color from 0xRRGGBB.
+func Hex(v uint32) Color { return Color{uint8(v >> 16), uint8(v >> 8), uint8(v)} }
+
+// Dark colour tokens.
+var (
+	ColBg        = Hex(0x0F1215) // bg
+	ColSurface   = Hex(0x171B1F) // surface (cards)
+	ColSurface2  = Hex(0x1E2327) // surface-2 (track, input, secondary button)
+	ColBorder    = Hex(0x272D33) // border (cards)
+	ColCtlBorder = Hex(0x2F363D) // 1px border of secondary buttons and the text box (native section)
+	ColText      = Hex(0xE8EAED) // text
+	ColText2     = Hex(0xA6AEB6) // text-2
+	ColText3     = Hex(0x78818A) // text-3
+	ColAccent    = Hex(0x7C9BFF) // accent: focus blocks, primary buttons, focus ring
+	ColOnAccent  = Hex(0x0F1215) // text on a primary button
+	ColStudyBar  = Hex(0x2FB36E) // study bar: offline study
+	ColStudyText = Hex(0x4ADE80) // study text
+	ColOffBar    = Hex(0xF2564B) // off-task bar: blocked (red only when blocked or over)
+	ColOffText   = Hex(0xFF8A80) // off-task text
+	ColWarnBar   = Hex(0xF5A524) // warn bar: away, near the limit, a pass running, uninstall
+	ColWarnText  = Hex(0xFBBF5A) // warn text
+)
+
+// Window states: what a window is about. The 4px bar at the top of the card says it by colour.
+const (
+	StateBlock   = "block"   // off-task things are blocked: red
+	StateFocus   = "focus"   // a focus block: indigo accent
+	StateOffline = "offline" // offline study: green
+	StateAway    = "away"    // "were you studying while away?": amber
+	StateWarn    = "warn"    // near the limit, a pass, the uninstall check: amber
+)
+
+// StateColor is the bar colour of a window state. Red is used for blocked and nothing else; an unknown
+// state gets a calm grey, never red.
+func StateColor(state string) Color {
+	switch state {
+	case StateBlock:
+		return ColOffBar
+	case StateFocus:
+		return ColAccent
+	case StateOffline:
+		return ColStudyBar
+	case StateAway, StateWarn:
+		return ColWarnBar
+	}
+	return ColCtlBorder
+}
+
+// Tones of a number in a window (Stat.Tone).
+const (
+	ToneText   = ""
+	ToneStudy  = "study"
+	ToneAccent = "accent"
+	ToneWarn   = "warn"
+	ToneBlock  = "block"
+	ToneMuted  = "muted"
+)
+
+// ToneColor is the text colour of a number by its tone.
+func ToneColor(tone string) Color {
+	switch tone {
+	case ToneStudy:
+		return ColStudyText
+	case ToneAccent:
+		return ColAccent
+	case ToneWarn:
+		return ColWarnText
+	case ToneBlock:
+		return ColOffText
+	case ToneMuted:
+		return ColText2
+	}
+	return ColText
+}
+
+// Button styles (Window.Styles). A window has at most one primary button.
+const (
+	StylePrimary   = "primary"   // accent fill: the one thing to do
+	StyleSecondary = "secondary" // surface-2 fill, 1px border
+	StyleQuiet     = "quiet"     // accent text, no fill (a text button)
+	StyleDanger    = "danger"    // off-task outline: a destructive choice
+)
+
+// Font roles, each a size/weight/line height from the type tokens (in 96-DPI pixels).
+type FontRole int
+
+const (
+	FontTitle     FontRole = iota // window title: Segoe UI Variable Display Semibold 24
+	FontTitleFull                 // full-screen title: Display Semibold 36
+	FontStat                      // a key number: Display Semibold 40 (stat token), tabular digits
+	FontMeta                      // a number's label: 13 (meta token)
+	FontBody                      // body: 15 (body token)
+	FontEmph                      // the sentence to type: 15 semibold
+	FontButton                    // button: 14 semibold (label token)
+	FontEdit                      // the text box: 15
+	fontRoles
+)
+
+// FontSpec is one font role.
+type FontSpec struct {
+	Size, Weight, Line int32 // pixels at 96 DPI; Line is the line height
+	Display            bool  // Segoe UI Variable Display (titles, numbers) instead of ...Text
+	Tabular            bool  // digits drawn in equal-width cells so a running clock doesn't jiggle
+}
+
+// Fonts are the font roles' specs.
+var Fonts = [fontRoles]FontSpec{
+	FontTitle:     {Size: 24, Weight: 600, Line: 30, Display: true},
+	FontTitleFull: {Size: 36, Weight: 600, Line: 44, Display: true},
+	FontStat:      {Size: 40, Weight: 600, Line: 44, Display: true, Tabular: true},
+	FontMeta:      {Size: 13, Weight: 400, Line: 18},
+	FontBody:      {Size: 15, Weight: 400, Line: 22},
+	FontEmph:      {Size: 15, Weight: 600, Line: 22},
+	FontButton:    {Size: 14, Weight: 600, Line: 20},
+	FontEdit:      {Size: 15, Weight: 400, Line: 22},
+}
+
+// Face names, best first. CreateFont falls back silently to another face, so the Windows side checks the
+// face it got and uses the fallback when Segoe UI Variable isn't there (Windows 10).
+const (
+	FaceDisplay  = "Segoe UI Variable Display"
+	FaceText     = "Segoe UI Variable Text"
+	FaceFallback = "Segoe UI"
+)
+
+// Spacing and sizes, in 96-DPI pixels.
+const (
+	spBar        = 4   // the state bar at the top of the card
+	spPad        = 24  // card padding
+	spGap        = 16  // between blocks
+	spPara       = 12  // between paragraphs of the body
+	spAboveBtns  = 24  // above the buttons
+	spBtnH       = 40  // button height
+	spBtnPadX    = 20  // text to button edge
+	spBtnMinW    = 96  // narrowest button
+	spBtnGap     = 12  // between buttons
+	spRing       = 4   // room around a button for its focus ring (2px gap + 2px ring)
+	spRadiusBtn  = 8   // button corners
+	spRadiusCard = 12  // card corners
+	spEditH      = 40  // the text box
+	spEditPadX   = 12  // text box padding
+	spStatLabel  = 4   // between a number's label and the number
+	spDialogW    = 520 // a dialog's client width
+	spCardW      = 560 // the full-screen card's width
+	spScreenEdge = 24  // least room between a card and the screen edge
+)
+
+// Lighten moves a colour's HSL lightness by d (0.08 = 8 percentage points; negative darkens). Hover is
+// +8%, pressed is -6%.
+func Lighten(c Color, d float64) Color {
+	h, s, l := toHSL(c)
+	l += d
+	if l > 1 {
+		l = 1
+	}
+	if l < 0 {
+		l = 0
+	}
+	return fromHSL(h, s, l)
+}
+
+func toHSL(c Color) (h, s, l float64) {
+	r, g, b := float64(c.R)/255, float64(c.G)/255, float64(c.B)/255
+	mx, mn := max(r, g, b), min(r, g, b)
+	l = (mx + mn) / 2
+	if mx == mn {
+		return 0, 0, l
+	}
+	d := mx - mn
+	if l > 0.5 {
+		s = d / (2 - mx - mn)
+	} else {
+		s = d / (mx + mn)
+	}
+	switch mx {
+	case r:
+		h = (g - b) / d
+		if g < b {
+			h += 6
+		}
+	case g:
+		h = (b-r)/d + 2
+	default:
+		h = (r-g)/d + 4
+	}
+	return h / 6, s, l
+}
+
+func fromHSL(h, s, l float64) Color {
+	if s == 0 {
+		v := uint8(l*255 + 0.5)
+		return Color{v, v, v}
+	}
+	var q float64
+	if l < 0.5 {
+		q = l * (1 + s)
+	} else {
+		q = l + s - l*s
+	}
+	p := 2*l - q
+	f := func(t float64) uint8 {
+		if t < 0 {
+			t++
+		}
+		if t > 1 {
+			t--
+		}
+		var v float64
+		switch {
+		case t < 1.0/6:
+			v = p + (q-p)*6*t
+		case t < 0.5:
+			v = q
+		case t < 2.0/3:
+			v = p + (q-p)*(2.0/3-t)*6
+		default:
+			v = p
+		}
+		return uint8(v*255 + 0.5)
+	}
+	return Color{f(h + 1.0/3), f(h), f(h - 1.0/3)}
+}
+
+// Button states for drawing.
+type BtnState struct {
+	Hover, Pressed, Focus, Disabled bool
+}
+
+// BtnLook is how a button is painted.
+type BtnLook struct {
+	Fill     Color
+	HasFill  bool
+	Border   Color
+	HasBord  bool
+	Text     Color
+	Ring     bool // the 2px focus ring (accent), outside the button
+	RingGap  Color
+	RingCol  Color
+	Disabled bool
+}
+
+// ButtonLook is the paint of a button by style and state, on a background colour bg.
+func ButtonLook(style string, st BtnState, bg Color) BtnLook {
+	var k BtnLook
+	switch style {
+	case StylePrimary:
+		k = BtnLook{Fill: ColAccent, HasFill: true, Text: ColOnAccent}
+	case StyleQuiet:
+		k = BtnLook{Fill: bg, Text: ColAccent}
+	case StyleDanger:
+		k = BtnLook{Fill: bg, Border: ColOffBar, HasBord: true, Text: ColOffText}
+	default:
+		k = BtnLook{Fill: ColSurface2, HasFill: true, Border: ColCtlBorder, HasBord: true, Text: ColText}
+	}
+	switch {
+	case st.Disabled:
+		// A greyed button says why in its label ("Remove in 57 s"); it keeps its shape so it reads as the
+		// same button that will wake up.
+		k.Text = ColText3
+		if style == StylePrimary {
+			k.Fill = ColSurface2
+		}
+		if k.HasBord {
+			k.Border = ColCtlBorder
+		}
+		k.Disabled = true
+	case st.Pressed:
+		k.Fill = Lighten(k.Fill, -0.06)
+		k.HasFill = true
+	case st.Hover:
+		k.Fill = Lighten(k.Fill, 0.08)
+		k.HasFill = true
+	}
+	if st.Focus && !st.Disabled {
+		k.Ring, k.RingCol, k.RingGap = true, ColAccent, bg
+	}
+	return k
+}

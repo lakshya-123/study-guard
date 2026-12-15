@@ -17,6 +17,8 @@ var (
 	gdi32    = windows.NewLazySystemDLL("gdi32.dll")
 	wtsapi32 = windows.NewLazySystemDLL("wtsapi32.dll")
 	ole32    = windows.NewLazySystemDLL("ole32.dll")
+	dwmapi   = windows.NewLazySystemDLL("dwmapi.dll")
+	shcore   = windows.NewLazySystemDLL("shcore.dll")
 
 	pGetForegroundWindow         = user32.NewProc("GetForegroundWindow")
 	pGetWindowTextW              = user32.NewProc("GetWindowTextW")
@@ -78,6 +80,13 @@ var (
 	pGetDC                       = user32.NewProc("GetDC")
 	pReleaseDC                   = user32.NewProc("ReleaseDC")
 	pGetDpiForSystem             = user32.NewProc("GetDpiForSystem")
+	pGetDpiForWindow             = user32.NewProc("GetDpiForWindow")
+	pSetProcessDpiAwarenessCtx   = user32.NewProc("SetProcessDpiAwarenessContext")
+	pAdjustWindowRectEx          = user32.NewProc("AdjustWindowRectEx")
+	pAdjustWindowRectExForDpi    = user32.NewProc("AdjustWindowRectExForDpi")
+	pGetWindowRect               = user32.NewProc("GetWindowRect")
+	pUpdateWindow                = user32.NewProc("UpdateWindow")
+	pTrackMouseEvent             = user32.NewProc("TrackMouseEvent")
 
 	pGetTickCount64               = kernel32.NewProc("GetTickCount64")
 	pGetTickCount                 = kernel32.NewProc("GetTickCount")
@@ -96,6 +105,17 @@ var (
 	pCreateFontW      = gdi32.NewProc("CreateFontW")
 	pSelectObject     = gdi32.NewProc("SelectObject")
 	pGetDeviceCaps    = gdi32.NewProc("GetDeviceCaps")
+	pCreateCompatDC   = gdi32.NewProc("CreateCompatibleDC")
+	pCreateDIBSection = gdi32.NewProc("CreateDIBSection")
+	pDeleteDC         = gdi32.NewProc("DeleteDC")
+	pBitBlt           = gdi32.NewProc("BitBlt")
+	pGdiFlush         = gdi32.NewProc("GdiFlush")
+	pSetBkColor       = gdi32.NewProc("SetBkColor")
+	pGetTextExtent    = gdi32.NewProc("GetTextExtentPoint32W")
+	pGetTextFaceW     = gdi32.NewProc("GetTextFaceW")
+
+	pDwmSetWindowAttribute = dwmapi.NewProc("DwmSetWindowAttribute")
+	pGetDpiForMonitor      = shcore.NewProc("GetDpiForMonitor")
 
 	pWTSRegisterSessionNotification = wtsapi32.NewProc("WTSRegisterSessionNotification")
 
@@ -122,9 +142,6 @@ func call(p *windows.LazyProc, a ...uintptr) uintptr {
 
 // TickMs is milliseconds since Windows started, including time asleep. It never jumps when the clock is changed.
 func TickMs() uint64 { return uint64(call(pGetTickCount64)) }
-
-type point struct{ X, Y int32 }
-type rect struct{ Left, Top, Right, Bottom int32 }
 
 type msg struct {
 	Hwnd    uintptr
@@ -157,6 +174,13 @@ const (
 	wmGetTextLength    = 0x000E
 	wmKeyDown          = 0x0100
 	wmCtlColorStatic   = 0x0138
+	wmCtlColorEdit     = 0x0133
+	wmDrawItem         = 0x002B
+	wmEraseBkgnd       = 0x0014
+	wmDpiChanged       = 0x02E0
+	wmMouseMove        = 0x0200
+	wmMouseLeave       = 0x02A3
+	wmLButtonDown      = 0x0201
 
 	swHide     = 0
 	swShow     = 5
@@ -176,9 +200,11 @@ const (
 	wsExTopmost    = 0x00000008
 	wsExToolWindow = 0x00000080
 	wsExAppWindow  = 0x00040000
+	wsClipChildren = 0x02000000
 
 	bsPushButton    = 0x0
 	bsDefPushButton = 0x1
+	bsOwnerDraw     = 0xB
 	esAutoHScroll   = 0x80
 	ssCenter        = 0x1
 
@@ -194,8 +220,11 @@ const (
 	dtSingleLine = 0x20
 	dtNoPrefix   = 0x800
 	dtCalcRect   = 0x400
+	dtEndEllips  = 0x8000
 
 	vkReturn = 0x0D
+	vkEscape = 0x1B
+	vkTab    = 0x09
 
 	pbtResumeAutomatic = 0x12
 	pbtResumeSuspend   = 0x7
