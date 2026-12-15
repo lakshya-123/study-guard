@@ -7,38 +7,48 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<a class="skip" href="#main" id="skip">Skip to the page</a>
 <header>
   <h1>STUDY <b>GUARD</b></h1>
-  <nav id="nav">
+  <nav id="nav" aria-label="Screens">
     <a href="#today" data-v="today">Today</a>
     <a href="#week" data-v="week">Week</a>
     <a href="#check" data-v="check">Check the record</a>
     <a href="#list" data-v="list">Study list</a>
     <a href="#settings" data-v="settings">Settings</a>
-    <a href="#help" data-v="help">Setup and help</a>
+    <a href="#setup" data-v="setup">Setup</a>
+    <a href="#help" data-v="help">Help</a>
   </nav>
 </header>
-<main id="main"><p class="muted">Loading…</p></main>
+<div id="status" role="status" aria-live="polite" hidden></div>
+<main id="main" tabindex="-1"><div class="banner"><b>Starting…</b>Study Guard is getting ready. This page connects by itself in a few seconds.</div></main>
 
-<dialog id="passDlg">
-  <h3 style="margin-top:0">Get a pass</h3>
+<dialog id="passDlg" aria-labelledby="passTitle">
+  <h3 id="passTitle">Get a pass</h3>
   <p id="passInfo" class="muted"></p>
-  <p>Wait <b id="passWait">60</b> seconds, then type:</p>
+  <p id="passWaitLine">Wait <b id="passWait">60</b> seconds, then type:</p>
   <p><b id="passSentence"></b></p>
-  <input id="passInput" style="width:100%" autocomplete="off" spellcheck="false" disabled>
-  <p class="err" id="passErr"></p>
+  <label class="sr" for="passInput">The sentence</label>
+  <input id="passInput" class="wide" autocomplete="off" spellcheck="false" disabled>
+  <p class="err" id="passErr" role="alert"></p>
   <div class="row"><button class="primary" id="passOk" disabled>Open the pass</button><button id="passCancel">Back to study</button></div>
 </dialog>
 
-<dialog id="offDlg">
-  <h3 style="margin-top:0">Offline study</h3>
-  <p class="muted">For books and notebooks away from the laptop. Every 60 minutes you confirm you're still studying. If you don't answer within 10 minutes, the timer stops. Using another program on the laptop pauses it.</p>
+<dialog id="offDlg" aria-labelledby="offTitle">
+  <h3 id="offTitle">Offline study</h3>
+  <p class="muted">For books and notebooks away from the laptop. About once an hour Study Guard asks whether you're still studying. If you don't answer within 15 minutes, the timer stops. Using another program on the laptop pauses it.</p>
   <label>Subject <select id="offSubject"></select></label>
-  <p class="err" id="offErr"></p>
+  <p class="err" id="offErr" role="alert"></p>
   <div class="row"><button class="primary" id="offStart">Start</button><button id="offCancel">Cancel</button></div>
 </dialog>
 
-<div class="toast" id="toast"></div>
+<dialog id="askDlg" aria-labelledby="askTitle" aria-describedby="askText">
+  <h3 id="askTitle"></h3>
+  <p id="askText"></p>
+  <div class="row"><button class="primary" id="askOk">OK</button><button id="askCancel">Cancel</button></div>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="app.js"></script>
 </body>
 </html>
