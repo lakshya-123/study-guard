@@ -299,7 +299,8 @@ Section "Uninstall"
   RMDir "$INSTDIR"
   DeleteRegKey HKLM "${REGKEY}"
 
-  MessageBox MB_YESNO|MB_ICONQUESTION "Keep your study record (days, subjects and settings) in case you install Study Guard again?" IDYES keep
+  ; A silent uninstall keeps the record.
+  MessageBox MB_YESNO|MB_ICONQUESTION "Keep your study record (days, subjects and settings) in case you install Study Guard again?" /SD IDYES IDYES keep
     RMDir /r "$DATADIR"
   keep:
 SectionEnd
