@@ -1,13 +1,19 @@
 ; Study Guard installer (NSIS 3, Unicode, 64-bit Windows 10 and 11).
 ; Built by build.sh: makensis -DVERSION=x.y.z -DSRC=<folder with the exes and extension> studyguard.nsi
+; The version lives in installer/VERSION; build.sh passes it in.
+; Installing over an older Study Guard keeps the study record and keeps the watchdog service:
+; the service is stopped and reconfigured, never deleted and created again (a delete can stay
+; pending while anything holds the service open, and then the watchdog disappears at the next restart).
 
 Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "LogicLib.nsh"
+!include "StrFunc.nsh"
+${StrStr}
 
 !ifndef VERSION
-  !define VERSION "1.0.0"
+  !define VERSION "1.1.0"
 !endif
 !ifndef SRC
   !define SRC "..\dist\files"
@@ -31,6 +37,7 @@ BrandingText "Study Guard ${VERSION}"
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "${NAME}"
 VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "Study Guard installer"
 VIAddVersionKey "LegalCopyright" "Made for personal use"
 
@@ -60,18 +67,95 @@ Function un.onInit
   SetRegView 64
 FunctionEnd
 
+; $R0 = 1 if the watchdog service exists, else 0.
+Function ServiceExists
+  nsExec::ExecToStack '"$SYSDIR\sc.exe" query ${SVC}'
+  Pop $R0
+  Pop $R9
+  ${If} $R0 == "1060"
+    StrCpy $R0 0
+  ${Else}
+    StrCpy $R0 1
+  ${EndIf}
+FunctionEnd
+
+; Waits until the service reports the state in $R5 (STOPPED or RUNNING), up to $R6 half-seconds.
+; $R0 = 1 when it got there (or the service is gone, when waiting for STOPPED), else 0.
+Function WaitServiceState
+  StrCpy $R1 0
+  StrCpy $R0 0
+  loop:
+    nsExec::ExecToStack '"$SYSDIR\sc.exe" query ${SVC}'
+    Pop $R2
+    Pop $R3
+    ${If} $R2 == "1060"
+    ${AndIf} $R5 == "STOPPED"
+      StrCpy $R0 1
+      Return
+    ${EndIf}
+    ${StrStr} $R4 $R3 $R5
+    ${If} $R4 != ""
+      StrCpy $R0 1
+      Return
+    ${EndIf}
+    IntOp $R1 $R1 + 1
+    ${If} $R1 >= $R6
+      Return
+    ${EndIf}
+    Sleep 500
+    Goto loop
+FunctionEnd
+
+; Waits up to 10 seconds until $R7 (a file of ours) can be opened for writing, after its program was ended.
+Function WaitFileFree
+  StrCpy $R1 0
+  ${IfNot} ${FileExists} $R7
+    Return
+  ${EndIf}
+  loop:
+    ClearErrors
+    FileOpen $R8 $R7 a
+    ${IfNot} ${Errors}
+      FileClose $R8
+      Return
+    ${EndIf}
+    IntOp $R1 $R1 + 1
+    ${If} $R1 >= 20
+      DetailPrint "$R7 is still in use."
+      Return
+    ${EndIf}
+    Sleep 500
+    Goto loop
+FunctionEnd
+
 Section "Install"
   SetShellVarContext all
   ReadEnvStr $DATADIR "ProgramData"
   StrCmp $DATADIR "" 0 +2
     StrCpy $DATADIR "$APPDATA"
   StrCpy $DATADIR "$DATADIR\StudyGuard"
-  ; Stop an older copy first, so its files can be replaced.
-  nsExec::Exec 'sc.exe stop ${SVC}'
-  Sleep 1500
-  nsExec::Exec 'taskkill.exe /F /IM StudyGuard.exe'
-  nsExec::Exec 'taskkill.exe /F /IM sgsvc.exe'
-  Sleep 800
+  ; Stop an older copy first, so its files can be replaced. The watchdog goes first, or it would start
+  ; StudyGuard.exe again. The study record in $DATADIR is never touched here.
+  Call ServiceExists
+  ${If} $R0 == 1
+    DetailPrint "Stopping the watchdog service"
+    nsExec::ExecToStack '"$SYSDIR\sc.exe" stop ${SVC}'
+    Pop $0
+    Pop $1
+    ; 0 = stopping, 1062 = was not running
+    StrCpy $R5 "STOPPED"
+    StrCpy $R6 60
+    Call WaitServiceState
+    ${If} $R0 != 1
+      DetailPrint "The watchdog service did not stop within 30 seconds (sc stop: $0); ending it."
+    ${EndIf}
+  ${EndIf}
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM sgsvc.exe'
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM StudyGuard.exe'
+  StrCpy $R7 "$INSTDIR\sgsvc.exe"
+  Call WaitFileFree
+  StrCpy $R7 "$INSTDIR\StudyGuard.exe"
+  Call WaitFileFree
 
   SetOutPath "$INSTDIR"
   File "${SRC}\StudyGuard.exe"
@@ -82,7 +166,18 @@ Section "Install"
   File /r "${SRC}\extension\*.*"
   SetOutPath "$INSTDIR"
 
-  ; Shared data folder: every account can write its study record.
+  ; Add or remove programs (written before the service step, so even a stopped install can be removed)
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+  WriteRegStr HKLM "${REGKEY}" "DisplayName" "${NAME}"
+  WriteRegStr HKLM "${REGKEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKLM "${REGKEY}" "Publisher" "Study Guard"
+  WriteRegStr HKLM "${REGKEY}" "DisplayIcon" "$INSTDIR\app.ico"
+  WriteRegStr HKLM "${REGKEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKLM "${REGKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegDWORD HKLM "${REGKEY}" "NoModify" 1
+  WriteRegDWORD HKLM "${REGKEY}" "NoRepair" 1
+
+  ; Shared data folder: every account can write its study record. Kept as it is when it already exists.
   CreateDirectory "$DATADIR\data"
   nsExec::Exec 'icacls.exe "$DATADIR\data" /grant *S-1-5-32-545:(OI)(CI)M'
   ; Watchdog folder: only Windows and administrators can write; accounts can read.
@@ -103,27 +198,65 @@ Section "Install"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "StudyGuard" '"$INSTDIR\StudyGuard.exe"'
 
   ; Watchdog service: starts with Windows, restarts itself if stopped by a crash.
-  nsExec::Exec 'sc.exe delete ${SVC}'
-  Sleep 500
-  nsExec::ExecToLog 'sc.exe create ${SVC} binPath= "\"$INSTDIR\sgsvc.exe\"" start= auto DisplayName= "Study Guard watchdog"'
-  nsExec::Exec 'sc.exe description ${SVC} "Restarts Study Guard when it is closed and notes when it was not running."'
-  nsExec::Exec 'sc.exe failure ${SVC} reset= 86400 actions= restart/5000/restart/5000/restart/30000'
-  nsExec::Exec 'sc.exe start ${SVC}'
+  ; Reconfigure it when it exists; create it only when it doesn't. Never delete it here.
+  Call ServiceExists
+  ${If} $R0 == 1
+    nsExec::ExecToStack '"$SYSDIR\sc.exe" config ${SVC} binPath= "\"$INSTDIR\sgsvc.exe\"" start= auto DisplayName= "Study Guard watchdog"'
+    Pop $0
+    Pop $1
+    DetailPrint "sc config: $0"
+    ${If} $0 != 0
+      ${If} $0 == "1072"
+        MessageBox MB_ICONSTOP "Windows is still removing the old Study Guard watchdog.$\r$\n$\r$\nClose the Services window and Task Manager, restart the laptop, then run this installer again." /SD IDOK
+      ${Else}
+        MessageBox MB_ICONSTOP "The Study Guard watchdog service could not be updated (error $0).$\r$\n$\r$\n$1" /SD IDOK
+      ${EndIf}
+      Abort "The watchdog service could not be updated (error $0)."
+    ${EndIf}
+  ${Else}
+    nsExec::ExecToStack '"$SYSDIR\sc.exe" create ${SVC} binPath= "\"$INSTDIR\sgsvc.exe\"" start= auto DisplayName= "Study Guard watchdog"'
+    Pop $0
+    Pop $1
+    DetailPrint "sc create: $0"
+    ${If} $0 != 0
+      ${If} $0 == "1072"
+        MessageBox MB_ICONSTOP "Windows is still removing the old Study Guard watchdog.$\r$\n$\r$\nClose the Services window and Task Manager, restart the laptop, then run this installer again." /SD IDOK
+      ${Else}
+        MessageBox MB_ICONSTOP "The Study Guard watchdog service could not be created (error $0).$\r$\n$\r$\n$1" /SD IDOK
+      ${EndIf}
+      Abort "The watchdog service could not be created (error $0)."
+    ${EndIf}
+  ${EndIf}
+  nsExec::ExecToStack '"$SYSDIR\sc.exe" description ${SVC} "Restarts Study Guard when it is closed or stops answering, and notes when it was not running."'
+  Pop $0
+  Pop $1
+  ${If} $0 != 0
+    DetailPrint "sc description failed: $0"
+  ${EndIf}
+  nsExec::ExecToStack '"$SYSDIR\sc.exe" failure ${SVC} reset= 86400 actions= restart/5000/restart/5000/restart/30000'
+  Pop $0
+  Pop $1
+  ${If} $0 != 0
+    DetailPrint "sc failure failed: $0"
+    SetErrorLevel 3
+  ${EndIf}
+  nsExec::ExecToStack '"$SYSDIR\sc.exe" start ${SVC}'
+  Pop $0
+  Pop $1
+  DetailPrint "sc start: $0"
+  ; 0 = starting, 1056 = already running
+  StrCpy $R5 "RUNNING"
+  StrCpy $R6 30
+  Call WaitServiceState
+  ${If} $R0 != 1
+    MessageBox MB_ICONEXCLAMATION "The Study Guard watchdog service did not start (error $0). Study Guard still starts at sign-in, but nothing restarts it if it is closed. Restart the laptop; if this stays, run the installer again." /SD IDOK
+    SetErrorLevel 4
+  ${EndIf}
 
   ; Start menu
   CreateDirectory "$SMPROGRAMS\Study Guard"
   CreateShortcut "$SMPROGRAMS\Study Guard\Study Guard.lnk" "$INSTDIR\StudyGuard.exe" "--open" "$INSTDIR\app.ico"
 
-  ; Add or remove programs
-  WriteUninstaller "$INSTDIR\uninstall.exe"
-  WriteRegStr HKLM "${REGKEY}" "DisplayName" "${NAME}"
-  WriteRegStr HKLM "${REGKEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKLM "${REGKEY}" "Publisher" "Study Guard"
-  WriteRegStr HKLM "${REGKEY}" "DisplayIcon" "$INSTDIR\app.ico"
-  WriteRegStr HKLM "${REGKEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKLM "${REGKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
-  WriteRegDWORD HKLM "${REGKEY}" "NoModify" 1
-  WriteRegDWORD HKLM "${REGKEY}" "NoRepair" 1
 
   ; Start Study Guard as the signed-in person (not as administrator). The watchdog also starts it within a minute.
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\StudyGuard.exe"'
