@@ -71,6 +71,7 @@ jobs:
           Stop-Service StudyGuardWatch
           Get-Process StudyGuard -ErrorAction SilentlyContinue | Stop-Process -Force
           query user
+          exit 0 # query user answers with exit code 1
       - name: Prepare the desktop (evening time zone, larger screen, every tray icon shown)
         shell: powershell
         run: |
