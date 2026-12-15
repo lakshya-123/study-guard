@@ -384,24 +384,13 @@ func minWord(m int) string {
 	return fmt.Sprintf("%d min", m)
 }
 
-// offlineMinutes: minutes of offline study counted since the timer started.
+// offlineMinutes: minutes of offline study counted since the timer started, floored, from the same
+// number the screens show (Snapshot.OfflineElapsedSec).
 func offlineMinutes(sn core.Snapshot) int {
 	if sn.Offline == nil {
 		return 0
 	}
-	from := sn.Offline.Started
-	var d time.Duration
-	for _, sg := range sn.Timeline {
-		if !sg.Self || sg.Bucket != core.BStudy || !sg.End.After(from) {
-			continue
-		}
-		st := sg.Start
-		if st.Before(from) {
-			st = from
-		}
-		d += sg.End.Sub(st)
-	}
-	return int(d / time.Minute)
+	return core.FloorMin(int64(sn.OfflineElapsedSec) * 1000)
 }
 
 // notice turns an engine note into a short, kind Windows notification.
