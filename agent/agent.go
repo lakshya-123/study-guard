@@ -353,7 +353,7 @@ func (a *Agent) apply(e *core.Engine, act core.Action, fg core.Window, audio []c
 			a.P.Notify("Were you studying?", fmt.Sprintf("Answer in the Study Guard window by %s.", a.clock(sn.Prompt.Until)), false)
 		}
 		a.P.Show(Win{Name: "away", Title: "Were you studying while away?", ExpireAt: sn.Prompt.Until,
-			Body:    fmt.Sprintf("You were away for %d minutes. If you were reading or solving on paper, that time can count as study, marked as your own report.", sn.Prompt.Ms/60000),
+			Body:    fmt.Sprintf("You were away for %d minutes. If you were reading or solving on paper, that time can count as study, marked as your own report.", core.FloorMin(sn.Prompt.Ms)),
 			Buttons: []string{"Yes, I was studying", "No"}})
 		wins["away"] = true
 	}
@@ -517,13 +517,8 @@ func trayState(act core.Action, sn core.Snapshot) (string, string) {
 	return TrayIdle, tip
 }
 
-func fmtMin(ms int64) string {
-	m := ms / 60000
-	if m < 60 {
-		return fmt.Sprintf("%d min", m)
-	}
-	return fmt.Sprintf("%dh %02dm", m/60, m%60)
-}
+// fmtMin is core.FmtMin: one rounding rule (whole minutes, rounded down) for every number shown.
+func fmtMin(ms int64) string { return core.FmtMin(ms) }
 
 // OnMenu handles the tray menu.
 func (a *Agent) OnMenu(id int) {

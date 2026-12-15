@@ -243,7 +243,7 @@ func (e *Engine) AnswerAway(id int64, yes bool) error {
 		e.book(*r, 1)
 		left -= take
 	}
-	e.event("away time counted as study (self-reported): %s", time.Duration(p.Ms-left)*time.Millisecond)
+	e.event("away time counted as offline study (your report): %s", FmtDur(time.Duration(p.Ms-left)*time.Millisecond))
 	return nil
 }
 

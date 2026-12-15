@@ -401,16 +401,17 @@ func (e *Engine) Tick(o Obs) Action {
 	return a
 }
 
+// roundDur writes a clock change for the record: "6 min back", "2h 00m forward".
 func roundDur(d time.Duration) string {
 	if d < 0 {
-		return "-" + (-d).Round(time.Second).String()
+		return FmtDur(-d) + " back"
 	}
-	return d.Round(time.Second).String()
+	return FmtDur(d) + " forward"
 }
 
 func (e *Engine) event(f string, args ...any) {
 	msg := fmt.Sprintf(f, args...)
-	ts := e.trusted.In(e.zone()).Format("15:04")
+	ts := clockAt(e.trusted, e.zone())
 	ev := ts + " " + msg
 	if len(e.S.Day.Events) < 500 {
 		e.S.Day.Events = append(e.S.Day.Events, ev)

@@ -69,7 +69,7 @@ func main() {
 			return "Study Guard: another account is counting"
 		}
 		sn := e.Snap(p.Mono())
-		return fmt.Sprintf("Studied %s · Off-task %d of %d min", hm(sn.Ms[core.BStudy]), sn.OffUsedMs/60000, sn.LimitMin)
+		return fmt.Sprintf("Studied %s · Off-task %d of %d min", hm(sn.Ms[core.BStudy]), core.FloorMin(sn.OffUsedMs), sn.LimitMin)
 	}
 
 	srv := &server.Server{Get: a.Engine, Mono: p.Mono}
@@ -142,7 +142,7 @@ func main() {
 }
 
 func hm(ms int64) string {
-	m := ms / 60000
+	m := core.FloorMin(ms)
 	return fmt.Sprintf("%dh %02dm", m/60, m%60)
 }
 

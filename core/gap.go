@@ -109,10 +109,10 @@ func (e *Engine) handleGap(from, to time.Time) {
 		charged += r.end.Sub(r.start)
 	}
 	if charged > 0 {
-		e.event("Study Guard was not running for %s while the laptop was on", charged.Round(time.Second))
+		e.event("Study Guard was not running for %s while the laptop was on", FmtDur(charged))
 	}
 	if fault > 0 {
-		e.event("Study Guard stopped working for %s: not counted (its own fault)", fault.Round(time.Second))
+		e.event("Study Guard stopped working for %s: not counted (its own fault)", FmtDur(fault))
 	}
 	if charged+fault > 0 {
 		e.saveNow = true
@@ -225,6 +225,6 @@ func (e *Engine) restoreOffUsed(now time.Time) {
 	}
 	e.addRec(rec{Start: now, End: now, Ms: want - have, Bucket: BUntracked, Label: "Off-task time from the watchdog's copy",
 		Why: "the saved record had less off-task time than the watchdog's copy of today"})
-	e.event("off-task time raised by %s to the watchdog's copy of today", (time.Duration(want-have) * time.Millisecond).Round(time.Second))
+	e.event("off-task time raised by %s to the watchdog's copy of today", FmtDur(time.Duration(want-have)*time.Millisecond))
 	e.saveNow = true
 }
