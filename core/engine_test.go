@@ -28,8 +28,10 @@ type sim struct {
 	tabs   []Tab
 	audio  []AudioProc
 	ext    bool
-	beats  []time.Time
+	beats  []Heartbeat
 	store  *FileStore
+	boot   string        // Windows boot ID passed to the engine
+	since  time.Duration // time since boot, sleep included
 	last   Action
 	dec    []TabDecision
 	notes  []Note
@@ -38,20 +40,57 @@ type sim struct {
 func newSim(t *testing.T, start time.Time, enforce bool) *sim {
 	dir := t.TempDir()
 	fs := &FileStore{Dir: filepath.Join(dir, "data"), AliveDir: filepath.Join(dir, "alive")}
-	s := &sim{t: t, wall: start, mono: 100 * time.Second, active: true, ext: true, store: fs}
+	s := &sim{t: t, wall: start, mono: 100 * time.Second, active: true, ext: true, store: fs, boot: "boot-1", since: time.Hour}
 	st := NewState(DayKey(start, 4, ist))
 	st.EnforceEarly = enforce
-	s.e = NewEngine(st, ist, func(from, to time.Time) []time.Time {
-		var out []time.Time
-		for _, b := range s.beats {
-			if b.After(from) && !b.After(to) {
-				out = append(out, b)
-			}
-		}
-		return out
-	}, fs)
+	s.e = NewEngine(st, ist, s.hb, fs)
+	s.e.Rand = func() float64 { return 0.5 }
 	s.tick(0)
 	return s
+}
+
+// offsetForTest: the clock offset the engine uses (trusted = Windows clock + offset).
+func (e *Engine) offsetForTest() time.Duration {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.offset
+}
+
+func (s *sim) hb(from, to time.Time) []Heartbeat {
+	var out []Heartbeat
+	for _, b := range s.beats {
+		if b.T.After(from) && !b.T.After(to) {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// beat adds the watchdog's heartbeats every 10 s in (from, from+d] with the given agent flag.
+func (s *sim) beat(from time.Time, d time.Duration, agent string) {
+	for i := time.Duration(1); i*HeartbeatEvery <= d; i++ {
+		s.beats = append(s.beats, Heartbeat{T: from.Add(i * HeartbeatEvery), Agent: agent, OffSec: -1})
+	}
+}
+
+// sleep: the laptop sleeps (or the agent is frozen) for d without a resume signal.
+func (s *sim) sleep(d time.Duration) {
+	s.mono += d
+	s.wall = s.wall.Add(d)
+	s.since += d
+	s.idle += d
+}
+
+// restart: StudyGuard.exe stopped and started again after `down` in the same Windows boot, from the saved state.
+func (s *sim) restart(down time.Duration) {
+	st := s.e.StateCopy()
+	s.wall = s.wall.Add(down)
+	s.since += down
+	s.idle += down
+	s.mono = time.Second
+	s.e = NewEngine(&st, ist, s.hb, s.store)
+	s.e.Rand = func() float64 { return 0.5 }
+	s.tick(0)
 }
 
 func (s *sim) chrome(url, title string) {
@@ -64,6 +103,7 @@ func (s *sim) app(exe, title string) { s.fg = Window{Exe: exe, Title: title, Hwn
 func (s *sim) tick(d time.Duration) Action {
 	s.mono += d
 	s.wall = s.wall.Add(d)
+	s.since += d
 	if s.active {
 		s.idle = 0
 	} else {
@@ -76,7 +116,7 @@ func (s *sim) tick(d time.Duration) Action {
 		}
 		s.dec = s.e.Browser(BrowserReport{FocusedWindow: fw, Tabs: s.tabs}, s.mono)
 	}
-	s.last = s.e.Tick(Obs{Mono: s.mono, Wall: s.wall, Locked: s.locked, IdleFor: s.idle, Fg: s.fg, Audio: s.audio})
+	s.last = s.e.Tick(Obs{Mono: s.mono, Wall: s.wall, Locked: s.locked, IdleFor: s.idle, Fg: s.fg, Audio: s.audio, BootID: s.boot, SinceBoot: s.since})
 	s.notes = append(s.notes, s.last.Notes...)
 	return s.last
 }
@@ -144,6 +184,10 @@ func TestLimitBlocksAndWatchOnlyDay(t *testing.T) {
 	}
 	// Off-task programs get the block screen.
 	s2.app("vlc.exe", "movie.mkv")
+	s2.tick(time.Second)
+	if s2.last.BlockFg {
+		t.Fatal("blocked in its first second in front (2 s debounce)")
+	}
 	s2.tick(time.Second)
 	if !s2.last.BlockFg || s2.last.Overlay != "block" {
 		t.Fatalf("program not blocked: %+v", s2.last)
@@ -249,20 +293,21 @@ func TestGapWithHeartbeatsIsUntracked(t *testing.T) {
 	s := newSim(t, day2, true)
 	s.app("winword.exe", "doc")
 	s.run(time.Minute)
-	// The agent was killed for 20 minutes while the service kept writing heartbeats.
-	from := s.wall
-	for i := 1; i <= 120; i++ {
-		s.beats = append(s.beats, from.Add(time.Duration(i)*10*time.Second))
-	}
-	s.mono += 20 * time.Minute
-	s.wall = s.wall.Add(20 * time.Minute)
-	s.tick(time.Second)
+	// The agent was killed for 20 minutes while the service saw the session usable and no agent.
+	s.beat(s.wall, 20*time.Minute, HBDown)
+	s.restart(20 * time.Minute)
 	near(t, "untracked", s.min(BUntracked), 20, 0.2)
+	if !s.last.SaveNow {
+		t.Fatal("a gap booking didn't ask for an immediate save")
+	}
 	// Sleep: no heartbeats, nothing counted.
-	s.mono += 2 * time.Hour
-	s.wall = s.wall.Add(2 * time.Hour)
+	s.sleep(2 * time.Hour)
 	s.tick(time.Second)
 	near(t, "untracked after sleep", s.min(BUntracked), 20, 0.2)
+	// Locked or at the sign-in screen: not counted either.
+	s.beat(s.wall, 10*time.Minute, HBNone)
+	s.restart(10 * time.Minute)
+	near(t, "untracked after a locked gap", s.min(BUntracked), 20, 0.2)
 }
 
 func TestDayRollAndPendingSettings(t *testing.T) {
@@ -348,7 +393,7 @@ func TestFocusBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.app("vlc.exe", "x")
-	s.tick(time.Second)
+	s.run(2 * time.Second) // A5: covered after 2 s in front
 	if !s.last.BlockFg {
 		t.Fatal("focus block didn't block")
 	}
@@ -411,6 +456,10 @@ func TestAwayPromptExpires(t *testing.T) {
 	if a.Prompt == nil {
 		t.Fatal("no prompt")
 	}
+	s.run(9 * time.Minute)
+	if s.e.Snap(s.mono).Prompt == nil {
+		t.Fatal("prompt gone before 10 minutes (A11)")
+	}
 	s.run(61 * time.Second)
 	if err := s.e.AnswerAway(a.Prompt.ID, true); err != ErrPromptGone {
 		t.Fatal("late answer accepted")
@@ -447,11 +496,11 @@ func TestOffline(t *testing.T) {
 	}
 	near(t, "movie off-task", s.min(BOffTask), 2, 0.05)
 	s.e.StopOffline()
-	// No answer for 70 minutes: stops by itself.
+	// No answer for 75 minutes (check at 60, 15 min to answer): stops by itself.
 	s.app("studyguard.exe", "Offline study")
 	s.e.StartOffline("GA")
 	s.active = false
-	s.run(71 * time.Minute)
+	s.run(76 * time.Minute)
 	if s.e.S.Offline.Active {
 		t.Fatal("offline didn't stop")
 	}
@@ -496,12 +545,19 @@ func TestHeartbeatFiles(t *testing.T) {
 	dir := t.TempDir()
 	base := time.Date(2026, 12, 15, 23, 59, 0, 0, time.UTC)
 	for i := 0; i < 20; i++ {
-		AppendHeartbeat(dir, base.Add(time.Duration(i)*10*time.Second))
+		if i%2 == 0 {
+			AppendHeartbeat(dir, base.Add(time.Duration(i)*10*time.Second)) // a 1.0 watchdog's line
+		} else {
+			AppendHeartbeatV2(dir, Heartbeat{T: base.Add(time.Duration(i) * 10 * time.Second), Agent: HBUp, OffSec: 120, Day: "2026-12-15"})
+		}
 	}
 	fs := &FileStore{AliveDir: dir}
 	got := fs.Heartbeats(base.Add(-time.Second), base.Add(200*time.Second))
 	if len(got) != 20 {
 		t.Fatalf("got %d heartbeats across midnight", len(got))
+	}
+	if got[0].Agent != "" || got[0].OffSec != -1 || got[1].Agent != HBUp || got[1].OffSec != 120 || got[1].Day != "2026-12-15" {
+		t.Fatalf("parsed %+v %+v", got[0], got[1])
 	}
 	PruneHeartbeats(dir, base.AddDate(0, 0, 30), 7)
 	if ents, _ := os.ReadDir(dir); len(ents) != 0 {

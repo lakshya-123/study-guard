@@ -2,6 +2,7 @@ package core
 
 import (
 	"net/url"
+	"os"
 	"path"
 	"strings"
 )
@@ -15,7 +16,16 @@ type Verdict struct {
 	CapMin   int      `json:"capMin,omitempty"`
 	LogTitle bool     `json:"logTitle,omitempty"`
 	Why      string   `json:"why,omitempty"`
+	Kind     string   `json:"kind,omitempty"` // "site", "app" or "file": what Name is
+	Name     string   `json:"name,omitempty"` // host without www., program file name, or file name
 }
+
+// What a Verdict's Name is.
+const (
+	ItemSite = "site"
+	ItemApp  = "app"
+	ItemFile = "file"
+)
 
 // Our own pieces, never counted and never blocked.
 // ExtensionID is set in extid.go, generated from the extension key by build.sh.
@@ -28,6 +38,57 @@ var builtinEssentialApps = map[string]bool{
 	"textinputhost.exe": true, "logonui.exe": true, "dwm.exe": true, "applicationframehost.exe": true,
 	"shellhost.exe": true, "rundll32.exe": true, "openwith.exe": true, "pickerhost.exe": true,
 	"winver.exe": true, "mmc.exe": true, "control.exe": true, "msiexec.exe": true,
+	// Windows' own helpers that pop up by themselves.
+	"sechealthui.exe": true, "smartscreen.exe": true, "snippingtool.exe": true, "screenclippinghost.exe": true,
+}
+
+// isBuiltinEssential: one of Windows' own programs (or ours). MusNotification*.exe are update prompts.
+func isBuiltinEssential(exe string) bool {
+	return builtinEssentialApps[exe] || (strings.HasPrefix(exe, "musnotification") && strings.HasSuffix(exe, ".exe"))
+}
+
+// systemDirs are the folders a built-in Windows program must run from to count as Essential: a browser
+// renamed to explorer.exe somewhere else is just an unknown program. Lower case, forward slashes.
+var systemDirs = func() []string {
+	env := func(k, def string) string {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+		return def
+	}
+	win := normPath(env("SystemRoot", env("WINDIR", `C:\Windows`)))
+	pf := normPath(env("ProgramW6432", env("ProgramFiles", `C:\Program Files`)))
+	out := []string{strings.TrimSuffix(win, "/") + "/", strings.TrimSuffix(pf, "/") + "/windowsapps/", strings.TrimSuffix(pf, "/") + "/study guard/"}
+	if win != "c:/windows" {
+		out = append(out, "c:/windows/")
+	}
+	return out
+}()
+
+// systemPathOK: does a program path lie in Windows' own folders (or ours)? An unknown path ("") is
+// accepted, so a program Windows won't describe is never punished for it.
+func systemPathOK(p string) bool {
+	if strings.TrimSpace(p) == "" {
+		return true
+	}
+	np := normPath(p)
+	np = strings.TrimPrefix(strings.TrimPrefix(np, "/?/"), "/??/") // \\?\C:\... and \??\C:\...
+	if strings.Contains(np, "/../") || strings.Contains(np, "/./") {
+		return false
+	}
+	for _, d := range systemDirs {
+		if strings.HasPrefix(np, d) {
+			return true
+		}
+	}
+	return false
+}
+
+// chromePages are the chrome:// pages that count as Essential. Any other (chrome://dino, the built-in
+// game, included) counts as off-task.
+var chromePages = map[string]bool{
+	"newtab": true, "new-tab-page": true, "new-tab-page-third-party": true,
+	"downloads": true, "settings": true, "extensions": true,
 }
 
 // Browsers other than Chrome. Off-task unless a rule says otherwise; listed so the label is clear.
@@ -207,7 +268,10 @@ func (c Classifier) ClassifyURL(raw, title string) Verdict {
 	case raw == "" || raw == "about:blank" || scheme == "about":
 		return Verdict{Cat: CatEssential, Label: "Empty tab"}
 	case scheme == "chrome" || scheme == "edge":
-		return Verdict{Cat: CatEssential, Label: "Chrome page"}
+		if chromePages[host] {
+			return Verdict{Cat: CatEssential, Label: "Chrome page"}
+		}
+		return Verdict{Cat: CatOffTask, Label: "Chrome page: " + host, Why: "not on your study list"}
 	case scheme == "chrome-extension":
 		if host == ExtensionID {
 			return Verdict{Cat: CatEssential, Label: "Study Guard"}
@@ -237,9 +301,9 @@ func (c Classifier) ClassifyURL(raw, title string) Verdict {
 	}
 	label := strings.TrimPrefix(host, "www.")
 	if best == nil {
-		return Verdict{Cat: CatOffTask, Label: label, Why: "not on your study list"}
+		return Verdict{Cat: CatOffTask, Label: label, Why: "not on your study list", Kind: ItemSite, Name: label}
 	}
-	v := Verdict{Cat: best.Cat, Label: label, RuleID: best.ID, CapMin: best.CapMin, LogTitle: best.LogTitles}
+	v := Verdict{Cat: best.Cat, Label: label, RuleID: best.ID, CapMin: best.CapMin, LogTitle: best.LogTitles, Kind: ItemSite, Name: label}
 	if best.Cat == CatStudy {
 		v.Subject = best.Subject
 		if v.Subject == "" {
@@ -258,13 +322,13 @@ func (c Classifier) classifyFile(p, title string) Verdict {
 	for _, f := range c.S.StudyFolders {
 		nf := normPath(f)
 		if nf != "" && (strings.HasPrefix(np, strings.TrimSuffix(nf, "/")+"/")) {
-			return Verdict{Cat: CatStudy, Label: name, Subject: c.GuessSubject(name + " " + title), RuleID: "folder"}
+			return Verdict{Cat: CatStudy, Label: name, Subject: c.GuessSubject(name + " " + title), RuleID: "folder", Kind: ItemFile, Name: name}
 		}
 	}
 	if c.S.AnyPdfStudy && strings.HasSuffix(np, ".pdf") {
-		return Verdict{Cat: CatStudy, Label: name, Subject: c.GuessSubject(name + " " + title), RuleID: "anypdf"}
+		return Verdict{Cat: CatStudy, Label: name, Subject: c.GuessSubject(name + " " + title), RuleID: "anypdf", Kind: ItemFile, Name: name}
 	}
-	return Verdict{Cat: CatOffTask, Label: name, Why: "file is not in a study folder"}
+	return Verdict{Cat: CatOffTask, Label: name, Why: "file is not in a study folder", Kind: ItemFile, Name: name}
 }
 
 // normPath lower-cases a Windows or URL path and uses forward slashes: "/C:/Study/x.pdf" -> "c:/study/x.pdf".
@@ -281,13 +345,17 @@ func normPath(p string) string {
 }
 
 // ClassifyApp sorts a desktop window by its program and title (Chrome is handled through the extension).
-func (c Classifier) ClassifyApp(exe, title string) Verdict {
+func (c Classifier) ClassifyApp(exe, title string) Verdict { return c.ClassifyAppAt(exe, "", title) }
+
+// ClassifyAppAt sorts a desktop window by its program, the program's full path ("" if unknown) and title.
+// Windows' own programs count as Essential only when they run from Windows' folders.
+func (c Classifier) ClassifyAppAt(exe, exePath, title string) Verdict {
 	e := strings.ToLower(strings.TrimSpace(exe))
 	if e == "" {
 		return Verdict{Cat: "", Label: "Unknown program"}
 	}
-	if builtinEssentialApps[e] {
-		return Verdict{Cat: CatEssential, Label: appLabel(e)}
+	if isBuiltinEssential(e) && systemPathOK(exePath) {
+		return Verdict{Cat: CatEssential, Label: appLabel(e), Kind: ItemApp, Name: e}
 	}
 	tl := strings.ToLower(title)
 	for _, pa := range c.S.PdfApps {
@@ -296,11 +364,11 @@ func (c Classifier) ClassifyApp(exe, title string) Verdict {
 		}
 		for f := range c.StudyFiles {
 			if len(f) >= 5 && strings.Contains(tl, f) {
-				return Verdict{Cat: CatStudy, Label: f, Subject: c.GuessSubject(f + " " + title), RuleID: "folder"}
+				return Verdict{Cat: CatStudy, Label: f, Subject: c.GuessSubject(f + " " + title), RuleID: "folder", Kind: ItemFile, Name: f}
 			}
 		}
 		if c.S.AnyPdfStudy && strings.Contains(tl, ".pdf") {
-			return Verdict{Cat: CatStudy, Label: title, Subject: c.GuessSubject(title), RuleID: "anypdf"}
+			return Verdict{Cat: CatStudy, Label: title, Subject: c.GuessSubject(title), RuleID: "anypdf", Kind: ItemApp, Name: e}
 		}
 	}
 	for i := range c.S.Rules {
@@ -308,7 +376,7 @@ func (c Classifier) ClassifyApp(exe, title string) Verdict {
 		if !r.Enabled || r.Kind != KindApp || r.Pattern != e {
 			continue
 		}
-		v := Verdict{Cat: r.Cat, Label: appLabel(e), RuleID: r.ID, CapMin: r.CapMin, LogTitle: r.LogTitles}
+		v := Verdict{Cat: r.Cat, Label: appLabel(e), RuleID: r.ID, CapMin: r.CapMin, LogTitle: r.LogTitles, Kind: ItemApp, Name: e}
 		if r.Cat == CatStudy {
 			v.Subject = r.Subject
 			if v.Subject == "" {
@@ -320,7 +388,10 @@ func (c Classifier) ClassifyApp(exe, title string) Verdict {
 		}
 		return v
 	}
-	return Verdict{Cat: CatOffTask, Label: appLabel(e), Why: "not on your study list"}
+	if isBuiltinEssential(e) {
+		return Verdict{Cat: CatOffTask, Label: appLabel(e), Why: "a Windows program name, run from outside Windows' folders", Kind: ItemApp, Name: e}
+	}
+	return Verdict{Cat: CatOffTask, Label: appLabel(e), Why: "not on your study list", Kind: ItemApp, Name: e}
 }
 
 func appLabel(e string) string {
@@ -334,8 +405,13 @@ func appLabel(e string) string {
 func ChromeTitleMatches(windowTitle, tabTitle string) bool {
 	w := strings.TrimSpace(windowTitle)
 	t := strings.TrimSpace(tabTitle)
-	if w == "" || t == "" {
-		return true // nothing to compare
+	if w == "" {
+		return true // Windows gave no title: nothing to compare
+	}
+	if t == "" {
+		// An empty tab title never vouches for a window (a forged report could match anything).
+		// A page that is still loading gets the short mismatch grace instead.
+		return false
 	}
 	for _, suf := range []string{" - Google Chrome", " – Google Chrome", " - Chromium"} {
 		if i := strings.LastIndex(w, suf); i >= 0 {

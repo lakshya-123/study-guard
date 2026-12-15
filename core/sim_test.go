@@ -38,8 +38,9 @@ func TestRandomDays(t *testing.T) {
 		lastTrusted := s.e.S.LastTrusted
 		lastDay := s.e.S.Day.Day
 		lastTickMono := s.mono
-		end := s.mono + time.Duration(24+r.Intn(48))*time.Hour
-		for s.mono < end {
+		var maxIdle, lastStudy int64
+		end := s.since + time.Duration(24+r.Intn(48))*time.Hour
+		for s.since < end {
 			// change what's happening
 			switch r.Intn(14) {
 			case 0, 1, 2, 3:
@@ -100,18 +101,25 @@ func TestRandomDays(t *testing.T) {
 				}
 			case 11: // clock change
 				s.wall = s.wall.Add(time.Duration(r.Intn(48*60)-24*60) * time.Minute)
-			case 12: // sleep or crash
+			case 12: // sleep, a crash and restart, or a stall of our own loop
 				d := time.Duration(1+r.Intn(180)) * time.Minute
-				from := s.wall
-				if r.Intn(2) == 0 { // crash: service alive
-					for i := int64(1); i <= int64(d/(10*time.Second)); i++ {
-						s.beats = append(s.beats, from.Add(time.Duration(i)*10*time.Second))
-					}
+				switch r.Intn(3) {
+				case 0: // asleep or frozen: not counted
+					s.sleep(d)
+				case 1: // StudyGuard.exe stops; the watchdog keeps beating; it starts again in the same boot
+					from := s.wall
+					s.beat(from, d, []string{HBUp, HBHung, HBDown, HBNone, ""}[r.Intn(5)])
 					gapMax += d.Milliseconds() + 10000
+					s.restart(d)
+					lastTickMono = s.mono
+				case 2:
+					st := time.Duration(6+r.Intn(55)) * time.Second
+					s.mono += st
+					s.wall = s.wall.Add(st)
+					s.since += st
+					s.idle += st
+					gapMax += st.Milliseconds()
 				}
-				s.mono += d
-				s.wall = s.wall.Add(d)
-				s.idle += d
 			case 13:
 				s.e.Snap(s.mono)
 				s.e.Week(7)
@@ -131,7 +139,21 @@ func TestRandomDays(t *testing.T) {
 				if s.e.S.Day.Day < lastDay {
 					t.Fatalf("seed %d: day went back", seed)
 				}
+				if s.e.S.Day.Day != lastDay {
+					maxIdle, lastStudy = 0, 0
+				}
 				lastDay = s.e.S.Day.Day
+				// Idle correction never takes back more study than the idle limit.
+				if im := int64(s.e.set().IdleMin) * 60000; im > maxIdle {
+					maxIdle = im
+				}
+				if st := s.e.S.Day.Ms[BStudy]; st < lastStudy-maxIdle-2000 {
+					t.Fatalf("seed %d: study dropped by %d ms (idle limit %d ms)", seed, lastStudy-st, maxIdle)
+				}
+				lastStudy = s.e.S.Day.Ms[BStudy]
+				if s.e.S.Day.FaultMs > FaultAllowance.Milliseconds() {
+					t.Fatalf("seed %d: our-fault time %d ms over the allowance", seed, s.e.S.Day.FaultMs)
+				}
 				if s.e.S.Day.PassesUsed > 5 {
 					t.Fatalf("seed %d: passes %d", seed, s.e.S.Day.PassesUsed)
 				}
@@ -163,6 +185,9 @@ func TestRandomDays(t *testing.T) {
 				counted += d.Ms[b]
 			}
 			untracked += d.Ms[BUntracked]
+			if d.FaultMs > FaultAllowance.Milliseconds() {
+				t.Fatalf("seed %d: day %s our-fault time %d ms", seed, d.Day, d.FaultMs)
+			}
 			if d.SelfMs > d.Ms[BStudy] {
 				t.Fatalf("seed %d: self-reported more than study", seed)
 			}

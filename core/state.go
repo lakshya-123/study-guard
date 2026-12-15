@@ -25,6 +25,9 @@ type Segment struct {
 	Self    bool      `json:"self,omitempty"` // self-reported study
 }
 
+// ItemKey names one app, site or file in DayState.Items: "bucket|kind|name".
+func ItemKey(b Bucket, kind, name string) string { return string(b) + "|" + kind + "|" + name }
+
 // TitleLog keeps chat titles for rules that log titles (Gemini).
 type TitleLog struct {
 	Label string `json:"l"`
@@ -50,13 +53,20 @@ type DayState struct {
 	Events       []string         `json:"events"`
 	GoalMin      int              `json:"goalMin"`
 	LimitMin     int              `json:"limitMin"`
+	// FaultMs is time Study Guard itself lost (a stall, a crash, a hang) that is not counted anywhere,
+	// up to FaultAllowance a day. Beyond that, such time is untracked as before.
+	FaultMs int64 `json:"faultMs,omitempty"`
+	// Items is time per app, site or file and bucket, keyed by ItemKey, for the day review.
+	Items map[string]int64 `json:"items,omitempty"`
+	// Marked lists the sites and apps he marked "This is study" today (at most MaxMarksPerDay).
+	Marked []string `json:"marked,omitempty"`
 }
 
 // NewDay makes an empty day.
 func NewDay(day string) DayState {
 	return DayState{Day: day, Ms: map[Bucket]int64{}, SubjectMs: map[string]int64{}, RuleMs: map[string]int64{},
 		StudyTop: map[string]int64{}, OffTop: map[string]int64{}, Reasons: map[string]int{}, Flags: map[string]bool{},
-		Segments: []Segment{}, Titles: []TitleLog{}, Events: []string{}}
+		Segments: []Segment{}, Titles: []TitleLog{}, Events: []string{}, Items: map[string]int64{}, Marked: []string{}}
 }
 
 // Fix fills nil maps after loading an older or damaged file.
@@ -91,6 +101,12 @@ func (d *DayState) Fix() {
 	if d.Events == nil {
 		d.Events = []string{}
 	}
+	if d.Items == nil {
+		d.Items = map[string]int64{}
+	}
+	if d.Marked == nil {
+		d.Marked = []string{}
+	}
 }
 
 // OffUsedMs: off-task plus untracked time, which both count against the limit.
@@ -103,7 +119,12 @@ type Offline struct {
 	Subject   string    `json:"subject"`
 	Started   time.Time `json:"started"`
 	NextCheck time.Time `json:"nextCheck"`
+	// CheckShown: the notice for the current check was already sent.
+	CheckShown bool `json:"checkShown,omitempty"`
 }
+
+// StateVersion is the version of the saved state this build writes. Older states are migrated once on load.
+const StateVersion = 2
 
 // State is everything saved between runs.
 type State struct {
@@ -120,11 +141,25 @@ type State struct {
 	PassAsked    time.Time     `json:"passAsked"`
 	Offline      Offline       `json:"offline"`
 	LastStudyURL string        `json:"lastStudyUrl"`
+
+	// InstalledAt is when counting first started. The watch-only first day ends at the first day start
+	// at least 20 hours later. Zero means "set it on the first tick".
+	InstalledAt time.Time `json:"installedAt"`
+
+	// Clock anchor (A3): the boot the last tick ran in, the time since boot at that tick, and the clock
+	// offset in force then. On a restart in the same boot, trusted time = LastTrusted + elapsed boot time.
+	ClockBoot     string `json:"clockBoot,omitempty"`
+	ClockTickMs   int64  `json:"clockTickMs,omitempty"`
+	ClockOffsetMs int64  `json:"clockOffsetMs,omitempty"`
+
+	// The time zone (seconds east of UTC) frozen for study day ZoneDay: a zone change waits until the next day.
+	ZoneDay    string `json:"zoneDay,omitempty"`
+	ZoneOffset int    `json:"zoneOffset,omitempty"`
 }
 
 // NewState for a first run on `day`.
 func NewState(day string) *State {
-	return &State{Version: 1, InstallDay: day, Settings: SettingsState{Active: DefaultSettings()}, Day: NewDay(day)}
+	return &State{Version: StateVersion, InstallDay: day, Settings: SettingsState{Active: DefaultSettings()}, Day: NewDay(day)}
 }
 
 // Clone copies a day so it can be read while counting goes on.
@@ -150,6 +185,8 @@ func (d DayState) Clone() DayState {
 	for k, v := range d.Flags {
 		c.Flags[k] = v
 	}
+	c.Items = cp(d.Items)
+	c.Marked = append([]string(nil), d.Marked...)
 	c.Segments = append([]Segment(nil), d.Segments...)
 	c.Titles = append([]TitleLog(nil), d.Titles...)
 	c.Events = append([]string(nil), d.Events...)

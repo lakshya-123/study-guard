@@ -155,15 +155,15 @@ func (fs *FileStore) Days() []string {
 	return out
 }
 
-// Heartbeats reads the watchdog's heartbeat files for (from, to].
-func (fs *FileStore) Heartbeats(from, to time.Time) []time.Time {
+// Heartbeats reads the watchdog's heartbeat files for (from, to], oldest first. A second written twice counts once.
+func (fs *FileStore) Heartbeats(from, to time.Time) []Heartbeat {
 	if fs.AliveDir == "" || !to.After(from) {
 		return nil
 	}
 	if to.Sub(from) > 14*24*time.Hour {
 		from = to.Add(-14 * 24 * time.Hour)
 	}
-	var out []time.Time
+	var out []Heartbeat
 	seen := map[int64]bool{}
 	for d := from.UTC().Truncate(24 * time.Hour); !d.After(to.UTC()); d = d.Add(24 * time.Hour) {
 		f, err := os.Open(filepath.Join(fs.AliveDir, d.Format("20060102")+".log"))
@@ -172,23 +172,23 @@ func (fs *FileStore) Heartbeats(from, to time.Time) []time.Time {
 		}
 		sc := bufio.NewScanner(f)
 		for sc.Scan() {
-			n, err := strconv.ParseInt(strings.TrimSpace(sc.Text()), 10, 64)
-			if err != nil || seen[n] {
+			h, ok := ParseHeartbeat(sc.Text())
+			if !ok || seen[h.T.Unix()] {
 				continue
 			}
-			t := time.Unix(n, 0)
-			if t.After(from) && !t.After(to) {
-				seen[n] = true
-				out = append(out, t)
+			if h.T.After(from) && !h.T.After(to) {
+				seen[h.T.Unix()] = true
+				out = append(out, h)
 			}
 		}
 		f.Close()
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Before(out[j]) })
+	sort.SliceStable(out, func(i, j int) bool { return out[i].T.Before(out[j].T) })
 	return out
 }
 
-// AppendHeartbeat is what the watchdog service writes every 10 seconds. Files are named by UTC date.
+// AppendHeartbeat writes an old-format line (the time only). Such lines count as untracked in a gap.
+// Deprecated: the watchdog writes AppendHeartbeatV2.
 func AppendHeartbeat(dir string, t time.Time) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err

@@ -2,7 +2,9 @@ package core
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -11,6 +13,7 @@ import (
 // Window is the window in front, as Windows reports it.
 type Window struct {
 	Exe   string `json:"exe"`
+	Path  string `json:"path,omitempty"` // full path of the program file; "" when Windows didn't say
 	Title string `json:"title"`
 	Hwnd  uint64 `json:"hwnd"`
 	Pid   uint32 `json:"pid"`
@@ -42,6 +45,7 @@ type AudioProc struct {
 	Key   string `json:"key"`
 	Pid   uint32 `json:"pid"`
 	Exe   string `json:"exe"`
+	Path  string `json:"path,omitempty"` // full path of the program file; "" when unknown
 	Title string `json:"title"`
 }
 
@@ -54,6 +58,15 @@ type Obs struct {
 	IdleFor time.Duration // time since the last keyboard or mouse input
 	Fg      Window
 	Audio   []AudioProc
+
+	// BootID names this Windows boot (for example the registry value
+	// HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters\BootId).
+	// It must change whenever SinceBoot starts again from zero, Fast Startup boots included. "" = unknown.
+	BootID string
+	// SinceBoot is the time since that boot, INCLUDING time asleep or hibernated (GetTickCount64 or
+	// QueryInterruptTime, not the "unbiased" timer). With BootID it lets a restarted agent carry on with
+	// the time it trusted, so a clock change plus a restart can't start a fresh day.
+	SinceBoot time.Duration
 }
 
 // Note is a Windows notification to show.
@@ -85,6 +98,9 @@ type Action struct {
 	Notes       []Note      `json:"notes,omitempty"`
 	Prompt      *AwayPrompt `json:"prompt,omitempty"`
 	Day         string      `json:"day"`
+	// SaveNow: time was booked from the watchdog's heartbeats (or restored from them). Save the state at
+	// once, so a kill right after can't book the same gap twice.
+	SaveNow bool `json:"saveNow,omitempty"`
 }
 
 // TabDecision tells the extension what to do with one tab.
@@ -97,9 +113,6 @@ type TabDecision struct {
 	Reason  string   `json:"reason,omitempty"`
 }
 
-// HeartbeatSource returns the watchdog service's heartbeat times in (from, to].
-type HeartbeatSource func(from, to time.Time) []time.Time
-
 // Archive keeps finished days.
 type Archive interface {
 	SaveDay(DayState) error
@@ -108,33 +121,58 @@ type Archive interface {
 
 // rec is a recent stretch, kept for an hour so idle time can be corrected afterwards.
 type rec struct {
-	Start   time.Time `json:"s"`
-	End     time.Time `json:"e"`
-	Ms      int64     `json:"ms"`
-	Bucket  Bucket    `json:"b"`
-	Label   string    `json:"l"`
-	Subject string    `json:"sub"`
-	Rule    string    `json:"r"`
-	Why     string    `json:"w"`
-	Media   bool      `json:"m"`
-	Self    bool      `json:"self"`
+	Start      time.Time `json:"s"`
+	End        time.Time `json:"e"`
+	Ms         int64     `json:"ms"`
+	Bucket     Bucket    `json:"b"`
+	Label      string    `json:"l"`
+	Subject    string    `json:"sub"`
+	Rule       string    `json:"r"`
+	Why        string    `json:"w"`
+	Media      bool      `json:"m"`  // off-task sound or video (never moved to away)
+	StudyMedia bool      `json:"sm"` // a visible study video playing (never moved to away)
+	Self       bool      `json:"self"`
+	Fault      bool      `json:"f"` // Study Guard's own lost time (BOff, counted in FaultMs)
+	Kind       string    `json:"k"` // site, app or file, for the day review
+	Name       string    `json:"n"`
 }
 
 const (
-	HeartbeatEvery   = 10 * time.Second
-	gapThreshold     = 5 * time.Second
-	clockSlack       = 3 * time.Second
-	ringKeep         = 60 * time.Minute
-	extStale         = 5 * time.Second
-	unknownGrace     = 2 * time.Minute
-	mismatchGrace    = 4 * time.Second
-	awayPromptMin    = 5 * time.Minute
-	awayPromptMax    = 45 * time.Minute
-	awayPromptWindow = 60 * time.Second
-	offlineCheck     = 60 * time.Minute
-	offlineGrace     = 10 * time.Minute
-	remindEvery      = 10 * time.Minute
-	SelfSubject      = "Offline (self-reported)"
+	HeartbeatEvery = 10 * time.Second
+	gapThreshold   = 5 * time.Second
+	// StallMax: a pause of the running agent up to this long, without a resume, is Study Guard's own stall.
+	// Longer pauses are a frozen or sleeping laptop (Modern Standby) and are not counted.
+	StallMax = 60 * time.Second
+	// FaultAllowance: time a day that Study Guard may lose by its own fault without counting it anywhere.
+	FaultAllowance = 15 * time.Minute
+
+	clockSlack    = 3 * time.Second
+	ringKeep      = 60 * time.Minute
+	extStale      = 5 * time.Second
+	unknownGrace  = 2 * time.Minute
+	mismatchGrace = 4 * time.Second
+	// ChromeGrace: Chrome without a fresh report from the extension is Essential this long after it comes
+	// to the front, after a resume and after the agent starts. Then it counts as off-task.
+	ChromeGrace      = 6 * time.Second
+	chromeGraceAgain = 60 * time.Second // no new grace within this long of charging a silent Chrome
+	// BlockDebounce: an off-task window must stay in front this long before it is minimised and covered.
+	BlockDebounce = 2 * time.Second
+
+	awayPromptMin = 5 * time.Minute
+	awayPromptMax = 45 * time.Minute
+	// AwayPromptWindow: how long "were you studying?" can be answered.
+	AwayPromptWindow = 10 * time.Minute
+	// StudyVideoMax: a visible study video keeps idle time as study for at most this long without input.
+	StudyVideoMax = 90 * time.Minute
+
+	// The offline timer asks "still studying?" at a random time 45-75 minutes after the last answer,
+	// and stops when there is no answer within OfflineGrace.
+	OfflineCheckMin = 45 * time.Minute
+	OfflineCheckMax = 75 * time.Minute
+	OfflineGrace    = 15 * time.Minute
+
+	remindEvery = 10 * time.Minute
+	SelfSubject = "Offline (self-reported)"
 )
 
 // Engine holds the rules and the day's record. All methods are safe to call from several goroutines.
@@ -146,42 +184,68 @@ type Engine struct {
 	Arch       Archive
 	StudyFiles map[string]bool
 	UIPorts    []int
+	// Rand returns a number in [0, 1); it picks the offline check times. Tests may replace it.
+	Rand func() float64
 
-	cls         Classifier
-	have        bool
-	lastMono    time.Duration
-	lastWall    time.Time
-	offset      time.Duration
-	trusted     time.Time
+	cls      Classifier
+	have     bool
+	lastMono time.Duration
+	lastWall time.Time
+	prevMono time.Duration // the tick before this one
+	offset   time.Duration
+	trusted  time.Time
+
 	browser     *BrowserReport
 	browserAt   time.Duration
 	everBrowser bool
+	focusedRep  *BrowserReport // the last report that had a focused window
+	focusedAt   time.Duration
 
-	unknownSince     time.Duration
-	unknownOn        bool
-	mismatchSince    time.Duration
-	mismatchOn       bool
-	inAway           bool
-	awayStart        time.Time
-	awayMs           int64
-	prompt           *AwayPrompt
-	promptSeq        int64
-	muted            map[string]bool
-	lastNote         map[string]time.Time
-	Recent           []rec
-	lastAction       Action
-	pendingUntracked []rec
-	pendingDay       string
+	startMono      time.Duration
+	resumeMono     time.Duration
+	chromeFrontAt  time.Duration
+	lastFgChrome   bool
+	staleCharged   bool
+	staleChargedAt time.Duration
+	extGrace       bool
+
+	offFgOn    bool
+	offFgKey   string
+	offFgSince time.Duration
+
+	unknownSince  time.Duration
+	unknownOn     bool
+	mismatchSince time.Duration
+	mismatchOn    bool
+	inAway        bool
+	awayStart     time.Time
+	awayMs        int64
+	prompt        *AwayPrompt
+	promptSeq     int64
+	muted         map[string]bool
+	lastNote      map[string]time.Time
+	Recent        []rec
+	lastAction    Action
+
+	prevRecent []rec // the previous day's ring, so idle time just before the day start can still be corrected
+	prevDay    string
+	pending    map[string][]rec // gap time for the day that starts on this tick
+	saveNow    bool
+	startNotes []string
+
+	fixedZone *time.Location
+	fixedOff  int
 }
 
-// NewEngine wraps a loaded state.
+// NewEngine wraps a loaded state. An older saved state is migrated here, once.
 func NewEngine(s *State, loc *time.Location, hb HeartbeatSource, arch Archive) *Engine {
 	if loc == nil {
 		loc = time.Local
 	}
 	s.Day.Fix()
 	s.Settings.Active = s.Settings.Active.Normalize()
-	e := &Engine{S: s, Loc: loc, HB: hb, Arch: arch, StudyFiles: map[string]bool{}, muted: map[string]bool{}, lastNote: map[string]time.Time{}}
+	e := &Engine{S: s, Loc: loc, HB: hb, Arch: arch, StudyFiles: map[string]bool{}, muted: map[string]bool{}, lastNote: map[string]time.Time{}, Rand: rand.Float64}
+	e.migrate()
 	e.rebuild()
 	return e
 }
@@ -208,8 +272,20 @@ func (e *Engine) SetUIPorts(p []int) {
 
 func (e *Engine) set() Settings { return e.S.Settings.Active }
 
-// WatchOnly: on the install day nothing is blocked unless "start blocking now" was pressed.
-func (e *Engine) watchOnly() bool { return e.S.Day.Day == e.S.InstallDay && !e.S.EnforceEarly }
+// watchOnly: nothing is blocked until the first day that starts at least 20 hours after counting began,
+// unless "start blocking now" was pressed.
+func (e *Engine) watchOnly() bool {
+	if e.S.EnforceEarly {
+		return false
+	}
+	if e.S.Day.Day == e.S.InstallDay {
+		return true
+	}
+	if e.S.InstalledAt.IsZero() {
+		return false
+	}
+	return DayStart(e.S.Day.Day, e.set().DayStartHour, e.zone()).Before(e.S.InstalledAt.Add(20 * time.Hour))
+}
 
 // Trusted is the current trusted wall time.
 func (e *Engine) Trusted() time.Time {
@@ -218,7 +294,30 @@ func (e *Engine) Trusted() time.Time {
 	return e.trusted
 }
 
-func (e *Engine) dayKey(t time.Time) string { return DayKey(t, e.set().DayStartHour, e.Loc) }
+// zone is the time zone of the current study day: a zone change waits until the next day starts.
+func (e *Engine) zone() *time.Location {
+	if e.S.ZoneDay == "" || e.S.ZoneDay != e.S.Day.Day {
+		return e.Loc
+	}
+	t := e.trusted
+	if t.IsZero() {
+		t = e.S.LastTrusted
+	}
+	if _, off := t.In(e.Loc).Zone(); off == e.S.ZoneOffset {
+		return e.Loc
+	}
+	if e.fixedZone == nil || e.fixedOff != e.S.ZoneOffset {
+		e.fixedZone, e.fixedOff = time.FixedZone(fmt.Sprintf("UTC%+.1f", float64(e.S.ZoneOffset)/3600), e.S.ZoneOffset), e.S.ZoneOffset
+	}
+	return e.fixedZone
+}
+
+func (e *Engine) freezeZone(day string, now time.Time) {
+	_, off := now.In(e.Loc).Zone()
+	e.S.ZoneDay, e.S.ZoneOffset = day, off
+}
+
+func (e *Engine) dayKey(t time.Time) string { return DayKey(t, e.set().DayStartHour, e.zone()) }
 
 // ---------- ticking ----------
 
@@ -226,29 +325,38 @@ func (e *Engine) dayKey(t time.Time) string { return DayKey(t, e.set().DayStartH
 func (e *Engine) Tick(o Obs) Action {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.saveNow = false
 
-	var delta time.Duration
-	gap := false
+	var delta, stall time.Duration
+	fresh := false
 	if !e.have {
-		e.have = true
-		e.offset = 0
-		gap = true
+		e.have, fresh = true, true
+		e.startMono, e.prevMono = o.Mono, o.Mono
+		e.offset = e.anchorOffset(o)
 	} else {
+		e.prevMono = e.lastMono
 		dm := o.Mono - e.lastMono
 		dw := o.Wall.Sub(e.lastWall)
 		if dm < 0 {
 			dm = 0
 		}
-		if o.Resumed || dm > gapThreshold {
-			gap = true
-		} else {
+		switch {
+		case o.Resumed:
+			e.resumeMono = o.Mono // asleep: not counted
+		case dm > StallMax:
+			// Frozen or asleep without a resume signal (Modern Standby): not counted anywhere.
+		default:
 			if diff := dw - dm; diff > clockSlack || diff < -clockSlack {
 				// Someone changed the clock: keep counting with the clock as it was.
 				e.offset -= diff
 				e.S.Day.ClockChanges++
 				e.event("clock changed by %s", roundDur(diff))
 			}
-			delta = dm
+			if dm > gapThreshold {
+				stall = dm // our own loop stalled
+			} else {
+				delta = dm
+			}
 		}
 	}
 	e.lastMono, e.lastWall = o.Mono, o.Wall
@@ -260,14 +368,35 @@ func (e *Engine) Tick(o Obs) Action {
 	}
 	prev := e.S.LastTrusted
 	e.trusted = now
+	if e.S.InstalledAt.IsZero() {
+		e.S.InstalledAt = now
+	}
+	if e.S.ZoneDay == "" {
+		e.freezeZone(e.S.Day.Day, now)
+	}
+	for _, n := range e.startNotes {
+		e.event("%s", n)
+	}
+	e.startNotes = nil
 
-	if gap && !prev.IsZero() && now.Sub(prev) > gapThreshold {
+	if fresh && !prev.IsZero() && now.Sub(prev) > gapThreshold {
 		e.handleGap(prev, now)
 	}
+	if stall > 0 && !o.Locked {
+		e.bookFault(e.S.Day.Day, e.S.Day.Day, now.Add(-stall), now, "Study Guard paused")
+	}
 	e.rollDay(now)
+	if fresh {
+		e.restoreOffUsed(now)
+	}
 	e.S.LastTrusted = now
+	if o.BootID != "" {
+		e.S.ClockBoot, e.S.ClockTickMs = o.BootID, o.SinceBoot.Milliseconds()
+	}
+	e.S.ClockOffsetMs = e.offset.Milliseconds()
 
 	a := e.step(o, now, delta)
+	a.SaveNow = e.saveNow
 	e.lastAction = a
 	return a
 }
@@ -281,76 +410,11 @@ func roundDur(d time.Duration) string {
 
 func (e *Engine) event(f string, args ...any) {
 	msg := fmt.Sprintf(f, args...)
-	ts := e.trusted.In(e.Loc).Format("15:04")
+	ts := e.trusted.In(e.zone()).Format("15:04")
 	ev := ts + " " + msg
 	if len(e.S.Day.Events) < 500 {
 		e.S.Day.Events = append(e.S.Day.Events, ev)
 	}
-}
-
-// handleGap books the time the agent was not running. Where the watchdog service was alive, it was untracked.
-func (e *Engine) handleGap(from, to time.Time) {
-	if e.HB == nil {
-		return
-	}
-	beats := e.HB(from, to)
-	if len(beats) == 0 {
-		return
-	}
-	sort.Slice(beats, func(i, j int) bool { return beats[i].Before(beats[j]) })
-	var total time.Duration
-	byDay := map[string]int64{}
-	var first, last time.Time
-	for _, b := range beats {
-		if !b.After(from) || b.After(to) {
-			continue
-		}
-		if first.IsZero() {
-			first = b
-		}
-		last = b
-		ms := HeartbeatEvery.Milliseconds()
-		if total+HeartbeatEvery > to.Sub(from) {
-			ms = (to.Sub(from) - total).Milliseconds()
-		}
-		if ms <= 0 {
-			break
-		}
-		total += time.Duration(ms) * time.Millisecond
-		byDay[e.dayKey(b)] += ms
-	}
-	if total == 0 {
-		return
-	}
-	start := first.Add(-HeartbeatEvery)
-	if start.Before(from) {
-		start = from
-	}
-	end := last
-	for day, ms := range byDay {
-		if day == e.S.Day.Day {
-			e.addRec(rec{Start: start, End: end, Ms: ms, Bucket: BUntracked, Label: "Study Guard was not running", Why: "untracked counts as off-task"})
-			continue
-		}
-		if e.Arch != nil {
-			if d, ok := e.Arch.LoadDay(day); ok {
-				d.Fix()
-				d.Ms[BUntracked] += ms
-				d.Segments = append(d.Segments, Segment{Start: start, End: end, Bucket: BUntracked, Label: "Study Guard was not running"})
-				_ = e.Arch.SaveDay(d)
-			} else if day > e.S.Day.Day {
-				// belongs to a day not started yet: it will be started by rollDay right after; keep for it
-				e.pendingUntracked = append(e.pendingUntracked, rec{Start: start, End: end, Ms: ms, Bucket: BUntracked, Label: "Study Guard was not running"})
-				e.pendingDay = day
-			} else {
-				d := NewDay(day)
-				d.Ms[BUntracked] += ms
-				d.Segments = append(d.Segments, Segment{Start: start, End: end, Bucket: BUntracked, Label: "Study Guard was not running"})
-				_ = e.Arch.SaveDay(d)
-			}
-		}
-	}
-	e.event("Study Guard was not running for %s while the laptop was on", time.Duration(total).Round(time.Second))
 }
 
 // rollDay starts a new study day when the clock passes the day start.
@@ -359,6 +423,8 @@ func (e *Engine) rollDay(now time.Time) {
 	if day <= e.S.Day.Day { // never go back to an older day
 		return
 	}
+	e.prevRecent = append([]rec(nil), e.Recent...)
+	e.prevDay = e.S.Day.Day
 	e.commitAll()
 	old := e.S.Day
 	old.GoalMin = e.set().StudyGoalMin
@@ -368,36 +434,42 @@ func (e *Engine) rollDay(now time.Time) {
 	}
 	e.S.Day = NewDay(day)
 	e.S.Settings = Roll(e.S.Settings, day)
+	e.freezeZone(day, now)
 	e.rebuild()
 	e.prompt = nil
 	e.inAway = false
 	e.awayMs = 0
-	if e.pendingDay == day {
-		for _, r := range e.pendingUntracked {
-			e.addRec(r)
-		}
+	for _, r := range e.pending[day] {
+		e.addRec(r)
 	}
-	e.pendingUntracked, e.pendingDay = nil, ""
+	e.pending = nil
 }
 
 // step sorts this second and decides what to enforce.
 func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 	s := e.set()
-	a := Action{Day: e.S.Day.Day}
+	d := &e.S.Day
+	a := Action{Day: d.Day}
 	ms := delta.Milliseconds()
-	media := false
-	selfStudy := false
+	media, selfStudy, studyVideo := false, false, false
+	ours := isOursAt(o.Fg.Exe, o.Fg.Path)
+	e.extGrace = false
+	chromeNow := !o.Locked && strings.EqualFold(o.Fg.Exe, ChromeExe)
+	if chromeNow && !e.lastFgChrome {
+		e.chromeFrontAt = o.Mono
+	}
+	e.lastFgChrome = chromeNow
 
 	var b Bucket
 	var v Verdict
 
 	// Using another program while the offline timer runs pauses the timer: that time is sorted as usual.
-	if e.S.Offline.Active && !e.S.Offline.Paused && !o.Locked && o.IdleFor < time.Minute && !isOurs(o.Fg.Exe) && o.Fg.Exe != "" {
+	if e.S.Offline.Active && !e.S.Offline.Paused && !o.Locked && o.IdleFor < time.Minute && !ours && o.Fg.Exe != "" {
 		e.S.Offline.Paused = true
 		e.event("offline study paused: you used %s", o.Fg.Exe)
 		a.Notes = append(a.Notes, Note{Key: "offline-paused", Title: "Offline study paused", Text: "You started using the laptop, so the offline timer paused. Resume it from Study Guard."})
 	}
-	offlineCounts := e.S.Offline.Active && !(e.S.Offline.Paused && o.IdleFor < time.Minute && !isOurs(o.Fg.Exe))
+	offlineCounts := e.S.Offline.Active && !(e.S.Offline.Paused && o.IdleFor < time.Minute && !ours)
 	switch {
 	case o.Locked:
 		b, v = BOff, Verdict{Label: "Locked or asleep"}
@@ -411,14 +483,19 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 		case off.Paused:
 			b, v = BAway, Verdict{Label: "Offline study paused"}
 			a.Overlay = "offline"
-		case !off.NextCheck.IsZero() && now.After(off.NextCheck.Add(offlineGrace)):
+		case !off.NextCheck.IsZero() && now.After(off.NextCheck.Add(OfflineGrace)):
 			e.S.Offline = Offline{}
-			e.event("offline study stopped: no answer to the hourly check")
-			a.Notes = append(a.Notes, Note{Key: "offline-stop", Title: "Offline study stopped", Text: "There was no answer to the hourly check, so the timer stopped."})
+			e.event("offline study stopped: no answer to the check")
+			a.Notes = append(a.Notes, Note{Key: "offline-stop", Title: "Offline study stopped", Text: "There was no answer to the check, so the timer stopped."})
 			b, v = BAway, Verdict{Label: "Away"}
 		case !off.NextCheck.IsZero() && now.After(off.NextCheck):
 			b, v = BAway, Verdict{Label: "Offline study: waiting for your check"}
 			a.Overlay = "offline-check"
+			if !off.CheckShown {
+				e.S.Offline.CheckShown = true
+				a.Notes = append(a.Notes, Note{Key: "offline-check", Title: "Still studying " + off.Subject + "?",
+					Text: fmt.Sprintf("Answer in Study Guard by %s, or the offline timer stops.", clockAt(off.NextCheck.Add(OfflineGrace), e.zone()))})
+			}
 		default:
 			b, v = BStudy, Verdict{Cat: CatStudy, Label: "Offline study", Subject: off.Subject}
 			selfStudy = true
@@ -430,10 +507,15 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 	if b == "" {
 		fgV, fgIsChrome = e.classifyFg(o, now)
 		mv, isMedia := e.offTaskMedia(o)
-		studyMedia := e.studyMediaPlaying(o, fgIsChrome)
+		studyMedia := e.studyMediaPlaying(o, fgIsChrome) && o.IdleFor < StudyVideoMax
 		switch {
 		case isMedia:
 			b, v, media = BOffTask, mv, true
+			if (fgV.Cat == CatStudy || fgV.Cat == CatEssential) && !d.Flags["offtask-sound"] {
+				d.Flags["offtask-sound"] = true
+				a.Notes = append(a.Notes, Note{Key: "offtask-sound", Title: "Sound counts as off-task",
+					Text: fmt.Sprintf("Sound from %s counts as off-task, even with study in front. Pause it to keep your off-task minutes.", strings.TrimPrefix(mv.Label, "Playing: "))})
+			}
 		case o.IdleFor >= time.Duration(s.IdleMin)*time.Minute && !studyMedia:
 			b, v = BAway, Verdict{Label: "Away"}
 		default:
@@ -441,30 +523,42 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 			switch fgV.Cat {
 			case CatStudy:
 				b = BStudy
-				if fgV.CapMin > 0 && fgV.RuleID != "" && e.S.Day.RuleMs[fgV.RuleID] >= int64(fgV.CapMin)*60000 {
+				if fgV.CapMin > 0 && fgV.RuleID != "" && d.RuleMs[fgV.RuleID] >= int64(fgV.CapMin)*60000 {
 					b = BOffTask
 					v.Why = fmt.Sprintf("past the %d-minute limit for %s", fgV.CapMin, labelOr(fgV.Subject, fgV.Label))
 					v.Cat = CatOffTask
 				}
+				studyVideo = b == BStudy && studyMedia
 			case CatEssential:
 				b = BEssential
 			default:
 				b = BOffTask
 			}
 		}
+		if studyMedia && o.IdleFor >= StudyVideoMax-5*time.Minute {
+			a.Notes = append(a.Notes, e.every(now, "still-watching", 30*time.Minute, "Still watching?",
+				"Press a key or move the mouse. Without any input the video stops counting as study in 5 minutes.")...)
+		}
 	}
 
 	// Away bookkeeping: correct the last idle minutes, and offer "were you studying?" on return.
 	if b == BAway && !e.inAway && !e.S.Offline.Active && !o.Locked {
 		e.inAway = true
-		e.awayStart = now.Add(-o.IdleFor)
-		e.awayMs = e.retroAway(e.awayStart)
+		from := now.Add(-o.IdleFor)
+		// A study video kept the idle time as study: away starts when it stopped.
+		for _, r := range e.Recent {
+			if r.StudyMedia && r.End.After(from) {
+				from = r.End
+			}
+		}
+		e.awayStart = from
+		e.awayMs = e.retroAway(from)
 	} else if b != BAway && b != BOff && e.inAway {
 		e.inAway = false
 		dur := now.Sub(e.awayStart)
 		if s.OfflineEnabled && dur >= awayPromptMin && dur <= awayPromptMax && e.awayMs > 0 {
 			e.promptSeq++
-			e.prompt = &AwayPrompt{ID: e.promptSeq, Ms: e.awayMs, Until: now.Add(awayPromptWindow), day: e.S.Day.Day, from: e.awayStart}
+			e.prompt = &AwayPrompt{ID: e.promptSeq, Ms: e.awayMs, Until: now.Add(AwayPromptWindow), day: d.Day, from: e.awayStart}
 			a.Prompt = e.prompt
 		}
 		e.awayMs = 0
@@ -480,7 +574,12 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 	}
 
 	if b != BOff && ms > 0 {
-		e.addRec(rec{Start: now.Add(-delta), End: now, Ms: ms, Bucket: b, Label: v.Label, Subject: v.Subject, Rule: v.RuleID, Why: v.Why, Media: media, Self: selfStudy})
+		r := rec{Start: now.Add(-delta), End: now, Ms: ms, Bucket: b, Label: v.Label, Subject: v.Subject, Rule: v.RuleID, Why: v.Why,
+			Media: media, StudyMedia: studyVideo, Self: selfStudy}
+		if b == BStudy || b == BEssential || b == BOffTask {
+			r.Kind, r.Name = v.Kind, v.Name
+		}
+		e.addRec(r)
 		if v.LogTitle && b == BStudy {
 			e.logTitle(v.Label, o, ms)
 		}
@@ -491,10 +590,20 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 		}
 	}
 
-	// Enforcement.
+	// Enforcement. An off-task window must stay in front BlockDebounce before it is covered, so a pop-up
+	// that takes focus for a second never minimises anything.
 	blocking, why := e.blocking(now)
 	a.Bucket, a.Now = b, v
-	if b == BOffTask && !media && blocking && a.Overlay == "" {
+	fgOff := b == BOffTask && !media
+	if fgOff {
+		key := strings.ToLower(o.Fg.Exe) + "|" + strconv.FormatUint(o.Fg.Hwnd, 10)
+		if !e.offFgOn || e.offFgKey != key {
+			e.offFgOn, e.offFgKey, e.offFgSince = true, key, e.prevMono
+		}
+	} else {
+		e.offFgOn = false
+	}
+	if fgOff && blocking && a.Overlay == "" && o.Mono-e.offFgSince >= BlockDebounce {
 		if !fgIsChrome || e.browserStale(o) || e.mismatchOn {
 			a.BlockFg, a.BlockReason, a.FgHwnd = true, why, o.Fg.Hwnd
 			a.Overlay = "block"
@@ -511,7 +620,7 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 			if strings.EqualFold(p.Exe, ChromeExe) {
 				continue
 			}
-			pv := e.cls.ClassifyApp(p.Exe, p.Title)
+			pv := e.cls.ClassifyAppAt(p.Exe, p.Path, p.Title)
 			if pv.Cat == CatOffTask || pv.Cat == "" {
 				want[p.Key] = true
 			}
@@ -547,13 +656,37 @@ func (e *Engine) browserStale(o Obs) bool {
 	return e.browser == nil || o.Mono-e.browserAt > extStale
 }
 
-func (e *Engine) focusedTab() *Tab {
-	if e.browser == nil || e.browser.FocusedWindow == 0 {
+// focusRep is the report that says which tab has focus. With two Chrome profiles reporting, the one
+// without a focused window doesn't hide the other's focused tab for up to extStale.
+func (e *Engine) focusRep() *BrowserReport {
+	if e.browser == nil {
 		return nil
 	}
-	for i := range e.browser.Tabs {
-		t := &e.browser.Tabs[i]
-		if t.WindowID == e.browser.FocusedWindow && t.Active {
+	if e.browser.FocusedWindow == 0 && e.focusedRep != nil && e.browserAt-e.focusedAt <= extStale {
+		return e.focusedRep
+	}
+	return e.browser
+}
+
+// reportTabs: the tabs of the latest report, plus the focused report's if it's another one still fresh.
+func (e *Engine) reportTabs() []Tab {
+	if e.browser == nil {
+		return nil
+	}
+	if fr := e.focusRep(); fr != nil && fr != e.browser {
+		return append(append([]Tab(nil), e.browser.Tabs...), fr.Tabs...)
+	}
+	return e.browser.Tabs
+}
+
+func (e *Engine) focusedTab() *Tab {
+	rep := e.focusRep()
+	if rep == nil || rep.FocusedWindow == 0 {
+		return nil
+	}
+	for i := range rep.Tabs {
+		t := &rep.Tabs[i]
+		if t.WindowID == rep.FocusedWindow && t.Active {
 			return t
 		}
 	}
@@ -567,10 +700,22 @@ func (e *Engine) classifyFg(o Obs, now time.Time) (Verdict, bool) {
 		e.unknownOn = false
 		if e.browserStale(o) {
 			e.mismatchOn = false
+			from := e.chromeFrontAt
+			if e.startMono > from {
+				from = e.startMono
+			}
+			if e.resumeMono > from {
+				from = e.resumeMono
+			}
+			if o.Mono-from < ChromeGrace && (!e.staleCharged || o.Mono-e.staleChargedAt >= chromeGraceAgain) {
+				e.extGrace = true
+				return Verdict{Cat: CatEssential, Label: "Chrome", Why: "waiting for the Study Guard extension"}, true
+			}
+			e.staleCharged, e.staleChargedAt = true, o.Mono
 			return Verdict{Cat: CatOffTask, Label: "Chrome", Why: "the Study Guard extension is not connected"}, true
 		}
 		t := e.focusedTab()
-		matches := t != nil && (t.Incognito == false) && ChromeTitleMatches(o.Fg.Title, t.Title)
+		matches := t != nil && !t.Incognito && ChromeTitleMatches(o.Fg.Title, t.Title)
 		if t == nil || !matches {
 			if !e.mismatchOn {
 				e.mismatchOn, e.mismatchSince = true, o.Mono
@@ -587,7 +732,7 @@ func (e *Engine) classifyFg(o Obs, now time.Time) (Verdict, bool) {
 		return e.cls.ClassifyURL(t.URL, t.Title), true
 	}
 	e.mismatchOn = false
-	v := e.cls.ClassifyApp(o.Fg.Exe, o.Fg.Title)
+	v := e.cls.ClassifyAppAt(o.Fg.Exe, o.Fg.Path, o.Fg.Title)
 	if v.Cat == "" {
 		if !e.unknownOn {
 			e.unknownOn, e.unknownSince = true, o.Mono
@@ -606,10 +751,13 @@ func isOurs(exe string) bool {
 	return x == "studyguard.exe" || x == "sgsvc.exe"
 }
 
+// isOursAt: our own program, run from where Windows programs live (a renamed copy elsewhere isn't ours).
+func isOursAt(exe, path string) bool { return isOurs(exe) && systemPathOK(path) }
+
 // offTaskMedia: is off-task sound or video playing anywhere?
 func (e *Engine) offTaskMedia(o Obs) (Verdict, bool) {
 	if !e.browserStale(o) {
-		for _, t := range e.browser.Tabs {
+		for _, t := range e.reportTabs() {
 			if t.Incognito {
 				continue
 			}
@@ -630,7 +778,7 @@ func (e *Engine) offTaskMedia(o Obs) (Verdict, bool) {
 		if strings.EqualFold(p.Exe, ChromeExe) || e.muted[p.Key] {
 			continue
 		}
-		v := e.cls.ClassifyApp(p.Exe, p.Title)
+		v := e.cls.ClassifyAppAt(p.Exe, p.Path, p.Title)
 		if v.Cat == CatOffTask {
 			v.Label = "Playing: " + v.Label
 			v.Why = "off-task sound"
@@ -644,13 +792,14 @@ func (e *Engine) overCap(v Verdict) bool {
 	return v.Cat == CatStudy && v.CapMin > 0 && v.RuleID != "" && e.S.Day.RuleMs[v.RuleID] >= int64(v.CapMin)*60000
 }
 
-// studyMediaPlaying: a study video or lecture plays in the focused tab, so no typing is fine.
+// studyMediaPlaying: a study video plays, visible, in the focused tab, so no typing is fine.
+// Sound alone (an artifact reading aloud, music) doesn't count: only a video he can see.
 func (e *Engine) studyMediaPlaying(o Obs, fgIsChrome bool) bool {
 	if !fgIsChrome || e.browserStale(o) {
 		return false
 	}
 	t := e.focusedTab()
-	if t == nil || !(t.Audible || t.VideoPlaying) {
+	if t == nil || !t.VideoPlaying || !t.Visible {
 		return false
 	}
 	return e.cls.ClassifyURL(t.URL, t.Title).Cat == CatStudy
@@ -676,314 +825,6 @@ func (e *Engine) logTitle(label string, o Obs, ms int64) {
 	}
 }
 
-// ---------- records ----------
-
-func (e *Engine) book(r rec, sign int64) {
-	d := &e.S.Day
-	m := r.Ms * sign
-	d.Ms[r.Bucket] += m
-	switch r.Bucket {
-	case BStudy:
-		if r.Subject != "" {
-			d.SubjectMs[r.Subject] += m
-		}
-		if r.Rule != "" {
-			d.RuleMs[r.Rule] += m
-		}
-		d.StudyTop[r.Label] += m
-		if r.Self {
-			d.SelfMs += m
-		}
-	case BOffTask:
-		d.OffTop[r.Label] += m
-		if r.Rule != "" {
-			d.RuleMs[r.Rule] += m
-		}
-	}
-	for _, mp := range []map[string]int64{d.SubjectMs, d.RuleMs, d.StudyTop, d.OffTop} {
-		for k, v := range mp {
-			if v <= 0 {
-				delete(mp, k)
-			}
-		}
-	}
-}
-
-func (e *Engine) addRec(r rec) {
-	if r.Ms <= 0 {
-		return
-	}
-	// Capped study rules keep counting their minutes even when the time turns off-task.
-	if r.Bucket == BOffTask && r.Rule != "" && !strings.Contains(r.Why, "limit") {
-		r.Rule = ""
-	}
-	e.book(r, 1)
-	n := len(e.Recent)
-	if n > 0 {
-		l := &e.Recent[n-1]
-		if l.Bucket == r.Bucket && l.Label == r.Label && l.Subject == r.Subject && l.Rule == r.Rule && l.Media == r.Media && l.Self == r.Self && l.Why == r.Why && r.Start.Sub(l.End) <= 3*time.Second && !r.Start.Before(l.Start) {
-			l.End, l.Ms = r.End, l.Ms+r.Ms
-			e.commitOld()
-			return
-		}
-	}
-	e.Recent = append(e.Recent, r)
-	e.commitOld()
-}
-
-func (e *Engine) commitOld() {
-	if len(e.Recent) == 0 {
-		return
-	}
-	cut := e.trusted.Add(-ringKeep)
-	i := 0
-	for i < len(e.Recent) && e.Recent[i].End.Before(cut) {
-		e.commit(e.Recent[i])
-		i++
-	}
-	if i > 0 {
-		e.Recent = append(e.Recent[:0:0], e.Recent[i:]...)
-	}
-}
-
-func (e *Engine) commitAll() {
-	for _, r := range e.Recent {
-		e.commit(r)
-	}
-	e.Recent = nil
-}
-
-func (e *Engine) commit(r rec) {
-	segs := &e.S.Day.Segments
-	sg := Segment{Start: r.Start, End: r.End, Bucket: r.Bucket, Label: r.Label, Subject: r.Subject, Why: r.Why, Self: r.Self}
-	if n := len(*segs); n > 0 {
-		l := &(*segs)[n-1]
-		if l.Bucket == sg.Bucket && l.Label == sg.Label && l.Subject == sg.Subject && l.Self == sg.Self && sg.Start.Sub(l.End) <= 3*time.Second && !sg.Start.Before(l.Start) {
-			l.End = sg.End
-			return
-		}
-	}
-	if len(*segs) < 20000 {
-		*segs = append(*segs, sg)
-	}
-}
-
-// retroAway moves time since `from` that was counted while you were already idle into "away".
-func (e *Engine) retroAway(from time.Time) int64 {
-	var moved int64
-	out := make([]rec, 0, len(e.Recent)+2)
-	for _, r := range e.Recent {
-		if r.Media || r.Self || r.End.Before(from) || r.End.Equal(from) || !(r.Bucket == BStudy || r.Bucket == BEssential || r.Bucket == BOffTask) {
-			out = append(out, r)
-			continue
-		}
-		var keep rec
-		hasKeep := false
-		if r.Start.Before(from) {
-			span := r.End.Sub(r.Start)
-			after := r.End.Sub(from)
-			msAfter := int64(float64(r.Ms) * float64(after) / float64(span))
-			keep = r
-			keep.End = from
-			keep.Ms = r.Ms - msAfter
-			hasKeep = true
-			e.book(r, -1)
-			e.book(keep, 1)
-			r.Start = from
-			r.Ms = msAfter
-		} else {
-			e.book(r, -1)
-		}
-		if hasKeep && keep.Ms > 0 {
-			out = append(out, keep)
-		}
-		ar := rec{Start: r.Start, End: r.End, Ms: r.Ms, Bucket: BAway, Label: "Away"}
-		if ar.Ms > 0 {
-			e.book(ar, 1)
-			moved += ar.Ms
-			if n := len(out); n > 0 && out[n-1].Bucket == BAway && out[n-1].Label == "Away" && ar.Start.Sub(out[n-1].End) <= 3*time.Second {
-				out[n-1].End = ar.End
-				out[n-1].Ms += ar.Ms
-			} else {
-				out = append(out, ar)
-			}
-		}
-	}
-	e.Recent = out
-	return moved
-}
-
-// ---------- rules on limits ----------
-
-func (e *Engine) effLimitMin() int {
-	s := e.set()
-	if !s.EarnedEnabled {
-		return s.LimitMin
-	}
-	hours := e.S.Day.Ms[BStudy] / 3600000
-	l := s.EarnedBaseMin + int(hours)*s.EarnedPerHourMin
-	if l > s.LimitMin {
-		l = s.LimitMin
-	}
-	return l
-}
-
-func (e *Engine) passActive(now time.Time) bool {
-	return !e.S.PassUntil.IsZero() && e.S.PassUntil.After(now) && e.S.PassUntil.Sub(now) <= time.Duration(maxI(e.S.PassLen, 1))*time.Minute
-}
-
-func (e *Engine) focusActive(now time.Time) bool {
-	return !e.S.FocusUntil.IsZero() && e.S.FocusUntil.After(now) && e.S.FocusUntil.Sub(now) <= time.Duration(maxI(e.S.FocusLen, 1))*time.Minute
-}
-
-func (e *Engine) nightActive(now time.Time) bool {
-	s := e.set()
-	return s.NightEnabled && InWindow(MinuteOfDay(now, e.Loc), s.NightStartMin, s.NightEndMin)
-}
-
-// blocking: should off-task things be stopped right now? Also returns the reason to show.
-func (e *Engine) blocking(now time.Time) (bool, string) {
-	s := e.set()
-	if e.watchOnly() || s.Mode != ModeBlock {
-		return false, ""
-	}
-	// A focus block can't be skipped with a pass.
-	if e.focusActive(now) {
-		return true, "focus"
-	}
-	if e.passActive(now) {
-		return false, ""
-	}
-	if e.nightActive(now) {
-		return true, "night"
-	}
-	if e.S.Day.OffUsedMs() >= int64(e.effLimitMin())*60000 {
-		return true, "limit"
-	}
-	return false, ""
-}
-
-// notices decides which one-time Windows notifications to show now.
-func (e *Engine) notices(now time.Time, o Obs, fgIsChrome bool) []Note {
-	var out []Note
-	d := &e.S.Day
-	s := e.set()
-	lim := int64(e.effLimitMin()) * 60000
-	used := d.OffUsedMs()
-	once := func(key, title, text string) {
-		if !d.Flags[key] {
-			d.Flags[key] = true
-			out = append(out, Note{Key: key, Title: title, Text: text})
-		}
-	}
-	every := func(key string, gap time.Duration, title, text string) {
-		if t, ok := e.lastNote[key]; !ok || now.Sub(t) >= gap {
-			e.lastNote[key] = now
-			out = append(out, Note{Key: key, Title: title, Text: text})
-		}
-	}
-	if lim >= 15*60000 && used >= lim-10*60000 && used < lim {
-		once("left10", "10 minutes of off-task time left", "After that, off-task sites and apps are blocked until 4 AM.")
-	}
-	if lim > 0 && used >= lim {
-		if s.Mode == ModeBlock && !e.watchOnly() {
-			once("used", "Off-task time is used up", "Off-task sites and apps are blocked until the day resets.")
-		} else if s.Mode == ModeRemind && o.IdleFor < time.Minute && e.lastAction.Bucket == BOffTask {
-			every("remind", remindEvery, "You're past your off-task limit", fmt.Sprintf("%s off-task today. Time to get back to study.", fmtMin(used)))
-		}
-	}
-	if fgIsChrome && e.browserStale(o) && e.everBrowser {
-		every("ext", 10*time.Minute, "Chrome extension not connected", "Chrome time counts as off-task until the Study Guard extension is back on.")
-	} else if fgIsChrome && e.browserStale(o) && !e.everBrowser {
-		every("ext-first", 30*time.Minute, "Connect the Chrome extension", "Open Study Guard and follow the Chrome step. Until then Chrome counts as off-task.")
-	}
-	// Pace nudges at 1 PM and 6 PM.
-	mod := MinuteOfDay(now, e.Loc)
-	for _, h := range []int{13, 18} {
-		key := fmt.Sprintf("pace%d", h)
-		if mod >= h*60 && mod < h*60+30 && !d.Flags[key] {
-			p := e.pace(now)
-			d.Flags[key] = true
-			if p.ProjectedMin < s.StudyGoalMin && s.StudyGoalMin > 0 {
-				out = append(out, Note{Key: key, Title: "Behind your study goal", Text: fmt.Sprintf("%s studied. At this pace you reach %s by %s. You need %d minutes per remaining hour.", fmtMin(d.Ms[BStudy]), fmtMin(int64(p.ProjectedMin)*60000), clockStr(s.DayEndMin), p.NeedPerHourMin)})
-			}
-		}
-	}
-	return out
-}
-
-func fmtMin(ms int64) string {
-	m := ms / 60000
-	if m < 60 {
-		return fmt.Sprintf("%d min", m)
-	}
-	return fmt.Sprintf("%dh %02dm", m/60, m%60)
-}
-
-func clockStr(min int) string {
-	h, m := min/60, min%60
-	ap := "AM"
-	if h >= 12 {
-		ap = "PM"
-	}
-	h12 := h % 12
-	if h12 == 0 {
-		h12 = 12
-	}
-	if m == 0 {
-		return fmt.Sprintf("%d %s", h12, ap)
-	}
-	return fmt.Sprintf("%d:%02d %s", h12, m, ap)
-}
-
-// Pace is the study pace for today.
-type Pace struct {
-	ProjectedMin   int `json:"projectedMin"`
-	NeedPerHourMin int `json:"needPerHourMin"`
-	LeftMin        int `json:"leftMin"`
-}
-
-func (e *Engine) pace(now time.Time) Pace {
-	s := e.set()
-	study := e.S.Day.Ms[BStudy] / 60000
-	start := DayStart(e.S.Day.Day, s.DayStartHour, e.Loc)
-	first := start
-	for _, sg := range e.S.Day.Segments {
-		if sg.Bucket != BOff {
-			first = sg.Start
-			break
-		}
-	}
-	if len(e.S.Day.Segments) == 0 && len(e.Recent) > 0 {
-		first = e.Recent[0].Start
-	}
-	if first.Before(start) {
-		first = start
-	}
-	end := start.Add(time.Duration(((s.DayEndMin-s.DayStartHour*60)+24*60)%(24*60)) * time.Minute)
-	elapsed := now.Sub(first).Minutes()
-	left := end.Sub(now).Minutes()
-	if left < 0 {
-		left = 0
-	}
-	proj := float64(study)
-	if elapsed > 30 {
-		proj += float64(study) / elapsed * left
-	}
-	need := 0
-	if rem := float64(s.StudyGoalMin) - float64(study); rem > 0 {
-		if left >= 60 {
-			need = int(rem / (left / 60))
-		} else {
-			need = int(rem)
-		}
-		if need > 60 {
-			need = 60
-		}
-	}
-	return Pace{ProjectedMin: int(proj), NeedPerHourMin: need, LeftMin: int(left)}
-}
-
 // ---------- browser ----------
 
 // Browser takes a report from the extension and returns what to do with each tab.
@@ -993,6 +834,9 @@ func (e *Engine) Browser(rep BrowserReport, mono time.Duration) []TabDecision {
 	e.browser = &rep
 	e.browserAt = mono
 	e.everBrowser = true
+	if rep.FocusedWindow != 0 {
+		e.focusedRep, e.focusedAt = &rep, mono
+	}
 	now := e.trusted
 	blocking, why := e.blocking(now)
 	s := e.set()

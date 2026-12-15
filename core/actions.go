@@ -148,20 +148,34 @@ func (e *Engine) StartOffline(subject string) error {
 		subject = subject[:40]
 	}
 	now := e.trusted
-	e.S.Offline = Offline{Active: true, Subject: subject, Started: now, NextCheck: now.Add(offlineCheck)}
+	e.S.Offline = Offline{Active: true, Subject: subject, Started: now, NextCheck: e.nextCheck(now)}
 	e.event("offline study started: %s", subject)
 	return nil
 }
 
-// ConfirmOffline answers the hourly check.
+// nextCheck: the offline timer's next "still studying?" check, at a random time 45-75 minutes on,
+// so it can't be answered on a schedule.
+func (e *Engine) nextCheck(now time.Time) time.Time {
+	f := 0.5
+	if e.Rand != nil {
+		f = e.Rand()
+	}
+	if f < 0 || f >= 1 {
+		f = 0.5
+	}
+	return now.Add(OfflineCheckMin + time.Duration(f*float64(OfflineCheckMax-OfflineCheckMin)))
+}
+
+// ConfirmOffline answers the check.
 func (e *Engine) ConfirmOffline() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if !e.S.Offline.Active {
 		return ErrOfflineNone
 	}
-	e.S.Offline.NextCheck = e.trusted.Add(offlineCheck)
+	e.S.Offline.NextCheck = e.nextCheck(e.trusted)
 	e.S.Offline.Paused = false
+	e.S.Offline.CheckShown = false
 	return nil
 }
 
@@ -174,7 +188,8 @@ func (e *Engine) PauseOffline(pause bool) error {
 	}
 	e.S.Offline.Paused = pause
 	if !pause {
-		e.S.Offline.NextCheck = e.trusted.Add(offlineCheck)
+		e.S.Offline.NextCheck = e.nextCheck(e.trusted)
+		e.S.Offline.CheckShown = false
 	}
 	return nil
 }
@@ -300,6 +315,11 @@ type Snapshot struct {
 	PendingFrom  string           `json:"pendingFrom,omitempty"`
 	Sentence     string           `json:"sentence"`
 	RuleMs       map[string]int64 `json:"ruleMs"`
+	// FaultMs: time Study Guard lost by its own fault today and didn't count (up to 15 min).
+	FaultMs int64 `json:"faultMs"`
+	// Marked: sites and apps marked "This is study" today; MarksLeft: how many more may be marked.
+	Marked    []string `json:"marked"`
+	MarksLeft int      `json:"marksLeft"`
 }
 
 func top(m map[string]int64, n int) []Item {
@@ -338,7 +358,7 @@ func (e *Engine) Snap(mono time.Duration) Snapshot {
 		Mode: s.Mode, Current: e.lastAction, Pace: e.pace(now), ExtConnected: e.browser != nil && mono-e.browserAt <= extStale,
 		ExtEverSeen: e.everBrowser, Prompt: e.prompt, Titles: append([]TitleLog(nil), d.Titles...), ClockChanges: d.ClockChanges,
 		Settings: s, Pending: e.S.Settings.Pending, PendingFrom: e.S.Settings.PendingFromDay, Sentence: passSentence(s),
-		RuleMs: map[string]int64{},
+		RuleMs: map[string]int64{}, FaultMs: d.FaultMs, Marked: append([]string{}, d.Marked...), MarksLeft: e.marksLeft(),
 	}
 	for k, v := range d.Ms {
 		sn.Ms[k] = v
@@ -476,9 +496,14 @@ func (e *Engine) StateCopy() State {
 		cp.Flags[k] = v
 	}
 	cp.SelfMs, cp.PassesUsed, cp.ClockChanges, cp.GoalMin, cp.LimitMin = d.SelfMs, d.PassesUsed, d.ClockChanges, d.GoalMin, d.LimitMin
+	cp.FaultMs = d.FaultMs
+	for k, v := range d.Items {
+		cp.Items[k] = v
+	}
+	cp.Marked = append([]string{}, d.Marked...)
 	cp.Segments = append([]Segment(nil), d.Segments...)
 	for _, r := range e.Recent {
-		cp.Segments = append(cp.Segments, Segment{Start: r.Start, End: r.End, Bucket: r.Bucket, Label: r.Label, Subject: r.Subject, Why: r.Why, Self: r.Self})
+		appendSegment(&cp.Segments, r.segment())
 	}
 	cp.Titles = append([]TitleLog(nil), d.Titles...)
 	cp.Events = append([]string(nil), d.Events...)

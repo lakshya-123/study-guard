@@ -130,24 +130,44 @@ func DefaultRules() []Rule {
 	r := func(id, kind, pat string, cat Category, subj string, capMin int, logT, on bool, note string) Rule {
 		return Rule{ID: id, Kind: kind, Pattern: pat, Cat: cat, Subject: subj, CapMin: capMin, LogTitles: logT, Enabled: on, Note: note}
 	}
+	paper := "Newspaper, 60 min a day"
+	hindi := "Hindi newspaper, 60 min a day (switch on in Setup)"
 	return []Rule{
-		r("claude-artifact", KindSite, "claude.ai/artifact/*", CatStudy, "", 0, false, true, "Your Claude study pages"),
-		r("claude-public", KindSite, "claude.ai/public/artifacts/*", CatStudy, "", 0, false, true, "Shared Claude pages"),
-		r("claude-site", KindSite, "claude.site/*", CatStudy, "", 0, false, true, "Shared Claude pages"),
-		r("claude-usercontent", KindSite, "*.claudeusercontent.com/*", CatStudy, "", 0, false, true, "Claude page content"),
+		r("claude-artifact", KindSite, "claude.ai/artifact/*", CatStudy, "", 0, true, true, "Your Claude study pages (titles saved in the report)"),
+		r("claude-public", KindSite, "claude.ai/public/artifacts/*", CatStudy, "", 0, true, true, "Shared Claude pages (titles saved in the report)"),
+		r("claude-site", KindSite, "claude.site/*", CatStudy, "", 0, true, true, "Shared Claude pages (titles saved in the report)"),
+		r("claude-usercontent", KindSite, "*.claudeusercontent.com/*", CatStudy, "", 0, true, true, "Claude page content (titles saved in the report)"),
 		r("claude-chat", KindSite, "claude.ai/*", CatOffTask, "", 0, false, true, "Claude chat: switch to study if you use it for doubts"),
 		r("gemini", KindSite, "gemini.google.com/*", CatStudy, "", 0, true, true, "Chat titles saved in the report"),
-		r("thehindu", KindSite, "*.thehindu.com/*", CatStudy, "Newspaper", 60, false, true, "Newspaper, 60 min a day"),
-		r("indianexpress", KindSite, "*.indianexpress.com/*", CatStudy, "Newspaper", 60, false, true, "Newspaper, 60 min a day"),
+		r("google-search", KindSite, "google.com/search*", CatEssential, "", 0, false, true, "Google Search: the pages you open are judged on their own"),
+		r("google-search-in", KindSite, "google.co.in/search*", CatEssential, "", 0, false, true, "Google Search: the pages you open are judged on their own"),
+		r("thehindu", KindSite, "*.thehindu.com/*", CatStudy, "Newspaper", 60, false, true, paper),
+		r("thehindu-ent", KindSite, "*.thehindu.com/entertainment/*", CatOffTask, "", 0, false, true, "Entertainment pages of the newspaper"),
+		r("thehindu-life", KindSite, "*.thehindu.com/life-and-style/*", CatOffTask, "", 0, false, true, "Lifestyle pages of the newspaper"),
+		r("indianexpress", KindSite, "*.indianexpress.com/*", CatStudy, "Newspaper", 60, false, true, paper),
+		r("indianexpress-ent", KindSite, "*.indianexpress.com/section/entertainment/*", CatOffTask, "", 0, false, true, "Entertainment pages of the newspaper"),
+		r("indianexpress-life", KindSite, "*.indianexpress.com/section/lifestyle/*", CatOffTask, "", 0, false, true, "Lifestyle pages of the newspaper"),
+		r("bhaskar", KindSite, "*.bhaskar.com/*", CatStudy, "Newspaper", 60, false, false, hindi),
+		r("bhaskar-ent", KindSite, "*.bhaskar.com/entertainment/*", CatOffTask, "", 0, false, true, "Entertainment pages of the newspaper"),
+		r("patrika", KindSite, "*.patrika.com/*", CatStudy, "Newspaper", 60, false, false, hindi),
+		r("patrika-ent", KindSite, "*.patrika.com/entertainment-news/*", CatOffTask, "", 0, false, true, "Entertainment pages of the newspaper"),
+		r("jagran", KindSite, "*.jagran.com/*", CatStudy, "Newspaper", 60, false, false, hindi),
+		r("jagran-ent", KindSite, "*.jagran.com/entertainment/*", CatOffTask, "", 0, false, true, "Entertainment pages of the newspaper"),
+		r("amarujala", KindSite, "*.amarujala.com/*", CatStudy, "Newspaper", 60, false, false, hindi),
+		r("amarujala-ent", KindSite, "*.amarujala.com/entertainment/*", CatOffTask, "", 0, false, true, "Entertainment pages of the newspaper"),
 		r("ncert", KindSite, "*.ncert.nic.in/*", CatStudy, "", 0, false, true, "NCERT books"),
-		r("testbook", KindSite, "*.testbook.com/*", CatStudy, "", 0, false, false, "Mock tests (off until you switch it on)"),
-		r("oliveboard", KindSite, "*.oliveboard.in/*", CatStudy, "", 0, false, false, "Mock tests (off until you switch it on)"),
-		r("adda247", KindSite, "*.adda247.com/*", CatStudy, "", 0, false, false, "Mock tests (off until you switch it on)"),
+		r("testbook", KindSite, "*.testbook.com/*", CatStudy, "", 0, false, true, "Mock tests"),
+		r("oliveboard", KindSite, "*.oliveboard.in/*", CatStudy, "", 0, false, true, "Mock tests"),
+		r("adda247", KindSite, "*.adda247.com/*", CatStudy, "", 0, false, true, "Mock tests"),
+		r("ibps", KindSite, "*.ibps.in/*", CatEssential, "", 0, false, true, "Exam portal"),
+		r("sebi", KindSite, "*.sebi.gov.in/*", CatEssential, "", 0, false, true, "Exam portal"),
+		r("ssc", KindSite, "*.ssc.gov.in/*", CatEssential, "", 0, false, true, "Exam portal"),
+		r("ssc-nic", KindSite, "*.ssc.nic.in/*", CatEssential, "", 0, false, true, "Exam portal"),
 		r("youtube", KindSite, "*.youtube.com/*", CatOffTask, "", 0, false, true, "Off-task by default"),
 		r("calc", KindApp, "calculatorapp.exe", CatEssential, "", 0, false, true, "Calculator"),
 		r("calc-old", KindApp, "calc.exe", CatEssential, "", 0, false, true, "Calculator"),
 		r("phone-link", KindApp, "phoneexperiencehost.exe", CatEssential, "", 0, false, true, "Phone Link, for calls"),
-		r("notepad", KindApp, "notepad.exe", CatOffTask, "", 0, false, true, "Switch to study if you take notes in it"),
+		r("notepad", KindApp, "notepad.exe", CatEssential, "", 0, false, true, "Notes"),
 	}
 }
 
@@ -342,6 +362,10 @@ func immediateRules(a, n []Rule) []Rule {
 				effN = 0
 			}
 			pick := ar
+			if ar.Enabled && ar.Cat == CatOffTask && !nr.Enabled {
+				out = append(out, ar) // switching an off-task rule off waits, like removing it
+				continue
+			}
 			if (ar.Enabled && nr.Enabled) && ((ar.Cat == CatEssential && nr.Cat == CatStudy) || (ar.Cat == CatStudy && nr.Cat == CatEssential)) {
 				out = append(out, ar) // moving between study and essential waits either way
 				continue
@@ -357,8 +381,12 @@ func immediateRules(a, n []Rule) []Rule {
 			}
 			out = append(out, pick)
 		case aok && !nok:
-			// Removed: falls back to the default (off-task). That is never looser than a study or essential rule.
-			// Removing an off-task rule is neutral. So removal is always immediate.
+			// Removed: the page falls back to a broader rule or the default (off-task). Removing a study or
+			// essential rule is stricter, so it applies at once. Removing an off-task rule can uncover a broader
+			// study rule (thehindu.com/entertainment inside thehindu.com), so it waits until tomorrow.
+			if ar.Enabled && ar.Cat == CatOffTask {
+				out = append(out, ar)
+			}
 		case !aok && nok:
 			if nr.rank() <= 0 { // a new off-task rule (or disabled) is fine at once
 				out = append(out, nr)
@@ -375,7 +403,7 @@ func immediateRules(a, n []Rule) []Rule {
 
 // Edit applies a settings change. In setup mode (the watch-only first day) everything applies at once.
 func Edit(st SettingsState, newS Settings, today string, setupMode bool) SettingsState {
-	newS = newS.Normalize()
+	newS = keepRuleIDs(st, newS).Normalize()
 	if setupMode {
 		return SettingsState{Active: newS}
 	}
@@ -384,6 +412,31 @@ func Edit(st SettingsState, newS Settings, today string, setupMode bool) Setting
 		return SettingsState{Active: now}
 	}
 	return SettingsState{Active: now, Pending: &newS, PendingFromDay: NextDay(today)}
+}
+
+// keepRuleIDs gives a rule the ID it already has when its pattern is the same, so deleting and adding
+// a rule again can't restart its daily minutes (RuleMs is kept by rule ID).
+func keepRuleIDs(st SettingsState, n Settings) Settings {
+	ids := map[string]string{}
+	if st.Pending != nil {
+		for _, r := range st.Pending.Rules {
+			ids[r.key()] = r.ID
+		}
+	}
+	for _, r := range st.Active.Rules {
+		ids[r.key()] = r.ID // today's IDs win: today's minutes are kept under them
+	}
+	n.Rules = append([]Rule(nil), n.Rules...)
+	for i := range n.Rules {
+		n.Rules[i].Pattern = strings.TrimSpace(n.Rules[i].Pattern)
+		if n.Rules[i].Kind == KindApp {
+			n.Rules[i].Pattern = strings.ToLower(n.Rules[i].Pattern)
+		}
+		if id, ok := ids[n.Rules[i].key()]; ok && id != "" {
+			n.Rules[i].ID = id
+		}
+	}
+	return n
 }
 
 // Roll makes yesterday's pending choices active.
