@@ -8,13 +8,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"studyguard/core"
 )
 
 // What the watchdog saw of StudyGuard.exe, written into each heartbeat line (PLAN.md, heartbeat line v2).
@@ -50,21 +50,10 @@ func (b beat) line() string {
 	return fmt.Sprintf("%d %s %d %s\n", b.T.Unix(), b.Agent, b.OffSec, day)
 }
 
-// appendHeartbeatV2 writes one v2 line to alive/YYYYMMDD.log (UTC date), the same files core.AppendHeartbeat used.
-// TODO(merge): replace with core.AppendHeartbeatV2(dir, core.Heartbeat{...}) once lane 1 is merged; the line format is identical.
+// appendHeartbeatV2 writes one v2 line to alive/YYYYMMDD.log (UTC date) through core, so the writer and the
+// engine's parser share one format.
 func appendHeartbeatV2(dir string, b beat) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(filepath.Join(dir, b.T.UTC().Format("20060102")+".log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	_, err = f.WriteString(b.line())
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	return err
+	return core.AppendHeartbeatV2(dir, core.Heartbeat{T: b.T, Agent: b.Agent, OffSec: b.OffSec, Day: b.Day})
 }
 
 // agentInfo is the part of StudyGuard.exe's /api/info the watchdog reads. Pointers tell a missing field from a zero.

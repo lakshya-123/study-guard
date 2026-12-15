@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"studyguard/core"
 )
 
 func u32(v uint32) *uint32 { return &v }
@@ -293,5 +295,17 @@ func TestProbeInfoPicksTheSession(t *testing.T) {
 	}
 	if in := probeInfo(context.Background(), c, []string{other.URL, stuck.URL}, 1); in != nil {
 		t.Fatalf("answer from another session taken: %+v", in)
+	}
+}
+
+func TestBeatLineMatchesCoreParser(t *testing.T) {
+	for _, b := range []beat{
+		{T: time.Unix(1765800000, 0), Agent: agentUp, OffSec: 420, Day: "2026-12-15"},
+		{T: time.Unix(1765800010, 0), Agent: agentDown, OffSec: -1, Day: "-"},
+	} {
+		h, ok := core.ParseHeartbeat(strings.TrimSpace(b.line()))
+		if !ok || !h.T.Equal(b.T) || h.Agent != b.Agent || h.OffSec != b.OffSec {
+			t.Fatalf("core parsed %q as %+v (ok %v)", b.line(), h, ok)
+		}
 	}
 }

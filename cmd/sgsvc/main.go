@@ -175,7 +175,6 @@ func (w *watch) run(stop <-chan struct{}) {
 				w.log.Printf("%s", m)
 			}
 			if d.Beat != nil {
-				// TODO(merge): core.AppendHeartbeatV2(w.alive, core.Heartbeat{T: d.Beat.T, Agent: d.Beat.Agent, OffSec: d.Beat.OffSec, Day: d.Beat.Day})
 				if err := appendHeartbeatV2(w.alive, *d.Beat); err != nil {
 					w.log.Printf("heartbeat: %v", err)
 				}
