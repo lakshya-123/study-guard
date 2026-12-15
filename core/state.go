@@ -23,6 +23,9 @@ type Segment struct {
 	Subject string    `json:"sub,omitempty"`
 	Why     string    `json:"w,omitempty"`
 	Self    bool      `json:"self,omitempty"` // self-reported study
+	// Ms is the time counted in this stretch. It can be less than End-Start (seconds asleep or locked
+	// inside a stretch aren't counted). Summed, it equals the day's totals exactly. 0 in older records.
+	Ms int64 `json:"ms,omitempty"`
 }
 
 // ItemKey names one app, site or file in DayState.Items: "bucket|kind|name".

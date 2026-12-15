@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"strings"
 	"time"
 )
@@ -8,7 +9,7 @@ import (
 // ---------- records ----------
 
 func (r rec) segment() Segment {
-	return Segment{Start: r.Start, End: r.End, Bucket: r.Bucket, Label: r.Label, Subject: r.Subject, Why: r.Why, Self: r.Self}
+	return Segment{Start: r.Start, End: r.End, Bucket: r.Bucket, Label: r.Label, Subject: r.Subject, Why: r.Why, Self: r.Self, Ms: r.Ms}
 }
 
 // bookDay adds (sign 1) or takes back (sign -1) a record's time on a day's totals.
@@ -104,16 +105,32 @@ func (e *Engine) commitAll() {
 func appendSegment(segs *[]Segment, sg Segment) {
 	if n := len(*segs); n > 0 {
 		l := &(*segs)[n-1]
-		if l.Bucket == sg.Bucket && l.Label == sg.Label && l.Subject == sg.Subject && l.Self == sg.Self && sg.Start.Sub(l.End) <= 3*time.Second && !sg.Start.Before(l.Start) {
+		if l.Bucket == sg.Bucket && l.Label == sg.Label && l.Subject == sg.Subject && l.Self == sg.Self && l.Why == sg.Why &&
+			sg.Start.Sub(l.End) <= 3*time.Second && !sg.Start.Before(l.Start) {
 			if sg.End.After(l.End) {
 				l.End = sg.End
 			}
+			l.Ms += sg.Ms
 			return
 		}
 	}
 	if len(*segs) < 20000 {
 		*segs = append(*segs, sg)
+		return
 	}
+	// Full: the time still has to add up, so it goes on the last stretch.
+	if n := len(*segs); n > 0 {
+		(*segs)[n-1].Ms += sg.Ms
+	}
+}
+
+// recordSegments is the day's record up to the last tick: the saved stretches plus the last hour.
+func (e *Engine) recordSegments() []Segment {
+	segs := append([]Segment(nil), e.S.Day.Segments...)
+	for _, r := range e.Recent {
+		appendSegment(&segs, r.segment())
+	}
+	return segs
 }
 
 func (e *Engine) commit(r rec) { appendSegment(&e.S.Day.Segments, r.segment()) }
@@ -208,6 +225,9 @@ func (e *Engine) retroAwayPrev(from time.Time) {
 	for _, sg := range d.Segments {
 		if sg.End.After(from) && !sg.Self && !strings.HasPrefix(sg.Label, "Playing: ") && (sg.Bucket == BStudy || sg.Bucket == BEssential || sg.Bucket == BOffTask) {
 			if sg.Start.Before(from) {
+				if span := sg.End.Sub(sg.Start); span > 0 {
+					sg.Ms = int64(float64(sg.Ms) * float64(from.Sub(sg.Start)) / float64(span))
+				}
 				sg.End = from
 				segs = append(segs, sg)
 			}
@@ -215,9 +235,14 @@ func (e *Engine) retroAwayPrev(from time.Time) {
 		}
 		segs = append(segs, sg)
 	}
-	segs = append(segs, Segment{Start: from, End: last, Bucket: BAway, Label: "Away"})
+	segs = append(segs, Segment{Start: from, End: last, Bucket: BAway, Label: "Away", Why: e.awayWhy(), Ms: moved})
 	d.Segments = segs
 	if moved > 0 {
 		_ = e.Arch.SaveDay(d)
 	}
+}
+
+// awayWhy is the reason shown for away time.
+func (e *Engine) awayWhy() string {
+	return fmt.Sprintf("no keyboard or mouse for %d min", e.set().IdleMin)
 }

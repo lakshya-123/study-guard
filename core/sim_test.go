@@ -170,6 +170,8 @@ func TestRandomDays(t *testing.T) {
 					t.Fatalf("seed %d: negative bucket %s", seed, b)
 				}
 			}
+			// The record (with the last hour) adds up exactly to the summary at any moment.
+			checkRecordMatches(t, s.e, "seed "+strconv.Itoa(seed))
 		}
 		// Balance: everything counted on every day equals what we fed.
 		var counted, untracked int64

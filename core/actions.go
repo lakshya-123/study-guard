@@ -219,30 +219,36 @@ func (e *Engine) AnswerAway(id int64, yes bool) error {
 		return nil
 	}
 	left := p.Ms
+	out := make([]rec, 0, len(e.Recent)+1)
 	for i := range e.Recent {
-		r := &e.Recent[i]
-		if left <= 0 {
-			break
-		}
-		if r.Bucket != BAway || r.End.Before(p.from) || r.Self {
+		r := e.Recent[i]
+		if left <= 0 || r.Bucket != BAway || r.End.Before(p.from) || r.Self {
+			out = append(out, r)
 			continue
 		}
 		take := r.Ms
 		if take > left {
 			take = left
 		}
-		e.book(*r, -1)
+		e.book(r, -1)
 		if take < r.Ms {
-			// keep the rest as away, before the part that turns into study
-			rest := *r
+			// keep the rest as away, before the part that turns into study (in the record too)
+			rest := r
 			rest.Ms = r.Ms - take
+			if span := r.End.Sub(r.Start); span > 0 {
+				rest.End = r.Start.Add(time.Duration(float64(span) * float64(rest.Ms) / float64(r.Ms)))
+				r.Start = rest.End
+			}
 			e.book(rest, 1)
+			out = append(out, rest)
 			r.Ms = take
 		}
-		r.Bucket, r.Label, r.Subject, r.Self = BStudy, SelfSubject, SelfSubject, true
-		e.book(*r, 1)
+		r.Bucket, r.Label, r.Subject, r.Self, r.Why = BStudy, SelfSubject, SelfSubject, true, "you said you were studying while away"
+		e.book(r, 1)
+		out = append(out, r)
 		left -= take
 	}
+	e.Recent = out
 	e.event("away time counted as offline study (your report): %s", FmtDur(time.Duration(p.Ms-left)*time.Millisecond))
 	return nil
 }
@@ -405,9 +411,10 @@ func (e *Engine) Snap(mono time.Duration) Snapshot {
 	sn.NoStudyMark = e.noStudyMark()
 	tl := append([]Segment(nil), d.Segments...)
 	for _, r := range e.Recent {
-		sg := Segment{Start: r.Start, End: r.End, Bucket: r.Bucket, Label: r.Label, Subject: r.Subject, Why: r.Why, Self: r.Self}
+		sg := r.segment()
 		if n := len(tl); n > 0 && tl[n-1].Bucket == sg.Bucket && tl[n-1].Label == sg.Label && tl[n-1].Subject == sg.Subject && sg.Start.Sub(tl[n-1].End) <= 3*time.Second {
 			tl[n-1].End = sg.End
+			tl[n-1].Ms += sg.Ms
 			continue
 		}
 		tl = append(tl, sg)
@@ -487,7 +494,9 @@ func prevDay(day string) string {
 func (e *Engine) PastDay(day string) (DayState, error) {
 	e.mu.Lock()
 	if day == e.S.Day.Day {
+		// Today's record runs up to the last tick: the last hour (still open to idle correction) included.
 		d := e.S.Day.Clone()
+		d.Segments = e.recordSegments()
 		e.mu.Unlock()
 		return d, nil
 	}
@@ -532,10 +541,7 @@ func (e *Engine) StateCopy() State {
 		cp.Items[k] = v
 	}
 	cp.Marked = append([]string{}, d.Marked...)
-	cp.Segments = append([]Segment(nil), d.Segments...)
-	for _, r := range e.Recent {
-		appendSegment(&cp.Segments, r.segment())
-	}
+	cp.Segments = e.recordSegments()
 	cp.Titles = append([]TitleLog(nil), d.Titles...)
 	cp.Events = append([]string(nil), d.Events...)
 	st.Day = cp

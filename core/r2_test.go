@@ -256,3 +256,114 @@ func TestStripLeftUsesSameRule(t *testing.T) {
 		t.Fatalf("strip %q (want %q), offLeftMin %d", s.dec[0].Text, want, sn.OffLeftMin)
 	}
 }
+
+// checkRecordMatches: the record (PastDay for today) adds up exactly to the summary, by bucket, by study
+// site and by subject, and runs up to the last tick.
+func checkRecordMatches(t *testing.T, e *Engine, what string) {
+	t.Helper()
+	d, err := e.PastDay(e.S.Day.Day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byB := map[Bucket]int64{}
+	byLabel := map[string]int64{}
+	bySubj := map[string]int64{}
+	var last time.Time
+	for _, sg := range d.Segments {
+		byB[sg.Bucket] += sg.Ms
+		if sg.Bucket == BStudy {
+			byLabel[sg.Label] += sg.Ms
+			bySubj[sg.Subject] += sg.Ms
+		}
+		if sg.End.After(last) {
+			last = sg.End
+		}
+	}
+	for _, b := range []Bucket{BStudy, BEssential, BOffTask, BAway, BUntracked} {
+		if byB[b] != e.S.Day.Ms[b] {
+			t.Fatalf("%s: record %s = %d ms, summary %d ms", what, b, byB[b], e.S.Day.Ms[b])
+		}
+	}
+	for k, v := range e.S.Day.StudyTop {
+		if byLabel[k] != v {
+			t.Fatalf("%s: record study %q = %d ms, summary %d ms", what, k, byLabel[k], v)
+		}
+	}
+	for k, v := range e.S.Day.SubjectMs {
+		if bySubj[k] != v {
+			t.Fatalf("%s: record subject %q = %d ms, summary %d ms", what, k, bySubj[k], v)
+		}
+	}
+	if len(e.Recent) > 0 && !last.Equal(e.Recent[len(e.Recent)-1].End) {
+		t.Fatalf("%s: record ends %v, last counted %v", what, last, e.Recent[len(e.Recent)-1].End)
+	}
+}
+
+// #7: the record includes the last hour and its per-site totals equal the summary at any moment.
+func TestRecordIncludesLastHourAndMatchesSummary(t *testing.T) {
+	s := newSim(t, time.Date(2026, 12, 15, 18, 0, 0, 0, ist), true)
+	s.chrome("https://claude.ai/artifact/abc", "Trigonometry - NCERT Maths")
+	s.run(54 * time.Minute)
+	s.chrome("https://www.youtube.com/watch?v=x", "Funny video")
+	s.run(3*time.Minute + 500*time.Millisecond)
+	s.chrome("https://claude.ai/artifact/abc", "Trigonometry - NCERT Maths")
+	s.run(46 * time.Minute)
+	checkRecordMatches(t, s.e, "after 1h 43m")
+	d, _ := s.e.PastDay(s.e.S.Day.Day)
+	var claude int64
+	for _, sg := range d.Segments {
+		if sg.Label == "claude.ai" && sg.Bucket == BStudy {
+			claude += sg.Ms
+		}
+	}
+	if claude != 100*60000 {
+		t.Fatalf("claude.ai in the record: %d ms, want 100 min", claude)
+	}
+	// Idle time taken back as away, and away time answered as study, keep the books equal.
+	s.active = false
+	s.run(12 * time.Minute)
+	s.active = true
+	s.tick(time.Second)
+	checkRecordMatches(t, s.e, "after idle")
+	if s.last.Prompt == nil {
+		t.Fatal("no away prompt")
+	}
+	if err := s.e.AnswerAway(s.last.Prompt.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	checkRecordMatches(t, s.e, "after answering yes")
+	s.run(2 * time.Hour)
+	checkRecordMatches(t, s.e, "two hours on")
+	// After a restart the saved record still matches.
+	s.restart(10 * time.Second)
+	s.run(time.Minute)
+	checkRecordMatches(t, s.e, "after a restart")
+}
+
+// AnswerAway splitting an away stretch keeps both parts in the record.
+func TestAnswerAwayPartialKeepsRest(t *testing.T) {
+	s := newSim(t, day2, true)
+	s.app("calculatorapp.exe", "Calculator")
+	s.run(time.Minute)
+	s.active = false
+	s.run(10 * time.Minute)
+	s.active = true
+	s.tick(time.Second)
+	p := s.last.Prompt
+	if p == nil {
+		t.Fatal("no prompt")
+	}
+	// Make the away record longer than the prompt (as when an earlier away stretch merged into it).
+	for i := range s.e.Recent {
+		if s.e.Recent[i].Bucket == BAway {
+			s.e.Recent[i].Ms += 30000
+			s.e.book(rec{Ms: 30000, Bucket: BAway}, 1)
+			break
+		}
+	}
+	checkRecordMatches(t, s.e, "before")
+	if err := s.e.AnswerAway(p.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	checkRecordMatches(t, s.e, "after a partial answer")
+}
