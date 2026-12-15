@@ -119,7 +119,7 @@ func TestFirstRunCountsAndSaves(t *testing.T) {
 	f := newFake("a", &fakeLock{}, start)
 	a := New(f, store, ist, quiet(), filepath.Join(dir, "data"), "")
 	os.MkdirAll(a.DataDir, 0o755)
-	f.fg = core.Window{Exe: "notepad.exe", Title: "notes.txt - Notepad", Hwnd: 7}
+	f.fg = core.Window{Exe: "wordpad.exe", Title: "notes.rtf - WordPad", Hwnd: 7}
 	run(a, f, 3*time.Minute)
 	sn := a.Engine().Snap(f.mono)
 	if !sn.WatchOnly {
@@ -145,7 +145,7 @@ func TestBlockScreenAndMinimize(t *testing.T) {
 	enforcing(t, store, 1)
 	f := newFake("a", &fakeLock{}, start)
 	a := New(f, store, ist, quiet(), filepath.Join(dir, "data"), "")
-	f.fg = core.Window{Exe: "notepad.exe", Title: "x - Notepad", Hwnd: 9}
+	f.fg = core.Window{Exe: "wordpad.exe", Title: "x - WordPad", Hwnd: 9}
 	f.audio = []core.AudioProc{{Key: "s1", Pid: 5, Exe: "vlc.exe"}}
 	run(a, f, 90*time.Second)
 	w, ok := f.shown["block"]
@@ -196,8 +196,8 @@ func TestHandoverBetweenAccounts(t *testing.T) {
 	data := filepath.Join(dir, "data")
 	a := New(fa, store, ist, quiet(), data, "")
 	b := New(fb, store, ist, quiet(), data, "")
-	fa.fg = core.Window{Exe: "notepad.exe", Title: "x - Notepad", Hwnd: 1}
-	fb.fg = core.Window{Exe: "notepad.exe", Title: "y - Notepad", Hwnd: 2}
+	fa.fg = core.Window{Exe: "wordpad.exe", Title: "x - WordPad", Hwnd: 1}
+	fb.fg = core.Window{Exe: "wordpad.exe", Title: "y - WordPad", Hwnd: 2}
 	step := func(d time.Duration) {
 		for s := time.Duration(0); s < d; s += time.Second {
 			for _, f := range []*fake{fa, fb} {
