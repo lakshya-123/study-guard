@@ -106,6 +106,7 @@ func (w *watch) run(stop <-chan struct{}) {
 	}
 	var l core.Launcher
 	lastPrune := time.Time{}
+	lastState := ""
 	for {
 		func() {
 			defer func() {
@@ -115,7 +116,12 @@ func (w *watch) run(stop <-chan struct{}) {
 			}()
 			now := time.Now()
 			sid := activeConsole()
-			usable := sid != 0xFFFFFFFF && userOf(sid) != "" && !sessionLocked(sid)
+			user, locked := userOf(sid), sessionLocked(sid)
+			usable := sid != 0xFFFFFFFF && user != "" && !locked
+			if state := fmt.Sprintf("screen session %d, user %q, locked %v", sid, user, locked); state != lastState {
+				w.log.Printf("%s", state)
+				lastState = state
+			}
 			if usable {
 				if err := core.AppendHeartbeat(w.alive, now); err != nil {
 					w.log.Printf("heartbeat: %v", err)

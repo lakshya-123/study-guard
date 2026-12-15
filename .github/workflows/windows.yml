@@ -72,7 +72,11 @@ jobs:
       - name: Watchdog writes heartbeats only while someone uses the screen
         shell: pwsh
         run: |
+          query user
+          qwinsta
+          Get-Process StudyGuard -ErrorAction SilentlyContinue | Format-Table Id, SessionId, StartTime
           Start-Sleep -Seconds 25
+          Get-Content "$env:ProgramData\StudyGuard\service.log"
           Get-ChildItem "$env:ProgramData\StudyGuard\alive" | Format-Table Name, Length
       - name: Program counts and answers on its local page
         shell: pwsh
