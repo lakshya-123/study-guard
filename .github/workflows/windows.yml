@@ -29,6 +29,28 @@ jobs:
           name: study-guard
           path: dist/
 
+  # The last release, built from its own commit, for the upgrade test.
+  build-previous:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fb3972937181c3d6139e28ad46d6f712de609ed2 # Study Guard 1.0.0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install NSIS
+        run: sudo apt-get update && sudo apt-get install -y nsis
+      - name: Build 1.0.0
+        run: bash build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: study-guard-previous
+          path: dist/StudyGuard-Setup-*.exe
+
   windows:
     needs: build
     runs-on: windows-latest
@@ -43,11 +65,18 @@ jobs:
         with:
           name: study-guard
           path: dist
-      - name: Program starts and reports its version
+      - name: Program starts and reports its version; both exes carry version information
         shell: pwsh
         run: |
-          $v = & dist\files\StudyGuard.exe --version | Out-String
-          Write-Host "version: $v"
+          $want = (Get-Content installer\VERSION -Raw).Trim()
+          $v = (& dist\files\StudyGuard.exe --version | Out-String).Trim()
+          Write-Host "version: $v (want $want)"
+          if ($v -ne $want) { throw "--version says $v" }
+          foreach ($f in 'StudyGuard.exe','sgsvc.exe') {
+            $vi = (Get-Item "dist\files\$f").VersionInfo
+            Write-Host "$f : $($vi.FileVersion) / $($vi.ProductVersion) / $($vi.OriginalFilename) / $($vi.FileDescription)"
+            if ($vi.FileVersion -ne $want -or $vi.OriginalFilename -ne $f) { throw "$f version information is missing or wrong" }
+          }
       - name: Install silently
         shell: pwsh
         run: |
@@ -80,8 +109,21 @@ jobs:
           Get-ChildItem "$env:ProgramData\StudyGuard\alive" | Format-Table Name, Length
           $beats = Get-ChildItem "$env:ProgramData\StudyGuard\alive" -Filter '*.log'
           if (-not $beats) { throw 'no heartbeat file written' }
-          $age = (Get-Date) - ($beats | Sort-Object LastWriteTime | Select-Object -Last 1).LastWriteTime
+          $newest = $beats | Sort-Object LastWriteTime | Select-Object -Last 1
+          $age = (Get-Date) - $newest.LastWriteTime
           if ($age.TotalSeconds -gt 30) { throw "newest heartbeat is $([int]$age.TotalSeconds) s old" }
+          # Heartbeat line v2: <unix> <agent> <offSec> <day>
+          $lines = Get-Content $newest.FullName -Tail 6
+          $lines | ForEach-Object { Write-Host "beat: $_" }
+          foreach ($l in $lines) {
+            if ($l -notmatch '^\d+ (up|hung|down|none) -?\d+ (\d{4}-\d{2}-\d{2}|-)$') { throw "not a v2 heartbeat line: '$l'" }
+          }
+          $up = $false
+          foreach ($i in 1..12) {
+            if (Select-String -Path $newest.FullName -Pattern '^\d+ up ' -Quiet) { $up = $true; break }
+            Start-Sleep -Seconds 10
+          }
+          if (-not $up) { throw 'the watchdog never saw StudyGuard.exe answer on its local page (no "up" beat)' }
       - name: Watchdog starts the program again after it is closed
         shell: pwsh
         run: |
@@ -96,6 +138,32 @@ jobs:
           }
           Get-Content "$env:ProgramData\StudyGuard\service.log" -Tail 15
           if (-not $ok) { throw 'watchdog did not start the program again within 2 minutes' }
+      - name: Watchdog restarts a hung program (frozen for over 60 s)
+        shell: pwsh
+        run: |
+          Add-Type -TypeDefinition @"
+          using System; using System.Runtime.InteropServices;
+          public static class Freeze {
+            [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h);
+            [DllImport("kernel32.dll", SetLastError=true)] public static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+          }
+          "@
+          $before = Get-Process StudyGuard -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $before) { throw 'program not running before the test' }
+          Start-Sleep -Seconds 30 # let the watchdog see it answer first
+          $h = [Freeze]::OpenProcess(0x0800, $false, $before.Id) # PROCESS_SUSPEND_RESUME
+          if ($h -eq [IntPtr]::Zero) { throw 'could not open the program' }
+          $r = [Freeze]::NtSuspendProcess($h)
+          Write-Host "froze $($before.Id): $r"
+          $ok = $false
+          foreach ($i in 1..30) {
+            Start-Sleep -Seconds 5
+            $now = Get-Process StudyGuard -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $before.Id }
+            if ($now -and -not (Get-Process -Id $before.Id -ErrorAction SilentlyContinue)) { $ok = $true; break }
+          }
+          Get-Content "$env:ProgramData\StudyGuard\service.log" -Tail 15
+          if (-not $ok) { throw 'the watchdog did not replace the frozen program within 150 s' }
+          if (-not (Select-String -Path "$env:ProgramData\StudyGuard\service.log" -Pattern 'restarting it' -Quiet)) { throw 'the restart was not logged' }
       - name: Program counts and answers on its local page
         shell: pwsh
         run: |
@@ -129,3 +197,240 @@ jobs:
           Get-ChildItem "$env:ProgramData\StudyGuard" -Recurse -ErrorAction SilentlyContinue | Format-Table FullName, Length
           Get-Content "$env:ProgramData\StudyGuard\data\*.log" -ErrorAction SilentlyContinue
           Get-Content "$env:ProgramData\StudyGuard\service.log" -ErrorAction SilentlyContinue
+
+  # Installing 1.1 over 1.0.0 keeps the watchdog service and the study record, even while
+  # something holds the service open (the Services window or Task Manager can do that).
+  upgrade:
+    needs: [build, build-previous]
+    runs-on: windows-latest
+    env:
+      SGDIR: C:\Program Files\Study Guard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: study-guard
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: study-guard-previous
+          path: previous
+      - name: Install 1.0.0
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem previous\StudyGuard-Setup-1.0.0.exe
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "1.0.0 installer exit code $($p.ExitCode)" }
+          Start-Sleep -Seconds 20
+          $s = Get-Service StudyGuardWatch
+          if ($s.Status -ne 'Running') { throw '1.0.0 watchdog not running' }
+          $ver = (Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\StudyGuard').DisplayVersion
+          if ($ver -ne '1.0.0') { throw "installed version $ver" }
+      - name: Leave a study record and hold the service open
+        shell: pwsh
+        run: |
+          $data = "$env:ProgramData\StudyGuard\data"
+          foreach ($i in 1..12) { if (Get-ChildItem $data -Filter *.json -ErrorAction SilentlyContinue) { break }; Start-Sleep -Seconds 5 }
+          Set-Content "$data\upgrade-marker.txt" 'kept'
+          Get-ChildItem $data -Name | Set-Content "$env:RUNNER_TEMP\data-before.txt"
+          Get-Content "$env:RUNNER_TEMP\data-before.txt"
+          Copy-Item "$env:ProgramData\StudyGuard\alive\installed" "$env:RUNNER_TEMP\installed-before"
+          $script = @'
+          Add-Type -TypeDefinition @"
+          using System; using System.Runtime.InteropServices;
+          public static class Scm {
+            [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)] public static extern IntPtr OpenSCManagerW(string m, string d, uint a);
+            [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)] public static extern IntPtr OpenServiceW(IntPtr s, string n, uint a);
+          }
+          "@
+          $m = [Scm]::OpenSCManagerW($null, $null, 1)
+          $h = [Scm]::OpenServiceW($m, 'StudyGuardWatch', 0x0004)
+          if ($h -eq [IntPtr]::Zero) { exit 1 }
+          Set-Content "$env:RUNNER_TEMP\handle-held.txt" 'yes'
+          Start-Sleep -Seconds 1200
+          '@
+          Set-Content "$env:RUNNER_TEMP\hold.ps1" $script
+          $holder = Start-Process pwsh -ArgumentList '-NoProfile', '-File', "$env:RUNNER_TEMP\hold.ps1" -PassThru -WindowStyle Hidden
+          foreach ($i in 1..20) { if (Test-Path "$env:RUNNER_TEMP\handle-held.txt") { break }; Start-Sleep -Seconds 1 }
+          if (-not (Test-Path "$env:RUNNER_TEMP\handle-held.txt")) { throw 'could not hold the service open' }
+          "HOLDER=$($holder.Id)" | Out-File -Append $env:GITHUB_ENV
+      - name: Install this build over it
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath (Resolve-Path dist\StudyGuard-Setup-*.exe) -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode)" }
+          Start-Sleep -Seconds 20
+      - name: Service kept, running, automatic; record kept; new version in place
+        shell: pwsh
+        run: |
+          $want = (Get-Content installer\VERSION -Raw).Trim()
+          $s = Get-Service StudyGuardWatch
+          Write-Host "service: $($s.Status) $($s.StartType)"
+          if ($s.Status -ne 'Running') { throw 'watchdog not running after the upgrade' }
+          if ($s.StartType -ne 'Automatic') { throw "watchdog start type is $($s.StartType)" }
+          $key = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\StudyGuardWatch'
+          Write-Host "ImagePath: $($key.ImagePath)"
+          if ($key.DeleteFlag) { throw 'the watchdog is marked for deletion: it would vanish at the next restart' }
+          if ($key.ImagePath -notlike "*$env:SGDIR\sgsvc.exe*") { throw 'watchdog points at the wrong program' }
+          $ver = (Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\StudyGuard').DisplayVersion
+          if ($ver -ne $want) { throw "installed version $ver, want $want" }
+          foreach ($f in 'StudyGuard.exe','sgsvc.exe') {
+            $fv = (Get-Item "$env:SGDIR\$f").VersionInfo.FileVersion
+            if ($fv -ne $want) { throw "$f is version $fv" }
+          }
+          $data = "$env:ProgramData\StudyGuard\data"
+          if ((Get-Content "$data\upgrade-marker.txt" -ErrorAction SilentlyContinue) -ne 'kept') { throw 'the data folder was not kept' }
+          foreach ($n in Get-Content "$env:RUNNER_TEMP\data-before.txt") {
+            if (-not (Test-Path (Join-Path $data $n))) { throw "lost $n from the data folder" }
+          }
+          if ((Get-Content "$env:ProgramData\StudyGuard\alive\installed" -Raw) -ne (Get-Content "$env:RUNNER_TEMP\installed-before" -Raw)) { throw 'the install date was reset' }
+          $agents = @(Get-Process StudyGuard -ErrorAction SilentlyContinue)
+          $agents | Format-Table Id, SessionId, StartTime
+          $per = $agents | Group-Object SessionId | Where-Object { $_.Count -gt 1 }
+          if ($per) { throw 'more than one StudyGuard.exe in a session' }
+          Get-Content "$env:ProgramData\StudyGuard\service.log" -Tail 20
+      - name: The new watchdog writes v2 heartbeats
+        shell: pwsh
+        run: |
+          $up = $false
+          foreach ($i in 1..12) {
+            $f = Get-ChildItem "$env:ProgramData\StudyGuard\alive" -Filter '*.log' | Sort-Object LastWriteTime | Select-Object -Last 1
+            if ($f -and (Select-String -Path $f.FullName -Pattern '^\d+ up -?\d+ (\d{4}-\d{2}-\d{2}|-)$' -Quiet)) { $up = $true; break }
+            Start-Sleep -Seconds 10
+          }
+          Get-Content $f.FullName -Tail 8
+          if (-not $up) { throw 'no "up" heartbeat after the upgrade' }
+      - name: Release the service
+        if: always()
+        shell: pwsh
+        run: if ($env:HOLDER) { Stop-Process -Id $env:HOLDER -Force -ErrorAction SilentlyContinue }
+      - name: A silent uninstall without the typed confirmation keeps Study Guard
+        shell: pwsh
+        run: |
+          $u = Start-Process -FilePath "$env:SGDIR\uninstall.exe" -ArgumentList "/S _?=$env:SGDIR" -PassThru
+          Start-Sleep -Seconds 15
+          Get-CimInstance Win32_Process -Filter "Name = 'StudyGuard.exe'" | Where-Object { $_.CommandLine -like '*--confirm-uninstall*' } | ForEach-Object {
+            Write-Host "nobody confirms: ending the confirmation window $($_.ProcessId)"
+            Stop-Process -Id $_.ProcessId -Force
+          }
+          if (-not $u.WaitForExit(60000)) { $u | Stop-Process -Force; throw 'uninstaller still running' }
+          Write-Host "uninstaller exit code: $($u.ExitCode)"
+          if ($u.ExitCode -eq 0) { throw 'uninstall went ahead without the confirmation' }
+          foreach ($f in 'StudyGuard.exe','sgsvc.exe','extension\manifest.json','uninstall.exe') {
+            if (-not (Test-Path "$env:SGDIR\$f")) { throw "removed $f without the confirmation" }
+          }
+          if ((Get-Service StudyGuardWatch).Status -ne 'Running') { throw 'watchdog stopped without the confirmation' }
+          if (-not (Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run').StudyGuard) { throw 'start-up entry removed without the confirmation' }
+      - name: A confirmed uninstall removes everything but the record (the typed confirmation is stood in by a stub)
+        shell: pwsh
+        run: |
+          # The confirmation window needs a typed sentence; here a stub program that answers "yes" takes its place,
+          # so this checks what the uninstaller removes, not the confirmation window itself.
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\stub" -Force | Out-Null
+          Set-Content "$env:RUNNER_TEMP\stub\go.mod" 'module stub'
+          Set-Content "$env:RUNNER_TEMP\stub\main.go" 'package main; func main() {}'
+          Push-Location "$env:RUNNER_TEMP\stub"; go build -o stub.exe .; Pop-Location
+          Stop-Service StudyGuardWatch
+          Get-Process StudyGuard -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 2
+          Copy-Item "$env:RUNNER_TEMP\stub\stub.exe" "$env:SGDIR\StudyGuard.exe" -Force
+          $u = Start-Process -FilePath "$env:SGDIR\uninstall.exe" -ArgumentList "/S _?=$env:SGDIR" -PassThru
+          if (-not $u.WaitForExit(120000)) { $u | Stop-Process -Force; throw 'uninstaller still running' }
+          if ($u.ExitCode -ne 0) { throw "uninstaller exit code $($u.ExitCode)" }
+          foreach ($i in 1..10) { if (-not (Get-Service StudyGuardWatch -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Seconds 1 }
+          if (Get-Service StudyGuardWatch -ErrorAction SilentlyContinue) { throw 'watchdog service still there' }
+          if ((Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run').StudyGuard) { throw 'start-up entry still there' }
+          $pol = Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' -ErrorAction SilentlyContinue
+          if ($pol -and ($null -ne $pol.IncognitoModeAvailability -or $null -ne $pol.BrowserGuestModeEnabled -or $null -ne $pol.BrowserAddPersonEnabled)) { throw 'Chrome rules still set' }
+          netsh advfirewall firewall show rule name="Study Guard (no internet)" | Out-Null
+          if ($LASTEXITCODE -eq 0) { throw 'firewall rule still there' }
+          $global:LASTEXITCODE = 0
+          foreach ($f in 'StudyGuard.exe','sgsvc.exe','extension') {
+            if (Test-Path "$env:SGDIR\$f") { throw "$f still there" }
+          }
+          if (Test-Path 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\StudyGuard') { throw 'uninstall entry still there' }
+          if ((Get-Content "$env:ProgramData\StudyGuard\data\upgrade-marker.txt" -ErrorAction SilentlyContinue) -ne 'kept') { throw 'a silent uninstall removed the study record' }
+      - name: Logs
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem "$env:ProgramData\StudyGuard" -Recurse -ErrorAction SilentlyContinue | Format-Table FullName, Length
+          Get-Content "$env:ProgramData\StudyGuard\service.log" -ErrorAction SilentlyContinue
+
+  # Real Chrome (Chrome for Testing, which still honours --load-extension) with the installed
+  # extension reports to the program.
+  chrome:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: study-guard
+          path: dist
+      - name: Install silently
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath (Resolve-Path dist\StudyGuard-Setup-*.exe) -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode)" }
+          Start-Sleep -Seconds 10
+      - name: Run the program in this session (Chrome runs here, not on the console screen)
+        shell: pwsh
+        run: |
+          Stop-Service StudyGuardWatch
+          Get-Process StudyGuard -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 2
+          Copy-Item dist\StudyGuard-test.exe "$env:RUNNER_TEMP\StudyGuard.exe"
+          $p = Start-Process -FilePath "$env:RUNNER_TEMP\StudyGuard.exe" -PassThru
+          $base = $null
+          foreach ($i in 1..20) {
+            foreach ($port in 47615,47616,47617) {
+              try { Invoke-RestMethod "http://127.0.0.1:$port/api/info" -TimeoutSec 2 | Out-Null; $base = "http://127.0.0.1:$port"; break } catch {}
+            }
+            if ($base) { break }
+            Start-Sleep -Seconds 1
+          }
+          if (-not $base) { throw 'local page not answering' }
+          "SGBASE=$base" | Out-File -Append $env:GITHUB_ENV
+          "SGPID=$($p.Id)" | Out-File -Append $env:GITHUB_ENV
+      - name: Get Chrome for Testing (stable, win64)
+        shell: pwsh
+        run: |
+          $j = Invoke-RestMethod 'https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json'
+          $st = $j.channels.Stable
+          $url = ($st.downloads.chrome | Where-Object { $_.platform -eq 'win64' }).url
+          Write-Host "Chrome for Testing $($st.version): $url"
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP\cft.zip"
+          Expand-Archive "$env:RUNNER_TEMP\cft.zip" -DestinationPath "$env:RUNNER_TEMP\cft"
+          $exe = Get-ChildItem "$env:RUNNER_TEMP\cft" -Recurse -Filter chrome.exe | Select-Object -First 1
+          if (-not $exe) { throw 'chrome.exe not in the download' }
+          "CHROME=$($exe.FullName)" | Out-File -Append $env:GITHUB_ENV
+      - name: Chrome with the installed extension reports to the program
+        shell: pwsh
+        run: |
+          $ext = 'C:\Program Files\Study Guard\extension'
+          function Try-Chrome($extra) {
+            $prof = Join-Path $env:RUNNER_TEMP ("profile-" + [guid]::NewGuid())
+            $cargs = @("--user-data-dir=`"$prof`"", "--load-extension=`"$ext`"", '--no-first-run', '--no-default-browser-check', '--disable-search-engine-choice-screen') + $extra + @('https://example.com/')
+            $c = Start-Process -FilePath $env:CHROME -ArgumentList $cargs -PassThru
+            $snap = $null
+            foreach ($i in 1..45) {
+              Start-Sleep -Seconds 1
+              try { $snap = Invoke-RestMethod "$env:SGBASE/api/snap" -TimeoutSec 3 } catch { continue }
+              if ($snap.extConnected) { break }
+            }
+            Write-Host "extConnected=$($snap.extConnected) extEverSeen=$($snap.extEverSeen) now=$($snap.current.bucket) $($snap.current.now.label)"
+            Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            return [bool]$snap.extConnected
+          }
+          $ok = Try-Chrome @()
+          if (-not $ok) { Write-Host 'no report from a normal window; trying headless'; $ok = Try-Chrome @('--headless=new') }
+          if (-not $ok) { throw 'the extension in Chrome for Testing never reported to the program' }
+      - name: Logs
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:SGPID) { Stop-Process -Id $env:SGPID -Force -ErrorAction SilentlyContinue }
+          Get-Content "$env:ProgramData\StudyGuard\data\*.log" -ErrorAction SilentlyContinue
