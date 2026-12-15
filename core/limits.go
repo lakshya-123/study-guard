@@ -90,7 +90,7 @@ func (e *Engine) notices(now time.Time, o Obs, fgIsChrome bool) []Note {
 			every("remind", remindEvery, "You're past your off-task limit", fmt.Sprintf("%s off-task today. Time to get back to study.", fmtMin(used)))
 		}
 	}
-	if fgIsChrome && e.browserStale(o) && !e.extGrace {
+	if fgIsChrome && e.browserStale(o) && !e.extGrace && !e.fgOurs {
 		if e.everBrowser {
 			every("ext", 10*time.Minute, "Chrome extension not connected", "Chrome time counts as off-task until the Study Guard extension is back on. Open Study Guard's Help to repair it.")
 		} else {

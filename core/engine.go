@@ -238,6 +238,12 @@ type Engine struct {
 
 	fixedZone *time.Location
 	fixedOff  int
+
+	// Study Guard's own Chrome window (ours.go)
+	appOpened   bool
+	appOpenedAt time.Duration
+	ourWins     map[uint64]bool
+	fgOurs      bool // the window in front this tick is Study Guard's own
 }
 
 // NewEngine wraps a loaded state. An older saved state is migrated here, once.
@@ -456,7 +462,8 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 	a := Action{Day: d.Day}
 	ms := delta.Milliseconds()
 	media, selfStudy, studyVideo := false, false, false
-	ours := isOursAt(o.Fg.Exe, o.Fg.Path)
+	e.fgOurs = e.ourChromeWindow(o)
+	ours := isOursAt(o.Fg.Exe, o.Fg.Path) || e.fgOurs
 	e.extGrace = false
 	chromeNow := !o.Locked && strings.EqualFold(o.Fg.Exe, ChromeExe)
 	if chromeNow && !e.lastFgChrome {
@@ -710,6 +717,10 @@ func (e *Engine) focusedTab() *Tab {
 // classifyFg sorts the window in front.
 func (e *Engine) classifyFg(o Obs, now time.Time) (Verdict, bool) {
 	exe := strings.ToLower(o.Fg.Exe)
+	if exe == ChromeExe && e.fgOurs {
+		e.unknownOn, e.mismatchOn = false, false
+		return Verdict{Cat: CatEssential, Label: "Study Guard", Why: WhyOurs}, true
+	}
 	if exe == ChromeExe {
 		e.unknownOn = false
 		if e.browserStale(o) {

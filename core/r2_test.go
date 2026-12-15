@@ -438,3 +438,117 @@ func TestWhyOnEveryRecord(t *testing.T) {
 		}
 	}
 }
+
+// appWindow: Study Guard's own Chrome --app window in front (no " - Google Chrome" in its title).
+func (s *sim) appWindow(hwnd uint64, title string) {
+	s.fg = Window{Exe: "chrome.exe", Title: title, Hwnd: hwnd, Pid: 900}
+	s.tabs = []Tab{{ID: 7, WindowID: 1, URL: "http://127.0.0.1:47615/#offline", Title: title, Active: true, Visible: true}}
+}
+
+// #5: starting offline study from the Study Guard window (Chrome --app) doesn't pause the timer.
+func TestOfflineNotPausedFromStudyGuardAppWindow(t *testing.T) {
+	for _, ext := range []bool{true, false} {
+		s := newSim(t, day2, true)
+		s.e.SetUIPorts([]int{47615})
+		s.ext = ext
+		s.e.AppOpened(s.mono)
+		s.tick(time.Second)
+		s.appWindow(77, "Study Guard")
+		s.run(5 * time.Second)
+		if err := s.e.StartOffline("Quant"); err != nil {
+			t.Fatal(err)
+		}
+		s.run(3 * time.Minute) // typing and clicking in the Study Guard window
+		if s.e.S.Offline.Paused {
+			t.Fatalf("ext %v: offline study paused by the Study Guard window", ext)
+		}
+		if got := s.e.Snap(s.mono).OfflineElapsedSec; got < 179 {
+			t.Fatalf("ext %v: offline study counted %d s, want 180", ext, got)
+		}
+		// Another program pauses it, as before.
+		s.app("notepad.exe", "notes")
+		s.run(2 * time.Second)
+		if !s.e.S.Offline.Paused {
+			t.Fatalf("ext %v: using another program didn't pause offline study", ext)
+		}
+	}
+}
+
+// #4: Study Guard's own window is Essential, never "Chrome · Off-task", also before the extension connects
+// and long after the window opened.
+func TestStudyGuardWindowEssentialWithoutExtension(t *testing.T) {
+	s := newSim(t, day2, false)
+	s.e.SetUIPorts([]int{47615})
+	s.ext = false
+	s.e.AppOpened(s.mono)
+	s.fg = Window{Exe: "chrome.exe", Title: "127.0.0.1:47615/#setup", Hwnd: 55} // still loading
+	s.run(2 * time.Second)
+	s.fg.Title = "Setup · Study Guard"
+	s.run(10 * time.Minute)
+	s.app("notepad.exe", "notes")
+	s.run(time.Hour)
+	s.fg = Window{Exe: "chrome.exe", Title: "Study Guard", Hwnd: 55}
+	s.run(10 * time.Minute)
+	if off := s.e.S.Day.Ms[BOffTask]; off != 0 {
+		t.Fatalf("Study Guard's window charged %d ms off-task", off)
+	}
+	if v := s.last.Now; v.Label != "Study Guard" || v.Cat != CatEssential || v.Why != WhyOurs {
+		t.Fatalf("verdict %+v", v)
+	}
+	for _, n := range s.notes {
+		if n.Key == "ext-first" || n.Key == "ext" {
+			t.Fatalf("extension notice over Study Guard's own window: %+v", n)
+		}
+	}
+}
+
+// What is NOT Study Guard's window: those stay as before.
+func TestNotOurWindow(t *testing.T) {
+	cases := []struct {
+		name   string
+		ext    bool
+		opened bool
+		fg     Window
+		url    string
+	}{
+		// A site titled "Study Guard" in a normal tab: the extension's URL decides.
+		{"site titled Study Guard", true, true, Window{Exe: "chrome.exe", Title: "Study Guard", Hwnd: 9}, "https://www.youtube.com/watch?v=x"},
+		// Another local page.
+		{"other local port", true, false, Window{Exe: "chrome.exe", Title: "Dev server - Google Chrome", Hwnd: 9}, "http://127.0.0.1:8080/"},
+		{"our port, not our page", true, false, Window{Exe: "chrome.exe", Title: "api - Google Chrome", Hwnd: 9}, "http://127.0.0.1:47615/api/snap"},
+		// Without the extension: a normal tab titled "Study Guard", and an app-like title nobody opened.
+		{"normal tab, no extension", false, true, Window{Exe: "chrome.exe", Title: "Study Guard - Google Chrome", Hwnd: 9}, ""},
+		{"not opened by us, no extension", false, false, Window{Exe: "chrome.exe", Title: "Study Guard", Hwnd: 9}, ""},
+		{"other program titled Study Guard", true, true, Window{Exe: "notepad2.exe", Title: "Study Guard", Hwnd: 9}, ""},
+	}
+	for _, c := range cases {
+		s := newSim(t, day2, true)
+		s.e.SetUIPorts([]int{47615})
+		s.ext = c.ext
+		if c.opened {
+			s.e.AppOpened(s.mono)
+		}
+		s.fg = c.fg
+		s.tabs = nil
+		if c.url != "" {
+			ttl := strings.TrimSuffix(c.fg.Title, " - Google Chrome")
+			s.tabs = []Tab{{ID: 1, WindowID: 1, URL: c.url, Title: ttl, Active: true, Visible: true}}
+		}
+		s.active = false
+		s.e.StartOffline("Quant")
+		s.active = true
+		s.run(3 * time.Second)
+		if !s.e.S.Offline.Paused {
+			t.Errorf("%s: counted as Study Guard's window (offline study not paused)", c.name)
+		}
+	}
+	// Study Guard's page in a normal Chrome tab, with the extension: ours.
+	s := newSim(t, day2, true)
+	s.e.SetUIPorts([]int{47615})
+	s.chrome("http://127.0.0.1:47615/#today", "Study Guard")
+	s.e.StartOffline("Quant")
+	s.run(time.Minute)
+	if s.e.S.Offline.Paused {
+		t.Error("Study Guard's page in a normal tab paused offline study")
+	}
+}
