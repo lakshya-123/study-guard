@@ -12,9 +12,11 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Foreground is the window in front: its program file name (lower case), title, handle and process.
+// Foreground is the window in front: its program file name (lower case), full program path, title,
+// handle and process.
 type Foreground struct {
 	Exe   string
+	Path  string
 	Title string
 	Hwnd  uintptr
 	Pid   uint32
@@ -45,8 +47,9 @@ func className(h uintptr) string {
 	return windows.UTF16ToString(buf[:n])
 }
 
-// ExeOf returns the program file name of a process, lower case, or "" when Windows won't say.
-func ExeOf(pid uint32) string {
+// ImagePath returns the full path of a process's program file (QueryFullProcessImageNameW, Win32 form such
+// as C:\Windows\System32\notepad.exe), or "" when Windows won't say.
+func ImagePath(pid uint32) string {
 	if pid == 0 {
 		return ""
 	}
@@ -60,8 +63,19 @@ func ExeOf(pid uint32) string {
 	if call(pQueryFullProcessImageNameW, uintptr(h), 0, uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&n))) == 0 {
 		return ""
 	}
-	return strings.ToLower(filepath.Base(windows.UTF16ToString(buf[:n])))
+	return windows.UTF16ToString(buf[:n])
 }
+
+// ExeName is the lower-case file name of a program path.
+func ExeName(path string) string {
+	if path == "" {
+		return ""
+	}
+	return strings.ToLower(filepath.Base(path))
+}
+
+// ExeOf returns the program file name of a process, lower case, or "" when Windows won't say.
+func ExeOf(pid uint32) string { return ExeName(ImagePath(pid)) }
 
 var (
 	enumMu sync.Mutex
@@ -84,7 +98,8 @@ func GetForeground() Foreground {
 		return Foreground{}
 	}
 	pid := windowPid(h)
-	f := Foreground{Hwnd: h, Pid: pid, Title: windowText(h), Exe: ExeOf(pid)}
+	path := ImagePath(pid)
+	f := Foreground{Hwnd: h, Pid: pid, Title: windowText(h), Exe: ExeName(path), Path: path}
 	if f.Exe == "applicationframehost.exe" {
 		enumMu.Lock()
 		enumSt = childSearch{host: pid}
@@ -92,8 +107,8 @@ func GetForeground() Foreground {
 		child := enumSt.pid
 		enumMu.Unlock()
 		if child != 0 {
-			if e := ExeOf(child); e != "" {
-				f.Exe, f.Pid = e, child
+			if p := ImagePath(child); p != "" {
+				f.Exe, f.Path, f.Pid = ExeName(p), p, child
 			}
 		}
 	}

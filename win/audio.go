@@ -49,18 +49,22 @@ func (o *comObj) qi(iid *guid) *comObj {
 
 // AudioSession is a program making sound now.
 type AudioSession struct {
-	Key string
-	Pid uint32
-	Exe string
+	Key  string
+	Pid  uint32
+	Exe  string
+	Path string // full program path, "" when Windows won't say
 }
 
 // Audio polls sound sessions on its own thread.
 type Audio struct {
-	mu      sync.Mutex
-	current []AudioSession
-	loud    map[string]time.Time // last time each session's meter showed sound
-	reqs    chan muteReq
-	ok      bool
+	mu        sync.Mutex
+	current   []AudioSession
+	loud      map[string]time.Time // last time each session's meter showed sound
+	reqs      chan muteReq
+	syncs     chan chan struct{}
+	unmuteExe map[string]time.Time // program file names (lower case) to unmute, until the time given
+	exeDone   map[string]bool      // sessions already unmuted by program name
+	ok        bool
 }
 
 type muteReq struct {
@@ -70,7 +74,8 @@ type muteReq struct {
 
 // StartAudio starts the polling thread. If anything in Windows' audio API fails, it reports no sessions.
 func StartAudio() *Audio {
-	a := &Audio{loud: map[string]time.Time{}, reqs: make(chan muteReq, 64)}
+	a := &Audio{loud: map[string]time.Time{}, reqs: make(chan muteReq, 64), syncs: make(chan chan struct{}, 4),
+		unmuteExe: map[string]time.Time{}, exeDone: map[string]bool{}}
 	go func() {
 		// If Windows' sound system fails (a driver change, a crash), start over after a pause.
 		for {
@@ -96,6 +101,33 @@ func (a *Audio) SetMute(key string, mute bool) {
 	}
 }
 
+// UnmuteProgram unmutes, once, each muted sound session of a program (by its lower-case file name) seen in
+// the next two minutes. It is for sessions a previous run of Study Guard muted and never gave back.
+func (a *Audio) UnmuteProgram(exe string) {
+	if exe == "" {
+		return
+	}
+	a.mu.Lock()
+	a.unmuteExe[exe] = time.Now().Add(2 * time.Minute)
+	a.mu.Unlock()
+}
+
+// Sync waits until the mute changes asked for so far have been applied, or until timeout.
+func (a *Audio) Sync(timeout time.Duration) bool {
+	done := make(chan struct{})
+	select {
+	case a.syncs <- done:
+	default:
+		return false
+	}
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
+}
+
 func (a *Audio) loop() {
 	runtime.LockOSThread()
 	defer func() {
@@ -114,10 +146,12 @@ func (a *Audio) loop() {
 	defer tick.Stop()
 	pending := map[string]bool{}
 	for {
+		var done chan struct{}
 		select {
 		case r := <-a.reqs:
 			pending[r.key] = r.mute
 			continue
+		case done = <-a.syncs:
 		case <-tick.C:
 		}
 		// drain queued mute requests
@@ -134,6 +168,9 @@ func (a *Audio) loop() {
 		a.mu.Lock()
 		a.current = list
 		a.mu.Unlock()
+		if done != nil {
+			close(done)
+		}
 	}
 }
 
@@ -162,6 +199,16 @@ func (a *Audio) poll(en *comObj, pending map[string]bool) (out []AudioSession) {
 	list.call(3, uintptr(unsafe.Pointer(&n)))
 	now := time.Now()
 	self := windows.GetCurrentProcessId()
+	a.mu.Lock()
+	byExe := map[string]bool{}
+	for k, until := range a.unmuteExe {
+		if now.After(until) {
+			delete(a.unmuteExe, k)
+		} else {
+			byExe[k] = true
+		}
+	}
+	a.mu.Unlock()
 	for i := int32(0); i < n && i < 200; i++ {
 		var ctl *comObj
 		if list.call(4, uintptr(i), uintptr(unsafe.Pointer(&ctl))) != 0 || ctl == nil {
@@ -199,6 +246,17 @@ func (a *Audio) poll(en *comObj, pending map[string]bool) (out []AudioSession) {
 				}
 				delete(pending, key)
 			}
+			if len(byExe) > 0 && !a.exeDone[key] && byExe[ExeOf(pid)] {
+				if vol := ctl.qi(&iidISimpleAudioVolume); vol != nil {
+					m := int32(0)
+					vol.call(6, uintptr(unsafe.Pointer(&m)))
+					if m != 0 {
+						vol.call(5, 0, 0)
+					}
+					vol.release()
+				}
+				a.exeDone[key] = true
+			}
 			var state int32
 			ctl.call(3, uintptr(unsafe.Pointer(&state)))
 			if state != 1 { // AudioSessionStateActive
@@ -218,7 +276,8 @@ func (a *Audio) poll(en *comObj, pending map[string]bool) (out []AudioSession) {
 				a.loud[key] = now
 			}
 			if t, ok := a.loud[key]; ok && now.Sub(t) < 3*time.Second {
-				out = append(out, AudioSession{Key: key, Pid: pid, Exe: ExeOf(pid)})
+				p := ImagePath(pid)
+				out = append(out, AudioSession{Key: key, Pid: pid, Exe: ExeName(p), Path: p})
 			}
 		}()
 	}
@@ -228,6 +287,9 @@ func (a *Audio) poll(en *comObj, pending map[string]bool) (out []AudioSession) {
 		}
 	}
 	// keys we were asked to change that weren't seen stay pending for a minute at most
+	if len(byExe) == 0 && len(a.exeDone) > 0 {
+		a.exeDone = map[string]bool{}
+	}
 	if len(pending) > 100 {
 		for k := range pending {
 			delete(pending, k)

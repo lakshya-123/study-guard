@@ -73,6 +73,11 @@ var (
 	pFlashWindow                 = user32.NewProc("FlashWindow")
 	pIsWindowVisible             = user32.NewProc("IsWindowVisible")
 	pGetAncestor                 = user32.NewProc("GetAncestor")
+	pIsDialogMessageW            = user32.NewProc("IsDialogMessageW")
+	pGetFocus                    = user32.NewProc("GetFocus")
+	pGetDC                       = user32.NewProc("GetDC")
+	pReleaseDC                   = user32.NewProc("ReleaseDC")
+	pGetDpiForSystem             = user32.NewProc("GetDpiForSystem")
 
 	pGetTickCount64               = kernel32.NewProc("GetTickCount64")
 	pGetTickCount                 = kernel32.NewProc("GetTickCount")
@@ -90,6 +95,7 @@ var (
 	pSetBkMode        = gdi32.NewProc("SetBkMode")
 	pCreateFontW      = gdi32.NewProc("CreateFontW")
 	pSelectObject     = gdi32.NewProc("SelectObject")
+	pGetDeviceCaps    = gdi32.NewProc("GetDeviceCaps")
 
 	pWTSRegisterSessionNotification = wtsapi32.NewProc("WTSRegisterSessionNotification")
 
@@ -132,6 +138,9 @@ type msg struct {
 
 const (
 	wmDestroy          = 0x0002
+	wmQueryEndSession  = 0x0011
+	wmEndSession       = 0x0016
+	wmNull             = 0x0000
 	wmClose            = 0x0010
 	wmPaint            = 0x000F
 	wmCommand          = 0x0111
@@ -184,6 +193,9 @@ const (
 	dtWordBreak  = 0x10
 	dtSingleLine = 0x20
 	dtNoPrefix   = 0x800
+	dtCalcRect   = 0x400
+
+	vkReturn = 0x0D
 
 	pbtResumeAutomatic = 0x12
 	pbtResumeSuspend   = 0x7
