@@ -6,7 +6,7 @@ param(
   [Parameter(Mandatory = $true)][string]$TestExe,
   [Parameter(Mandatory = $true)][string]$Out,
   [string]$Only = '',          # comma-separated scenario names (default: all)
-  [int]$Parallel = 4
+  [int]$Parallel = 3
 )
 $ErrorActionPreference = 'Stop'
 $Out = (New-Item -ItemType Directory -Force $Out).FullName
@@ -16,6 +16,8 @@ $logFile = Join-Path $Out '_log.txt'
 function Say($m) { $l = "$(Get-Date -Format 'HH:mm:ss') $m"; Write-Host $l; Add-Content -Path $logFile -Value $l }
 function Fail($what, $why) { $failures.Add("$what : $why"); Say "FAILED $what : $why" }
 function SaveFailures { Set-Content -Path (Join-Path $Out '_failures.txt') -Value ($failures -join "`r`n") }
+# Any error nobody caught: note it with its line and go on with the next statement.
+trap { Fail 'capture.ps1' "$($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)"; SaveFailures; continue }
 
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
 using System; using System.Collections.Generic; using System.Drawing; using System.Drawing.Imaging;
@@ -147,7 +149,7 @@ function WaitJobs($max) {
     if (((Get-Date) - $old.Started).TotalSeconds -gt 60) {
       try { $old.P.Kill() } catch {}
       $jobs.Remove($old) | Out-Null
-      if ($old.Tries -lt 3) { Say "retrying $($old.Name): took over 60 s"; $retry.Add($old) } else { Fail $old.Name 'Chrome took over 60 s, 3 tries' }
+      if ($old.Tries -lt 4) { Say "retrying $($old.Name): took over 60 s"; $retry.Add($old) } else { Fail $old.Name 'Chrome took over 60 s, 4 tries' }
       continue
     }
     Start-Sleep -Milliseconds 150
@@ -165,11 +167,11 @@ function CheckJob($j) {
       $tail = Get-Content $logf -Tail 6 -ErrorAction SilentlyContinue | Where-Object { $_ -match 'ERROR|FATAL|screenshot' }
       if ($tail) { Add-Content -Path $logFile -Value ("   chrome log, $($j.Name): " + ($tail -join ' / ')) }
     }
-    if ($j.Tries -lt 3) { Say "retrying $($j.Name): $why"; $retry.Add($j) } else { Fail $j.Name "$why, 3 tries" }
+    if ($j.Tries -lt 4) { Say "retrying $($j.Name): $why"; $retry.Add($j) } else { Fail $j.Name "$why, 4 tries" }
   }
   Remove-Item -Recurse -Force $j.Profile -ErrorAction SilentlyContinue
 }
-function Headless($name, $url, $w, $h, $extra, $tries = 0) {
+function Headless($name, $url, $w, $h, $extra, [int]$tries) {
   WaitJobs ($Parallel - 1)
   $prof = Join-Path $env:RUNNER_TEMP ('hp-' + [guid]::NewGuid().ToString('n'))
   $file = Join-Path $Out $name
@@ -184,8 +186,10 @@ function Headless($name, $url, $w, $h, $extra, $tries = 0) {
 function FinishHeadless {
   WaitJobs 0
   while ($retry.Count -gt 0) {
-    $again = @($retry); $retry.Clear()
-    foreach ($j in $again) { Headless $j.Name $j.Url $j.W $j.H $j.X $j.Tries; WaitJobs 0 }
+    $next = $retry[0]
+    $retry.RemoveAt(0)
+    Headless $next.Name $next.Url $next.W $next.H $next.X ([int]$next.Tries)
+    WaitJobs 0
   }
 }
 $sizes = @(
@@ -269,10 +273,10 @@ foreach ($scen in $names) {
     $hash = $r
     if ($r -eq 'check-yesterday') { $hash = "check/$yesterday" }
     foreach ($sz in $sizes) {
-      Headless "$scen`__$r`__$($sz.n).png" "$base/#$hash" $sz.w $sz.h $sz.x
+      Headless "$scen`__$r`__$($sz.n).png" "$base/#$hash" $sz.w $sz.h $sz.x 0
     }
   }
-  FinishHeadless
+  try { FinishHeadless } catch { Fail "$scen headless" "$($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)" }
 
   # The desktop and the tray as this scenario leaves them.
   Desktop "$scen`__desktop__screen.png"
