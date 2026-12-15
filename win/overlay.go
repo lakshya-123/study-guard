@@ -12,13 +12,14 @@ import (
 
 // Window is what an overlay or prompt shows.
 type Window struct {
-	Name       string // "block", "away", "offline-check", "uninstall" ...
+	Name       string // "block", "away", "offline", "uninstall" ...
 	Title      string
 	Body       string
-	Buttons    []string  // left to right; the first is the main one
-	Edit       bool      // a text box under the body
-	EnableAt   time.Time // buttons stay greyed until then (shows a countdown)
-	ExpireAt   time.Time // closes by itself then, reported as button -1
+	Emph       string    // a line in bold just above the text box (the sentence to type)
+	Buttons    []string  // left to right; none is a default button
+	Edit       bool      // a text box under the body; Enter in it presses the first button
+	EnableAt   time.Time // the first button and the text box stay greyed until then (the button counts down)
+	ExpireAt   time.Time // closes by itself then, reported as ButtonTimeout
 	FullScreen bool      // covers the monitor of OverHwnd
 	OverHwnd   uintptr
 }
@@ -29,6 +30,8 @@ type overlay struct {
 	edit    uintptr
 	buttons []uintptr
 	enabled bool
+	// laid out by place() for windows that aren't full screen
+	titleR, bodyR, emphR rect
 }
 
 const (
@@ -43,15 +46,32 @@ type monitorInfo struct {
 	Flags   uint32
 }
 
-// Show opens a window, or updates the one with the same name.
+func sameButtons(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// Show opens a window, or updates the one with the same name in place (no flicker, focus kept).
 func (u *UI) Show(w Window) {
 	u.Do(func() {
 		if o := u.byName[w.Name]; o != nil {
-			same := o.w.Title == w.Title && o.w.Body == w.Body && len(o.w.Buttons) == len(w.Buttons) && o.w.FullScreen == w.FullScreen
-			o.w.ExpireAt, o.w.EnableAt = w.ExpireAt, w.EnableAt
-			if same {
-				if w.FullScreen {
+			if sameButtons(o.w.Buttons, w.Buttons) && o.w.Edit == w.Edit && o.w.FullScreen == w.FullScreen {
+				changed := o.w.Title != w.Title || o.w.Body != w.Body || o.w.Emph != w.Emph
+				enableMoved := !o.w.EnableAt.Equal(w.EnableAt)
+				o.w.Title, o.w.Body, o.w.Emph = w.Title, w.Body, w.Emph
+				o.w.ExpireAt, o.w.EnableAt, o.w.OverHwnd = w.ExpireAt, w.EnableAt, w.OverHwnd
+				if changed || w.FullScreen {
 					u.place(o)
+				}
+				if enableMoved {
+					u.refreshButtons(o)
 				}
 				// Keep it on top without taking the keyboard from what the person is typing in.
 				call(pSetWindowPos, o.hwnd, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpShowWindow|swpNoActivate)
@@ -91,25 +111,23 @@ func (u *UI) open(w Window) {
 	if !w.FullScreen {
 		style = wsPopup | wsVisible | wsCaption | wsBorder
 	}
-	h := call(pCreateWindowExW, ex, uintptr(unsafe.Pointer(u16("StudyGuardOverlay"))), uintptr(unsafe.Pointer(u16("Study Guard"))), style, 0, 0, 640, 320, 0, 0, u.inst, 0)
+	h := call(pCreateWindowExW, ex, uintptr(unsafe.Pointer(u16("StudyGuardOverlay"))), uintptr(unsafe.Pointer(u16("Study Guard"))), style, 0, 0, uintptr(u.px(640)), uintptr(u.px(320)), 0, 0, u.inst, 0)
 	if h == 0 {
 		return
 	}
 	o.hwnd = h
 	u.wins[h] = o
 	u.byName[w.Name] = o
-	for i, label := range w.Buttons {
-		bs := uintptr(wsChild | wsVisible | wsTabStop | bsPushButton)
-		if i == 0 {
-			bs |= bsDefPushButton
-		}
-		b := call(pCreateWindowExW, 0, uintptr(unsafe.Pointer(u16("BUTTON"))), uintptr(unsafe.Pointer(u16(label))), bs, 0, 0, 10, 10, h, uintptr(btnBase+i), u.inst, 0)
-		call(pSendMessageW, b, wmSetFont, u.fontSmall, 1)
-		o.buttons = append(o.buttons, b)
-	}
 	if w.Edit {
 		o.edit = call(pCreateWindowExW, 0x200 /*WS_EX_CLIENTEDGE*/, uintptr(unsafe.Pointer(u16("EDIT"))), 0, wsChild|wsVisible|wsTabStop|esAutoHScroll, 0, 0, 10, 10, h, 900, u.inst, 0)
 		call(pSendMessageW, o.edit, wmSetFont, u.fontSmall, 1)
+	}
+	for i, label := range w.Buttons {
+		// No default button: Enter must never press one by itself.
+		bs := uintptr(wsChild | wsVisible | wsTabStop | bsPushButton)
+		b := call(pCreateWindowExW, 0, uintptr(unsafe.Pointer(u16("BUTTON"))), uintptr(unsafe.Pointer(u16(label))), bs, 0, 0, 10, 10, h, uintptr(btnBase+i), u.inst, 0)
+		call(pSendMessageW, b, wmSetFont, u.fontSmall, 1)
+		o.buttons = append(o.buttons, b)
 	}
 	u.place(o)
 	u.refreshButtons(o)
@@ -129,9 +147,25 @@ func (u *UI) close(o *overlay) {
 	call(pDestroyWindow, o.hwnd)
 }
 
-// place sizes the window and lays out its controls.
+// textHeight measures wrapped text in a font at a width (DT_CALCRECT).
+func (u *UI) textHeight(h uintptr, font uintptr, text string, width int32) int32 {
+	if text == "" {
+		return 0
+	}
+	dc := call(pGetDC, h)
+	if dc == 0 {
+		return u.px(24)
+	}
+	defer call(pReleaseDC, h, dc)
+	old := call(pSelectObject, dc, font)
+	r := rect{0, 0, width, 0}
+	call(pDrawTextW, dc, uintptr(unsafe.Pointer(u16(text))), ^uintptr(0), uintptr(unsafe.Pointer(&r)), dtCalcRect|dtWordBreak|dtNoPrefix|dtCenter)
+	call(pSelectObject, dc, old)
+	return r.Bottom - r.Top
+}
+
+// place sizes the window to its text and lays out its controls.
 func (u *UI) place(o *overlay) {
-	var x, y, w, h int32
 	var mi monitorInfo
 	mi.Size = uint32(unsafe.Sizeof(mi))
 	ref := o.w.OverHwnd
@@ -143,76 +177,118 @@ func (u *UI) place(o *overlay) {
 		mi.Monitor = rect{0, 0, int32(call(pGetSystemMetrics, 0)), int32(call(pGetSystemMetrics, 1))}
 		mi.Work = mi.Monitor
 	}
+	bh, gap := u.px(40), u.px(14)
 	if o.w.FullScreen {
-		x, y, w, h = mi.Monitor.Left, mi.Monitor.Top, mi.Monitor.Right-mi.Monitor.Left, mi.Monitor.Bottom-mi.Monitor.Top
-	} else {
-		w, h = 620, 300
-		if o.w.Edit {
-			h = 360
-		}
-		x = mi.Work.Left + (mi.Work.Right-mi.Work.Left-w)/2
-		y = mi.Work.Top + (mi.Work.Bottom-mi.Work.Top-h)/2
+		x, y, w, h := mi.Monitor.Left, mi.Monitor.Top, mi.Monitor.Right-mi.Monitor.Left, mi.Monitor.Bottom-mi.Monitor.Top
+		call(pSetWindowPos, o.hwnd, hwndTopmost, uintptr(x), uintptr(y), uintptr(w), uintptr(h), swpShowWindow|swpNoActivate)
+		var cr rect
+		call(pGetClientRect, o.hwnd, uintptr(unsafe.Pointer(&cr)))
+		u.layoutButtons(o, cr.Right, cr.Bottom/2+u.px(130), bh, gap)
+		call(pInvalidateRect, o.hwnd, 0, 1)
+		return
 	}
-	call(pSetWindowPos, o.hwnd, hwndTopmost, uintptr(x), uintptr(y), uintptr(w), uintptr(h), swpShowWindow|swpNoActivate)
+	workW, workH := mi.Work.Right-mi.Work.Left, mi.Work.Bottom-mi.Work.Top
+	w := u.px(620)
+	if w > workW-u.px(20) {
+		w = workW - u.px(20)
+	}
+	// First pass: learn the frame size (caption and borders) from a guess.
+	guessH := u.px(300)
+	call(pSetWindowPos, o.hwnd, hwndTopmost, uintptr(mi.Work.Left), uintptr(mi.Work.Top), uintptr(w), uintptr(guessH), swpNoActivate)
 	var cr rect
 	call(pGetClientRect, o.hwnd, uintptr(unsafe.Pointer(&cr)))
-	cw, ch := cr.Right, cr.Bottom
-	bw, bh, gap := int32(230), int32(40), int32(14)
-	total := int32(len(o.buttons))*bw + int32(max(len(o.buttons)-1, 0))*gap
-	bx := (cw - total) / 2
-	by := ch - bh - 28
-	if o.w.FullScreen {
-		by = ch/2 + 120
+	cw := cr.Right
+	frameH := guessH - cr.Bottom
+	m := u.px(30)
+	iw := cw - 2*m
+	// Top to bottom: title, body, the line to type, the text box, the buttons.
+	y := u.px(22)
+	th := u.textHeight(o.hwnd, u.fontTitle, o.w.Title, iw)
+	o.titleR = rect{m, y, cw - m, y + th}
+	y += th + u.px(12)
+	bodyH := u.textHeight(o.hwnd, u.fontBody, o.w.Body, iw)
+	o.bodyR = rect{m, y, cw - m, y + bodyH}
+	y += bodyH
+	o.emphR = rect{}
+	if o.w.Emph != "" {
+		y += u.px(14)
+		eh := u.textHeight(o.hwnd, u.fontBold, o.w.Emph, iw)
+		o.emphR = rect{m, y, cw - m, y + eh}
+		y += eh
 	}
+	editH := u.px(34)
+	if o.edit != 0 {
+		y += u.px(10)
+		call(pSetWindowPos, o.edit, 0, uintptr(u.px(40)), uintptr(y), uintptr(cw-2*u.px(40)), uintptr(editH), 0x4 /*NOZORDER*/)
+		y += editH
+	}
+	clientH := y + u.px(24) + bh + u.px(22)
+	h := clientH + frameH
+	if h > workH {
+		h = workH
+	}
+	x := mi.Work.Left + (workW-w)/2
+	top := mi.Work.Top + (workH-h)/2
+	call(pSetWindowPos, o.hwnd, hwndTopmost, uintptr(x), uintptr(top), uintptr(w), uintptr(h), swpShowWindow|swpNoActivate)
+	call(pGetClientRect, o.hwnd, uintptr(unsafe.Pointer(&cr)))
+	u.layoutButtons(o, cr.Right, cr.Bottom-bh-u.px(22), bh, gap)
+	call(pInvalidateRect, o.hwnd, 0, 1)
+}
+
+func (u *UI) layoutButtons(o *overlay, cw, by, bh, gap int32) {
+	n := len(o.buttons)
+	if n == 0 {
+		return
+	}
+	bw := ButtonWidth(cw, gap, u.px(230), u.px(48), n)
+	total := int32(n)*bw + int32(n-1)*gap
+	bx := (cw - total) / 2
 	for _, b := range o.buttons {
 		call(pSetWindowPos, b, 0, uintptr(bx), uintptr(by), uintptr(bw), uintptr(bh), 0x4 /*NOZORDER*/)
 		bx += bw + gap
 	}
-	if o.edit != 0 {
-		ew := cw - 80
-		call(pSetWindowPos, o.edit, 0, 40, uintptr(by-56), uintptr(ew), 34, 0x4)
-	}
-	call(pInvalidateRect, o.hwnd, 0, 1)
 }
 
 func (u *UI) refreshButtons(o *overlay) {
 	on := o.w.EnableAt.IsZero() || !time.Now().Before(o.w.EnableAt)
-	if on != o.enabled || true {
-		o.enabled = on
-		for i, b := range o.buttons {
-			label := o.w.Buttons[i]
-			e := uintptr(1)
-			if !on && i == 0 {
-				e = 0
-				label = fmt.Sprintf("%s (%d)", label, int(time.Until(o.w.EnableAt).Seconds())+1)
-			}
-			call(pEnableWindow, b, e)
-			call(pSetWindowTextW, b, uintptr(unsafe.Pointer(u16(label))))
+	o.enabled = on
+	for i, b := range o.buttons {
+		label := o.w.Buttons[i]
+		e := uintptr(1)
+		if !on && i == 0 {
+			e = 0
+			label = fmt.Sprintf("%s (%d)", label, int(time.Until(o.w.EnableAt).Seconds())+1)
 		}
-		if o.edit != 0 {
-			e := uintptr(0)
-			if on {
-				e = 1
-			}
-			call(pEnableWindow, o.edit, e)
+		call(pEnableWindow, b, e)
+		call(pSetWindowTextW, b, uintptr(unsafe.Pointer(u16(label))))
+	}
+	if o.edit != 0 {
+		e := uintptr(0)
+		if on {
+			e = 1
 		}
+		call(pEnableWindow, o.edit, e)
 	}
 }
 
+func (u *UI) editText(o *overlay) string {
+	if o.edit == 0 {
+		return ""
+	}
+	n := call(pSendMessageW, o.edit, wmGetTextLength, 0, 0)
+	if n > 500 {
+		n = 500
+	}
+	buf := make([]uint16, n+1)
+	call(pSendMessageW, o.edit, wmGetText, n+1, uintptr(unsafe.Pointer(&buf[0])))
+	return windows.UTF16ToString(buf)
+}
+
 func (u *UI) pressed(o *overlay, i int) {
-	if i >= 0 && i == 0 && !o.enabled {
+	if i == 0 && !o.enabled {
 		return
 	}
-	text := ""
-	if o.edit != 0 {
-		n := call(pSendMessageW, o.edit, wmGetTextLength, 0, 0)
-		if n > 500 {
-			n = 500
-		}
-		buf := make([]uint16, n+1)
-		call(pSendMessageW, o.edit, wmGetText, n+1, uintptr(unsafe.Pointer(&buf[0])))
-		text = windows.UTF16ToString(buf)
-	}
+	text := u.editText(o)
 	name := o.w.Name
 	if u.OnButton != nil {
 		go u.OnButton(name, i, text)
@@ -239,28 +315,29 @@ func (u *UI) overlayProc(o *overlay, h uintptr, m uint32, wp, lp uintptr) (uintp
 		call(pFillRect, dc, uintptr(unsafe.Pointer(&cr)), br)
 		call(pDeleteObject, br)
 		bar := call(pCreateSolidBrush, rgb(232, 37, 26))
-		top := rect{0, 0, cr.Right, 6}
+		top := rect{0, 0, cr.Right, u.px(6)}
 		call(pFillRect, dc, uintptr(unsafe.Pointer(&top)), bar)
 		call(pDeleteObject, bar)
 		call(pSetBkMode, dc, 1)
-		call(pSetTextColor, dc, rgb(238, 241, 243))
-		titleFont, bodyFont := u.fontSmall, u.fontSmall
-		tr := rect{30, 24, cr.Right - 30, 70}
-		brc := rect{30, 74, cr.Right - 30, cr.Bottom - 140}
+		titleFont, bodyFont := u.fontTitle, u.fontBody
+		tr, brc := o.titleR, o.bodyR
 		if o.w.FullScreen {
 			titleFont, bodyFont = u.fontBig, u.fontMid
-			tr = rect{60, cr.Bottom/2 - 170, cr.Right - 60, cr.Bottom/2 - 80}
-			brc = rect{cr.Right/2 - 420, cr.Bottom/2 - 60, cr.Right/2 + 420, cr.Bottom/2 + 100}
+			tr = rect{u.px(60), cr.Bottom/2 - u.px(170), cr.Right - u.px(60), cr.Bottom/2 - u.px(80)}
+			brc = rect{cr.Right/2 - u.px(440), cr.Bottom/2 - u.px(60), cr.Right/2 + u.px(440), cr.Bottom/2 + u.px(115)}
 		}
 		old := call(pSelectObject, dc, titleFont)
+		call(pSetTextColor, dc, rgb(238, 241, 243))
 		call(pDrawTextW, dc, uintptr(unsafe.Pointer(u16(o.w.Title))), ^uintptr(0), uintptr(unsafe.Pointer(&tr)), dtCenter|dtWordBreak|dtNoPrefix)
 		call(pSelectObject, dc, bodyFont)
-		call(pSetTextColor, dc, rgb(169, 179, 187))
-		body := o.w.Body
-		if !o.w.EnableAt.IsZero() && time.Now().Before(o.w.EnableAt) {
-			body += fmt.Sprintf("\n\nWait %d seconds.", int(time.Until(o.w.EnableAt).Seconds())+1)
+		call(pSetTextColor, dc, rgb(190, 198, 205))
+		call(pDrawTextW, dc, uintptr(unsafe.Pointer(u16(o.w.Body))), ^uintptr(0), uintptr(unsafe.Pointer(&brc)), dtCenter|dtWordBreak|dtNoPrefix)
+		if o.w.Emph != "" && !o.w.FullScreen {
+			call(pSelectObject, dc, u.fontBold)
+			call(pSetTextColor, dc, rgb(255, 255, 255))
+			er := o.emphR
+			call(pDrawTextW, dc, uintptr(unsafe.Pointer(u16(o.w.Emph))), ^uintptr(0), uintptr(unsafe.Pointer(&er)), dtCenter|dtWordBreak|dtNoPrefix)
 		}
-		call(pDrawTextW, dc, uintptr(unsafe.Pointer(u16(body))), ^uintptr(0), uintptr(unsafe.Pointer(&brc)), dtCenter|dtWordBreak|dtNoPrefix)
 		call(pSelectObject, dc, old)
 		call(pEndPaint, h, uintptr(unsafe.Pointer(&ps)))
 		return 0, true
@@ -275,13 +352,15 @@ func (u *UI) overlayProc(o *overlay, h uintptr, m uint32, wp, lp uintptr) (uintp
 			name := o.w.Name
 			u.close(o)
 			if u.OnButton != nil {
-				go u.OnButton(name, -1, "")
+				go u.OnButton(name, ButtonTimeout, "")
 			}
 			return 0, true
 		}
 		was := o.enabled
-		u.refreshButtons(o)
-		if !o.enabled || was != o.enabled {
+		if !o.enabled { // counting down
+			u.refreshButtons(o)
+		}
+		if was != o.enabled {
 			call(pInvalidateRect, h, 0, 1)
 		}
 		if o.w.FullScreen {
@@ -289,9 +368,12 @@ func (u *UI) overlayProc(o *overlay, h uintptr, m uint32, wp, lp uintptr) (uintp
 		}
 		return 0, true
 	case wmClose:
-		// The close box counts as the last button ("No" / "Cancel"); the block screen can't be closed this way.
-		if !o.w.FullScreen && len(o.buttons) > 0 {
-			u.pressed(o, len(o.buttons)-1)
+		// The close box (or Alt+F4) is reported as ButtonClosed; the program decides what it means
+		// (the offline timer pauses, the away prompt answers No, the uninstall check keeps Study Guard).
+		// The full-screen block can't be closed this way.
+		if !o.w.FullScreen && u.OnButton != nil {
+			name, text := o.w.Name, u.editText(o)
+			go u.OnButton(name, ButtonClosed, text)
 		}
 		return 0, true
 	case wmCtlColorStatic:

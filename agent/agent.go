@@ -20,7 +20,7 @@ import (
 )
 
 // Version of Study Guard.
-const Version = "1.0.0"
+const Version = "1.1.0"
 
 // Win is a window Study Guard shows itself.
 type Win struct {
@@ -29,6 +29,7 @@ type Win struct {
 	Body       string
 	Buttons    []string
 	Edit       bool
+	Emph       string // a line in bold just above the text box (the sentence to type)
 	EnableAt   time.Time
 	ExpireAt   time.Time
 	FullScreen bool
@@ -51,7 +52,19 @@ type Platform interface {
 	OnScreen() bool // this account's session is the one on the screen
 	TryDataLock() bool
 	ReleaseDataLock()
+	// Boot names this Windows boot ("" when unknown) and gives the time since it, sleep included.
+	Boot() (id string, since time.Duration)
+	// UnmuteProgram gives back sound to sessions of a program that an earlier run muted and never unmuted.
+	UnmuteProgram(exe string)
+	// SyncSound waits (briefly) until the mute changes asked for so far are applied.
+	SyncSound()
 }
+
+// Button numbers OnButton gets besides the buttons themselves.
+const (
+	ButtonTimeout = -1 // the window closed by itself (ExpireAt)
+	ButtonClosed  = -2 // the person closed the window (close box, Alt+F4)
+)
 
 // Agent ties the engine, the store, the server and the platform together.
 type Agent struct {
@@ -62,22 +75,46 @@ type Agent struct {
 	Log     *log.Logger
 	DataDir string
 	ExtDir  string
+	// MutedFile keeps the sound sessions this agent muted, so a crash or kill can't leave them muted.
+	MutedFile string
+	// Clock is the real time for things that don't count (debouncing). Tests may replace it.
+	Clock func() time.Time
+	// Scan lists study-folder files; it runs on its own goroutine. Tests may replace it.
+	Scan func(folders []string) map[string]bool
 
 	mu          sync.Mutex
 	E           *core.Engine
 	holding     bool
 	offScreen   bool
 	offScreenAt time.Duration
+	saveMu      sync.Mutex
 	lastSave    time.Time
 	dirty       atomic.Bool
 	blockHideAt time.Duration
 	lastWins    map[string]bool
-	lastFiles   time.Time
 	files       map[string]bool
 	lastBucket  core.Bucket
 	lastPrompt  int64
 	stop        chan struct{}
 	openedSetup bool
+
+	// study-folder scan, run off the loop (only the loop goroutine touches these, except scanOut)
+	scanning bool
+	scanAt   time.Time
+	scanKey  string
+	scanOut  chan scanResult
+
+	// sound this agent muted: session key -> program file name (only the loop goroutine touches it)
+	mutedSet     map[string]string
+	soundChecked bool
+
+	openMu   sync.Mutex
+	lastOpen time.Time
+}
+
+type scanResult struct {
+	key   string
+	files map[string]bool
 }
 
 // New makes an agent. Call Start, then Loop.
@@ -88,7 +125,9 @@ func New(p Platform, store *core.FileStore, loc *time.Location, lg *log.Logger, 
 	if lg == nil {
 		lg = log.New(os.Stderr, "", log.LstdFlags)
 	}
-	return &Agent{P: p, Store: store, Loc: loc, Log: lg, DataDir: dataDir, ExtDir: extDir, lastWins: map[string]bool{}, stop: make(chan struct{})}
+	return &Agent{P: p, Store: store, Loc: loc, Log: lg, DataDir: dataDir, ExtDir: extDir, lastWins: map[string]bool{}, stop: make(chan struct{}),
+		MutedFile: filepath.Join(dataDir, "muted.json"), Clock: time.Now, Scan: func(f []string) map[string]bool { return scanStudyFolders(f, 5000, 50000, 2*time.Minute) },
+		scanOut: make(chan scanResult, 1), mutedSet: map[string]string{}}
 }
 
 // Engine returns the engine in use, or nil while another account holds the data.
@@ -132,13 +171,15 @@ func (a *Agent) take() {
 	a.mu.Unlock()
 	if fresh && !missing && !a.openedSetup {
 		a.openedSetup = true
-		a.P.OpenApp(a.url("#help"))
+		a.openApp(a.url("#help"))
 	}
 }
 
-// release saves and stops counting, so another account's Study Guard can take over.
+// release saves, gives back any sound it muted and stops counting, so another account's Study Guard can
+// take over (or the program can exit).
 func (a *Agent) release() {
 	a.save(true)
+	a.unmuteAll()
 	a.mu.Lock()
 	a.holding = false
 	a.E = nil
@@ -151,6 +192,8 @@ func (a *Agent) save(force bool) {
 	if e == nil {
 		return
 	}
+	a.saveMu.Lock()
+	defer a.saveMu.Unlock()
 	if !force && !a.dirty.Load() && time.Since(a.lastSave) < 30*time.Second {
 		return
 	}
@@ -164,6 +207,9 @@ func (a *Agent) save(force bool) {
 
 // Changed marks the state to be saved soon.
 func (a *Agent) Changed() { a.dirty.Store(true) }
+
+// SaveNow saves at once. Safe from any goroutine (Windows asking whether it may shut down calls it).
+func (a *Agent) SaveNow() { a.save(true) }
 
 // Stop ends the loop after saving.
 func (a *Agent) Stop() {
@@ -198,14 +244,18 @@ func (a *Agent) Step() {
 			a.Log.Printf("tick failed: %v\n%s", r, debug.Stack())
 		}
 	}()
+	if !a.soundChecked {
+		a.soundChecked = true
+		a.restoreSound()
+	}
 	onScreen := a.P.OnScreen()
 	if !a.holding {
 		if !onScreen {
-			a.P.SetTray("away", "Study Guard: another account is using the laptop")
+			a.P.SetTray(TrayIdle, "Study Guard: another account is using the laptop")
 			return
 		}
 		if !a.P.TryDataLock() {
-			a.P.SetTray("away", "Study Guard: waiting for the other account to hand over")
+			a.P.SetTray(TrayIdle, "Study Guard: waiting for the other account to hand over")
 			return
 		}
 		a.take()
@@ -221,16 +271,19 @@ func (a *Agent) Step() {
 	} else {
 		a.offScreen = false
 	}
-	a.scanFiles(false)
+	a.takeScan()
 	locked, idle, fg, audio := a.P.Observe()
 	if !onScreen {
 		locked = true
 	}
-	obs := core.Obs{Mono: a.P.Mono(), Wall: a.P.Now(), Resumed: a.P.TakeResumed(), Locked: locked, IdleFor: idle, Fg: fg, Audio: audio}
+	boot, since := a.P.Boot()
+	obs := core.Obs{Mono: a.P.Mono(), Wall: a.P.Now(), Resumed: a.P.TakeResumed(), Locked: locked, IdleFor: idle, Fg: fg, Audio: audio,
+		BootID: boot, SinceBoot: since}
 	e := a.Engine()
 	act := e.Tick(obs)
-	a.apply(e, act, fg)
-	a.save(false)
+	sn := a.apply(e, act, fg, audio)
+	a.startScan(sn.Settings.StudyFolders)
+	a.save(act.SaveNow)
 }
 
 func (a *Agent) url(page string) string {
@@ -240,22 +293,15 @@ func (a *Agent) url(page string) string {
 	return a.Srv.URL(page)
 }
 
-func (a *Agent) apply(e *core.Engine, act core.Action, fg core.Window) {
+func (a *Agent) apply(e *core.Engine, act core.Action, fg core.Window, audio []core.AudioProc) core.Snapshot {
 	if len(act.Notes) > 0 {
 		a.Changed()
 	}
 	for _, n := range act.Notes {
-		a.P.Notify(n.Title, n.Text, n.Key == "used" || n.Key == "ext" || n.Key == "ext-first")
+		title, text, warn := notice(n)
+		a.P.Notify(title, text, warn)
 	}
-	for _, k := range act.Mute {
-		a.P.SetMute(k, true)
-	}
-	for _, k := range act.Unmute {
-		a.P.SetMute(k, false)
-	}
-	if len(act.Mute) > 0 {
-		a.Log.Printf("muted %d sound session(s) from off-task programs", len(act.Mute))
-	}
+	a.applyMute(act, audio)
 
 	// Block screen over the off-task program.
 	wins := map[string]bool{}
@@ -263,8 +309,9 @@ func (a *Agent) apply(e *core.Engine, act core.Action, fg core.Window) {
 		if !isOurExe(fg.Exe) {
 			a.P.Minimize(act.FgHwnd)
 		}
+		bi := e.BlockInfo(a.P.Now())
 		a.P.Show(Win{Name: "block", FullScreen: true, OverHwnd: act.FgHwnd, Title: blockTitle(act.BlockReason),
-			Body:    fmt.Sprintf("%s is off-task. Study sites and programs still work.\n%s", labelOf(act), blockHint(act.BlockReason)),
+			Body:    fmt.Sprintf("%s is off-task. Study sites and programs still work.\n%s", labelOf(act), blockHint(act.BlockReason, bi.EndsText)),
 			Buttons: []string{"Back to study", "Open Study Guard"}})
 		wins["block"] = true
 		a.blockHideAt = a.P.Mono() + 2*time.Second
@@ -278,15 +325,16 @@ func (a *Agent) apply(e *core.Engine, act core.Action, fg core.Window) {
 	case "offline", "offline-check":
 		if sn.Offline != nil {
 			o := sn.Offline
+			so := offlineMinutes(sn)
 			title := "Offline study: " + o.Subject
-			body := fmt.Sprintf("Started at %s. Next check at %s.\nUsing another program pauses the timer.", o.Started.In(a.Loc).Format("3:04 PM"), o.NextCheck.In(a.Loc).Format("3:04 PM"))
+			body := fmt.Sprintf("%s so far · Next check at %s\nUsing another program pauses the timer.", minWord(so), a.clock(o.NextCheck))
 			if act.Overlay == "offline-check" {
 				title = "Still studying " + o.Subject + "?"
-				body = fmt.Sprintf("Answer by %s, or the timer stops.", o.NextCheck.Add(10*time.Minute).In(a.Loc).Format("3:04 PM"))
+				body = fmt.Sprintf("%s so far. Answer by %s, or the timer stops.", minWord(so), a.clock(o.NextCheck.Add(core.OfflineGrace)))
 			}
 			if o.Paused {
 				title = "Offline study paused: " + o.Subject
-				body = "Resume when you're back with your books."
+				body = fmt.Sprintf("%s so far. Resume when you're back with your books.", minWord(so))
 			}
 			btn := []string{"I'm still studying", "Pause", "Stop"}
 			if o.Paused {
@@ -301,7 +349,7 @@ func (a *Agent) apply(e *core.Engine, act core.Action, fg core.Window) {
 	if sn.Prompt != nil {
 		if sn.Prompt.ID != a.lastPrompt {
 			a.lastPrompt = sn.Prompt.ID
-			a.P.Notify("Were you studying?", "Answer in the Study Guard window within a minute.", false)
+			a.P.Notify("Were you studying?", fmt.Sprintf("Answer in the Study Guard window by %s.", a.clock(sn.Prompt.Until)), false)
 		}
 		a.P.Show(Win{Name: "away", Title: "Were you studying while away?", ExpireAt: sn.Prompt.Until,
 			Body:    fmt.Sprintf("You were away for %d minutes. If you were reading or solving on paper, that time can count as study, marked as your own report.", sn.Prompt.Ms/60000),
@@ -323,6 +371,72 @@ func (a *Agent) apply(e *core.Engine, act core.Action, fg core.Window) {
 		a.lastBucket = act.Bucket
 		a.Changed()
 	}
+	return sn
+}
+
+func (a *Agent) clock(t time.Time) string { return t.In(a.Loc).Format("3:04 PM") }
+
+func minWord(m int) string {
+	if m == 1 {
+		return "1 min"
+	}
+	return fmt.Sprintf("%d min", m)
+}
+
+// offlineMinutes: minutes of offline study counted since the timer started.
+func offlineMinutes(sn core.Snapshot) int {
+	if sn.Offline == nil {
+		return 0
+	}
+	from := sn.Offline.Started
+	var d time.Duration
+	for _, sg := range sn.Timeline {
+		if !sg.Self || sg.Bucket != core.BStudy || !sg.End.After(from) {
+			continue
+		}
+		st := sg.Start
+		if st.Before(from) {
+			st = from
+		}
+		d += sg.End.Sub(st)
+	}
+	return int(d / time.Minute)
+}
+
+// notice turns an engine note into a short, kind Windows notification.
+func notice(n core.Note) (title, text string, warn bool) {
+	title, text = n.Title, n.Text
+	switch n.Key {
+	case "used", "ext", "ext-first":
+		warn = true
+	case "offline-stop":
+		text = "There was no answer to the check, so the timer stopped. Start it again from Study Guard when you're back."
+	case "offline-check":
+		if text == "" {
+			text = "Answer in Study Guard, or the offline timer stops."
+		}
+	case "goal":
+		if title == "" {
+			title = "Study goal reached"
+		}
+	}
+	return clip(title, 63), clip(text, 255), warn
+}
+
+// clip shortens s to at most n UTF-16 units (what a Windows notification holds), ending with "…".
+func clip(s string, n int) string {
+	units := 0
+	for i, r := range s {
+		w := 1
+		if r > 0xFFFF {
+			w = 2
+		}
+		if units+w > n-1 && i+len(string(r)) < len(s) {
+			return strings.TrimRight(s[:i], " ") + "…"
+		}
+		units += w
+	}
+	return s
 }
 
 func isOurExe(x string) bool {
@@ -347,33 +461,59 @@ func blockTitle(r string) string {
 	return "Off-task time is used up for today"
 }
 
-func blockHint(r string) string {
+// blockHint says until when off-task things stay blocked, from the engine's BlockInfo.EndsText
+// ("until 4:00 AM", "until the focus block ends at 3:30 PM", ...).
+func blockHint(r, ends string) string {
+	if ends == "" {
+		switch r {
+		case "focus":
+			return "Off-task programs are blocked until the focus block ends. Passes don't work during it."
+		case "night":
+			return "Off-task programs are blocked until the night lock ends."
+		}
+		return "Off-task programs are blocked for now. A pass, if you have one left, is in Study Guard."
+	}
 	switch r {
 	case "focus":
-		return "It ends at the time shown in Study Guard. Passes don't work during it."
+		return "Off-task programs are blocked " + ends + ". Passes don't work during it."
 	case "night":
-		return "It ends in the morning."
+		return "Off-task programs are blocked " + ends + "."
 	}
-	return "It resets at 4 AM. A pass, if you have one left, is in Study Guard."
+	return "Off-task programs are blocked " + ends + ". A pass, if you have one left, is in Study Guard."
 }
+
+// Tray icon states (the names win's tray tiles use).
+const (
+	TrayIdle    = "app"     // grey: starting, paused, another account counting
+	TrayStudy   = "study"   // green
+	TrayOffline = "offline" // green, offline timer running
+	TrayOffTask = "offtask" // grey with an amber dot: off-task, time left
+	TrayNear    = "near"    // amber: within 10 minutes of the off-task limit
+	TrayBlock   = "block"   // red: blocked
+	TrayAway    = "away"    // grey ring: away
+)
 
 func trayState(act core.Action, sn core.Snapshot) (string, string) {
 	studied := fmtMin(sn.Ms[core.BStudy])
 	off := fmtMin(sn.OffUsedMs)
 	tip := fmt.Sprintf("Study Guard\nStudied %s · Off-task %s of %d min", studied, off, sn.LimitMin)
+	limit := int64(sn.LimitMin) * 60000
+	near := sn.LimitMin > 0 && sn.OffUsedMs >= limit-10*60000
 	switch {
-	case sn.Offline != nil:
-		return "offline", tip
 	case sn.Blocking:
-		return "block", tip
+		return TrayBlock, tip
+	case sn.Offline != nil && !sn.Offline.Paused:
+		return TrayOffline, tip
 	case act.Bucket == core.BStudy:
-		return "study", tip
+		return TrayStudy, tip
+	case near:
+		return TrayNear, tip
 	case act.Bucket == core.BOffTask:
-		return "offtask", tip
+		return TrayOffTask, tip
 	case act.Bucket == core.BAway || act.Bucket == core.BOff:
-		return "away", tip
+		return TrayAway, tip
 	}
-	return "app", tip
+	return TrayIdle, tip
 }
 
 func fmtMin(ms int64) string {
@@ -388,18 +528,34 @@ func fmtMin(ms int64) string {
 func (a *Agent) OnMenu(id int) {
 	switch id {
 	case MenuOpen:
-		a.P.OpenApp(a.url(""))
+		a.openApp(a.url(""))
 	case MenuFocus:
-		a.P.OpenApp(a.url("#today"))
+		a.openApp(a.url("#focus"))
 	case MenuOffline:
-		a.P.OpenApp(a.url("#today"))
+		a.openApp(a.url("#offline"))
 	case MenuCheck:
-		a.P.OpenApp(a.url("#check"))
+		a.openApp(a.url("#check"))
 	case MenuSettings:
-		a.P.OpenApp(a.url("#settings"))
+		a.openApp(a.url("#settings"))
 	case MenuHelp:
-		a.P.OpenApp(a.url("#help"))
+		a.openApp(a.url("#help"))
 	}
+}
+
+// openApp opens a Study Guard page in Chrome, unless a page was opened in the last 3 seconds
+// (a double click on the tray or a repeated menu choice then doesn't open a second window).
+func (a *Agent) openApp(url string) {
+	now := a.Clock()
+	a.openMu.Lock()
+	recent := !a.lastOpen.IsZero() && now.Sub(a.lastOpen) < 3*time.Second && !now.Before(a.lastOpen)
+	if !recent {
+		a.lastOpen = now
+	}
+	a.openMu.Unlock()
+	if recent {
+		return
+	}
+	a.P.OpenApp(url)
 }
 
 // Menu item IDs (the same numbers the Windows tray uses).
@@ -422,12 +578,13 @@ func (a *Agent) OnButton(name string, i int, text string) {
 	switch name {
 	case "block":
 		if i == 1 {
-			a.P.OpenApp(a.url(""))
+			a.openApp(a.url(""))
 		}
 		a.P.Hide("block")
 	case "away":
 		sn := e.Snap(a.P.Mono())
-		if sn.Prompt != nil && i >= 0 {
+		// Closing the window answers "No"; a window that timed out answers nothing.
+		if sn.Prompt != nil && (i >= 0 || i == ButtonClosed) {
 			if err := e.AnswerAway(sn.Prompt.ID, i == 0); err != nil {
 				a.P.Notify("Study Guard", err.Error(), false)
 			}
@@ -439,6 +596,7 @@ func (a *Agent) OnButton(name string, i int, text string) {
 			a.P.Hide("offline")
 			return
 		}
+		// Closing the window pauses the timer; only the Stop button stops it.
 		if sn.Offline.Paused {
 			switch i {
 			case 0:
@@ -452,7 +610,7 @@ func (a *Agent) OnButton(name string, i int, text string) {
 		switch i {
 		case 0:
 			e.ConfirmOffline()
-		case 1:
+		case 1, ButtonClosed:
 			e.PauseOffline(true)
 		case 2:
 			e.StopOffline()
@@ -463,24 +621,62 @@ func (a *Agent) OnButton(name string, i int, text string) {
 
 // ---------- study files ----------
 
-func (a *Agent) scanFiles(force bool) {
-	e := a.Engine()
-	if e == nil {
+// startScan starts a study-folder scan on its own goroutine every 5 minutes, and at once when the
+// folders change. A slow network or USB folder never holds up the once-a-second loop.
+func (a *Agent) startScan(folders []string) {
+	if a.scanning {
 		return
 	}
-	if !force && time.Since(a.lastFiles) < 5*time.Minute && a.files != nil {
+	key := strings.Join(folders, "\x00")
+	now := a.Clock()
+	if a.files != nil && key == a.scanKey && now.Sub(a.scanAt) < 5*time.Minute && !now.Before(a.scanAt) {
 		return
 	}
-	a.lastFiles = time.Now()
-	s := e.Snap(a.P.Mono()).Settings
-	files := ScanStudyFolders(s.StudyFolders, 5000)
-	a.files = files
-	e.SetStudyFiles(files)
+	a.scanning, a.scanAt, a.scanKey = true, now, key
+	dirs := append([]string(nil), folders...)
+	scan := a.Scan
+	out := a.scanOut
+	go func() {
+		var files map[string]bool
+		defer func() {
+			if r := recover(); r != nil {
+				files = map[string]bool{}
+			}
+			out <- scanResult{key: key, files: files}
+		}()
+		files = scan(dirs)
+	}()
+}
+
+// takeScan hands a finished scan to the engine (on the loop goroutine).
+func (a *Agent) takeScan() {
+	select {
+	case r := <-a.scanOut:
+		a.scanning = false
+		if r.files == nil {
+			r.files = map[string]bool{}
+		}
+		a.files = r.files
+		if e := a.Engine(); e != nil {
+			e.SetStudyFiles(r.files)
+		}
+		if r.key != a.scanKey {
+			a.scanAt = time.Time{} // the folders changed while it ran: scan again
+		}
+	default:
+	}
 }
 
 // ScanStudyFolders lists document file names (lower case) in the study folders, up to max files.
 func ScanStudyFolders(folders []string, max int) map[string]bool {
+	return scanStudyFolders(folders, max, 50000, 2*time.Minute)
+}
+
+// scanStudyFolders stops after maxFiles documents, maxEntries files and folders looked at, or after limit.
+func scanStudyFolders(folders []string, maxFiles, maxEntries int, limit time.Duration) map[string]bool {
 	out := map[string]bool{}
+	deadline := time.Now().Add(limit)
+	seen := 0
 	exts := map[string]bool{".pdf": true, ".epub": true, ".djvu": true, ".docx": true, ".pptx": true, ".txt": true, ".md": true}
 	for _, root := range folders {
 		root = strings.TrimSpace(root)
@@ -495,7 +691,8 @@ func ScanStudyFolders(folders []string, max int) map[string]bool {
 				}
 				return nil
 			}
-			if len(out) >= max {
+			seen++
+			if len(out) >= maxFiles || seen > maxEntries || (seen%256 == 0 && time.Now().After(deadline)) {
 				return fs.SkipAll
 			}
 			if d.IsDir() {

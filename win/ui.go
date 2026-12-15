@@ -73,14 +73,13 @@ const (
 	MenuHelp
 )
 
-// Icon names.
+// IconApp is the grey tray tile, used until the first state arrives. The tray icons are drawn in tile.go.
+const IconApp = TileIdle
+
+// Button numbers OnButton gets besides the buttons themselves.
 const (
-	IconApp     = "app"
-	IconStudy   = "study"
-	IconOffTask = "offtask"
-	IconBlock   = "block"
-	IconAway    = "away"
-	IconOffline = "offline"
+	ButtonTimeout = -1 // the window closed by itself (ExpireAt)
+	ButtonClosed  = -2 // closed by the person (close box, Alt+F4)
 )
 
 // UI is the window thread.
@@ -89,18 +88,44 @@ type UI struct {
 	OnPower  func(resumed bool)
 	OnButton func(window string, button int, text string) // a button in an overlay or prompt
 
-	mu                          sync.Mutex
-	jobs                        []func()
-	hwnd                        uintptr
-	icons                       map[string]uintptr
-	iconSet                     string
-	tip                         string
-	inst                        uintptr
-	taskbarCreated              uint32
-	ready                       chan struct{}
-	wins                        map[uintptr]*overlay
-	byName                      map[string]*overlay
-	fontBig, fontMid, fontSmall uintptr
+	mu             sync.Mutex
+	jobs           []func()
+	hwnd           uintptr
+	icons          map[string]uintptr
+	appIcon        uintptr
+	iconSet        string
+	tip            string
+	inst           uintptr
+	taskbarCreated uint32
+	ready          chan struct{}
+	wins           map[uintptr]*overlay
+	byName         map[string]*overlay
+	scale          float64 // screen DPI / 96
+	fontBig        uintptr // full-screen title
+	fontMid        uintptr // full-screen body
+	fontSmall      uintptr // buttons and edit box
+	fontTitle      uintptr // window title
+	fontBody       uintptr // window body
+	fontBold       uintptr // the line to type
+	queryEnd       func()
+	endSession     func()
+}
+
+// OnEndSession sets what runs when Windows signs out or shuts down: query when it asks whether it may
+// (keep it quick: saving), end when it really ends (give back sound, stop). Both run on the window thread
+// and Windows waits for them.
+func (u *UI) OnEndSession(query, end func()) {
+	u.mu.Lock()
+	u.queryEnd, u.endSession = query, end
+	u.mu.Unlock()
+}
+
+// px scales a size in 96-DPI pixels to the screen.
+func (u *UI) px(n int32) int32 {
+	if u.scale <= 0 {
+		return n
+	}
+	return int32(float64(n)*u.scale + 0.5)
 }
 
 var (
@@ -142,22 +167,34 @@ func (u *UI) Do(f func()) {
 func (u *UI) run(iconFiles map[string][]byte) {
 	runtime.LockOSThread()
 	call(pSetProcessDPIAware)
+	u.scale = float64(systemDPI()) / 96
 	u.inst = call(pGetModuleHandleW, 0)
-	for k, b := range iconFiles {
-		if h := iconFromICO(b, 32); h != 0 {
-			u.icons[k] = h
+	if b, ok := iconFiles["app"]; ok {
+		u.appIcon = iconFromICO(b, 32)
+	}
+	// Tray icons: filled tiles drawn at the size the tray uses (16 px at 100%, 24 at 150%, ...).
+	small := int(call(pGetSystemMetrics, 49 /*SM_CXSMICON*/))
+	if small <= 0 {
+		small = 16
+	}
+	for _, st := range TileNames {
+		if h := iconFromICO(TileICO(st, small), small); h != 0 {
+			u.icons[st] = h
 		}
 	}
 	cls := u16("StudyGuardMain")
-	wc := wndClassEx{WndProc: wndProc, Instance: u.inst, ClassName: cls, Cursor: call(pLoadCursorW, 0, 32512), Icon: u.icons[IconApp], IconSm: u.icons[IconApp]}
+	wc := wndClassEx{WndProc: wndProc, Instance: u.inst, ClassName: cls, Cursor: call(pLoadCursorW, 0, 32512), Icon: u.appIcon, IconSm: u.appIcon}
 	wc.Size = uint32(unsafe.Sizeof(wc))
 	call(pRegisterClassExW, uintptr(unsafe.Pointer(&wc)))
-	oc := wndClassEx{WndProc: wndProc, Instance: u.inst, ClassName: u16("StudyGuardOverlay"), Cursor: call(pLoadCursorW, 0, 32512), Icon: u.icons[IconApp], IconSm: u.icons[IconApp], Background: call(pCreateSolidBrush, rgb(13, 15, 17))}
+	oc := wndClassEx{WndProc: wndProc, Instance: u.inst, ClassName: u16("StudyGuardOverlay"), Cursor: call(pLoadCursorW, 0, 32512), Icon: u.appIcon, IconSm: u.appIcon, Background: call(pCreateSolidBrush, rgb(13, 15, 17))}
 	oc.Size = uint32(unsafe.Sizeof(oc))
 	call(pRegisterClassExW, uintptr(unsafe.Pointer(&oc)))
-	u.fontBig = mkFont(44, 700)
-	u.fontMid = mkFont(22, 400)
-	u.fontSmall = mkFont(18, 600)
+	u.fontBig = mkFont(u.px(44), 700)
+	u.fontMid = mkFont(u.px(22), 400)
+	u.fontSmall = mkFont(u.px(18), 600)
+	u.fontTitle = mkFont(u.px(24), 700)
+	u.fontBody = mkFont(u.px(18), 400)
+	u.fontBold = mkFont(u.px(19), 700)
 
 	h := call(pCreateWindowExW, 0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(u16("Study Guard"))), wsOverlapped, 0, 0, 0, 0, 0, 0, u.inst, 0)
 	u.mu.Lock()
@@ -175,9 +212,17 @@ func (u *UI) run(iconFiles map[string][]byte) {
 		if r == 0 || r == ^uintptr(0) {
 			return
 		}
-		if m.Message == wmKeyDown && m.WParam == 0x0D { // Enter in an edit box presses the first button
-			if o := u.wins[ancestor(m.Hwnd)]; o != nil && len(o.buttons) > 0 && call(pIsWindowVisible, o.buttons[0]) != 0 {
-				u.pressed(o, 0)
+		if o := u.wins[ancestor(m.Hwnd)]; o != nil {
+			// Enter acts only inside a text box (where it presses the first button). Anywhere else in our
+			// windows it does nothing, so a stray Enter can never answer "Yes, I was studying".
+			if m.Message == wmKeyDown && m.WParam == vkReturn {
+				if o.edit != 0 && m.Hwnd == o.edit && len(o.buttons) > 0 && call(pIsWindowVisible, o.buttons[0]) != 0 {
+					u.pressed(o, 0)
+				}
+				continue
+			}
+			// Tab and Shift+Tab move between the buttons and the text box; Space presses the focused button.
+			if call(pIsDialogMessageW, o.hwnd, uintptr(unsafe.Pointer(&m))) != 0 {
 				continue
 			}
 		}
@@ -188,8 +233,24 @@ func (u *UI) run(iconFiles map[string][]byte) {
 
 func ancestor(h uintptr) uintptr { return call(pGetAncestor, h, 2) }
 
-func mkFont(px int, weight int) uintptr {
-	return call(pCreateFontW, uintptr(uint32(-int32(px))), 0, 0, 0, uintptr(weight), 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(u16("Segoe UI"))))
+// systemDPI is the screen's DPI (96 = 100%).
+func systemDPI() int {
+	if d := int(call(pGetDpiForSystem)); d >= 72 {
+		return d
+	}
+	dc := call(pGetDC, 0)
+	if dc == 0 {
+		return 96
+	}
+	defer call(pReleaseDC, 0, dc)
+	if d := int(call(pGetDeviceCaps, dc, 90 /*LOGPIXELSY*/)); d >= 72 {
+		return d
+	}
+	return 96
+}
+
+func mkFont(px int32, weight int) uintptr {
+	return call(pCreateFontW, uintptr(uint32(-px)), 0, 0, 0, uintptr(weight), 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(u16("Segoe UI"))))
 }
 
 func (u *UI) proc(h uintptr, m uint32, wp, lp uintptr) (uintptr, bool) {
@@ -207,13 +268,33 @@ func (u *UI) proc(h uintptr, m uint32, wp, lp uintptr) (uintptr, bool) {
 		}
 		return 0, true
 	case m == trayMsg && h == u.hwnd:
+		// With NOTIFYICON_VERSION_4 a right click sends both WM_RBUTTONUP and WM_CONTEXTMENU (the keyboard
+		// only the second): answer WM_CONTEXTMENU alone so the menu opens once.
 		switch uint32(lp) & 0xFFFF {
 		case wmLButtonUp:
 			if u.OnMenu != nil {
 				go u.OnMenu(MenuOpen)
 			}
-		case wmRButtonUp, wmContextMenu:
+		case wmContextMenu:
 			u.showMenu()
+		}
+		return 0, true
+	case m == wmQueryEndSession && h == u.hwnd:
+		u.mu.Lock()
+		f := u.queryEnd
+		u.mu.Unlock()
+		if f != nil {
+			safeRun(f)
+		}
+		return 1, true // yes, Windows may end the session
+	case m == wmEndSession && h == u.hwnd:
+		if wp != 0 {
+			u.mu.Lock()
+			f := u.endSession
+			u.mu.Unlock()
+			if f != nil {
+				safeRun(f)
+			}
 		}
 		return 0, true
 	case m == u.taskbarCreated && u.taskbarCreated != 0 && h == u.hwnd:
@@ -233,6 +314,11 @@ func (u *UI) proc(h uintptr, m uint32, wp, lp uintptr) (uintptr, bool) {
 		return u.overlayProc(o, h, m, wp, lp)
 	}
 	return 0, false
+}
+
+func safeRun(f func()) {
+	defer func() { recover() }()
+	f()
 }
 
 func (u *UI) addTray() {
@@ -328,6 +414,7 @@ func (u *UI) showMenu() {
 	call(pSetForegroundWindow, u.hwnd)
 	const tpmReturnCmd, tpmRightButton = 0x100, 0x2
 	id := call(pTrackPopupMenu, m, tpmReturnCmd|tpmRightButton, uintptr(pt.X), uintptr(pt.Y), 0, u.hwnd, 0)
+	call(pPostMessageW, u.hwnd, wmNull, 0, 0) // lets the menu close properly when clicking elsewhere
 	if id != 0 && u.OnMenu != nil {
 		go u.OnMenu(int(id))
 	}

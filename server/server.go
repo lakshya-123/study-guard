@@ -28,6 +28,7 @@ type Hooks struct {
 	OnProblem func(text string) error // problem report: saved to a file
 	Info      func() map[string]any   // version, data folder, service state
 	Problems  func() ([]map[string]any, error)
+	CheckPeer func(remoteAddr string) bool // /ext/report only from chrome.exe; nil = allow (wired by the server lane)
 }
 
 // Server is the HTTP side.

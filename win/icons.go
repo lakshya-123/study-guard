@@ -7,10 +7,10 @@ import (
 	"strings"
 )
 
-//go:embed icons/*.ico
+//go:embed icons/app.ico
 var iconFS embed.FS
 
-// Icons returns the tray icons by name.
+// Icons returns the embedded icons by name ("app": the program icon). Tray icons are drawn in tile.go.
 func Icons() map[string][]byte {
 	out := map[string][]byte{}
 	ents, _ := iconFS.ReadDir("icons")

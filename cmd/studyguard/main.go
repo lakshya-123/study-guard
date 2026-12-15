@@ -45,8 +45,11 @@ func main() {
 
 	sid := win.SessionID()
 	if !win.SingleInstance(fmt.Sprintf(`Global\StudyGuardAgent-%d`, sid)) {
-		// Already running in this account: just open its window.
-		openRunning(sid)
+		// Already running in this account. At sign-in the Run key and the watchdog can both start it: exit
+		// without a word. Only the Start menu shortcut (--open) asks for the running copy's window.
+		if *open {
+			openRunning(sid)
+		}
 		return
 	}
 
@@ -57,6 +60,7 @@ func main() {
 	store := &core.FileStore{Dir: dataDir, AliveDir: aliveDir}
 	p := &plat{start: win.TickMs()}
 	a := agent.New(p, store, time.Local, lg, dataDir, "")
+	a.MutedFile = filepath.Join(dataDir, "muted-"+safe(os.Getenv("USERNAME"))+".json")
 	p.audio = win.StartAudio()
 	p.ui = win.StartUI(win.Icons(), a.OnMenu, func(bool) { p.resumed.Store(true) }, a.OnButton)
 	win.MenuStatus = func() string {
@@ -69,7 +73,11 @@ func main() {
 	}
 
 	srv := &server.Server{Get: a.Engine, Mono: p.Mono}
+	peers := &win.PeerCheck{Lookup: win.PortOwnerExe, ServerPort: func() int { return srv.Port }, Log: lg}
 	srv.Hooks = server.Hooks{
+		// Browser reports are taken only from chrome.exe (the program owning the other end of the
+		// connection). Any error while checking allows the report and is logged once.
+		CheckPeer: peers.Allow,
 		OnChange:  a.Changed,
 		OnProblem: a.SaveProblem,
 		Problems:  a.Problems,
@@ -108,11 +116,29 @@ func main() {
 		p.data = m
 		a.Loop()
 	}()
+	// stopAndWait ends the loop, which saves, gives back muted sound and releases the data lock.
+	stopAndWait := func(why string, limit time.Duration) {
+		lg.Printf("%s: saving and stopping", why)
+		a.Stop()
+		select {
+		case <-done:
+		case <-time.After(limit):
+			lg.Printf("%s: the loop didn't stop within %s", why, limit)
+		}
+	}
+	// The installer (or an administrator) can ask this copy to quit cleanly before replacing it.
+	if err := win.WatchQuit(win.QuitEventName(sid), func() { stopAndWait("asked to quit", 5*time.Second) }); err != nil {
+		lg.Printf("quit event: %v", err)
+	}
+	// Signing out or shutting down: save when Windows asks, stop (and unmute) when it really ends.
+	p.ui.OnEndSession(a.SaveNow, func() { stopAndWait("Windows is ending the session", 4*time.Second) })
 	if *open {
 		time.Sleep(1500 * time.Millisecond)
 		a.OnMenu(agent.MenuOpen)
 	}
 	<-done
+	p.ui.RemoveTray()
+	time.Sleep(200 * time.Millisecond) // let the window thread remove the icon
 }
 
 func hm(ms int64) string {
@@ -176,22 +202,26 @@ func extensionDir() string {
 	return filepath.Join(filepath.Dir(exe), "extension")
 }
 
-// openRunning finds the Study Guard already running in this session and opens its window.
+// openRunning finds the Study Guard already running in this session and opens its window. The running
+// copy may still be starting (its page listens only after its window thread is up), so it keeps asking
+// for 5 seconds.
 func openRunning(sid uint32) {
 	c := &http.Client{Timeout: 2 * time.Second}
-	for _, port := range []int{47615, 47616, 47617} {
-		u := fmt.Sprintf("http://127.0.0.1:%d/api/info", port)
+	get := func(u string) (map[string]any, error) {
 		r, err := c.Get(u)
 		if err != nil {
-			continue
+			return nil, err
 		}
+		defer r.Body.Close()
 		var info map[string]any
-		json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&info)
-		r.Body.Close()
-		if s, ok := info["session"].(float64); ok && uint32(s) == sid {
-			win.OpenApp(fmt.Sprintf("http://127.0.0.1:%d/", port))
-			return
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&info); err != nil {
+			return nil, err
 		}
+		return info, nil
+	}
+	if u := agent.FindRunning(sid, []int{47615, 47616, 47617}, get, 10, 500*time.Millisecond, time.Sleep); u != "" {
+		win.OpenApp(u)
+		return
 	}
 	win.MessageBox("Study Guard", "Study Guard is running, but its window couldn't be found. Use the tray icon near the clock.", 0x40)
 }
@@ -222,12 +252,14 @@ func confirmUninstall() int {
 	}
 }
 
+// uninstallWindow: the sentence to type stands on its own line in bold, just above the box; the window
+// grows to fit all of it (at any text size).
 func uninstallWindow(problem string, enableAt time.Time) win.Window {
-	body := "Removing Study Guard stops all tracking and blocking. If this is a weak moment, press Keep it.\n\nTo remove it, wait for the timer, then type:\n" + UninstallSentence
+	body := "Removing Study Guard stops all tracking and blocking. If this is a weak moment, press Keep it.\nTo remove it, type this sentence in the box, then press Remove:"
 	if problem != "" {
-		body = problem + "\n\n" + UninstallSentence
+		body = problem
 	}
-	return win.Window{Name: "uninstall", Title: "Remove Study Guard?", Body: body, Buttons: []string{"Remove", "Keep it"}, Edit: true, EnableAt: enableAt}
+	return win.Window{Name: "uninstall", Title: "Remove Study Guard?", Body: body, Emph: UninstallSentence, Buttons: []string{"Remove", "Keep it"}, Edit: true, EnableAt: enableAt}
 }
 
 func normalize(s string) string {
@@ -250,11 +282,11 @@ func (p *plat) Observe() (bool, time.Duration, core.Window, []core.AudioProc) {
 	locked := win.DesktopLocked()
 	idle := time.Duration(win.IdleMs()) * time.Millisecond
 	f := win.GetForeground()
-	fg := core.Window{Exe: f.Exe, Title: f.Title, Hwnd: uint64(f.Hwnd), Pid: f.Pid}
+	fg := core.Window{Exe: f.Exe, Path: f.Path, Title: f.Title, Hwnd: uint64(f.Hwnd), Pid: f.Pid}
 	var au []core.AudioProc
 	if p.audio != nil {
 		for _, s := range p.audio.Sessions() {
-			au = append(au, core.AudioProc{Key: s.Key, Pid: s.Pid, Exe: s.Exe})
+			au = append(au, core.AudioProc{Key: s.Key, Pid: s.Pid, Exe: s.Exe, Path: s.Path})
 		}
 	}
 	return locked, idle, fg, au
@@ -267,7 +299,7 @@ func (p *plat) Minimize(h uint64) {
 	}
 }
 func (p *plat) Show(w agent.Win) {
-	p.ui.Show(win.Window{Name: w.Name, Title: w.Title, Body: w.Body, Buttons: w.Buttons, Edit: w.Edit, EnableAt: w.EnableAt, ExpireAt: w.ExpireAt, FullScreen: w.FullScreen, OverHwnd: uintptr(w.OverHwnd)})
+	p.ui.Show(win.Window{Name: w.Name, Title: w.Title, Body: w.Body, Emph: w.Emph, Buttons: w.Buttons, Edit: w.Edit, EnableAt: w.EnableAt, ExpireAt: w.ExpireAt, FullScreen: w.FullScreen, OverHwnd: uintptr(w.OverHwnd)})
 }
 func (p *plat) Hide(name string)                     { p.ui.Hide(name) }
 func (p *plat) Notify(title, text string, warn bool) { p.ui.Notify(title, text, warn) }
@@ -278,6 +310,19 @@ func (p *plat) SetMute(key string, mute bool) {
 	}
 }
 func (p *plat) OpenApp(url string) { win.OpenApp(url) }
+func (p *plat) Boot() (string, time.Duration) {
+	return win.BootID(), win.SinceBoot()
+}
+func (p *plat) UnmuteProgram(exe string) {
+	if p.audio != nil {
+		p.audio.UnmuteProgram(exe)
+	}
+}
+func (p *plat) SyncSound() {
+	if p.audio != nil {
+		p.audio.Sync(2 * time.Second)
+	}
+}
 func (p *plat) OnScreen() bool {
 	return testAnySession == "1" || win.SessionID() == win.ActiveConsoleSession()
 }

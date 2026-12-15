@@ -33,13 +33,21 @@ type fake struct {
 	audio    []core.AudioProc
 	resumed  bool
 	panicOn  bool
+	bootID   string
+	bootAt   time.Duration // SinceBoot = mono + bootAt
+
+	mu sync.Mutex // OpenApp and SetMute may come from other goroutines
 
 	shown     map[string]Win
 	minimized []uint64
 	notes     []string
 	muted     map[string]bool
 	tray      string
+	tips      []string
 	opened    []string
+	texts     []string
+	unmuteExe []string
+	syncs     int
 }
 
 func newFake(name string, l *fakeLock, start time.Time) *fake {
@@ -54,15 +62,29 @@ func (f *fake) Observe() (bool, time.Duration, core.Window, []core.AudioProc) {
 	}
 	return f.locked, f.idle, f.fg, f.audio
 }
-func (f *fake) TakeResumed() bool                    { r := f.resumed; f.resumed = false; return r }
-func (f *fake) Minimize(h uint64)                    { f.minimized = append(f.minimized, h) }
-func (f *fake) Show(w Win)                           { f.shown[w.Name] = w }
-func (f *fake) Hide(name string)                     { delete(f.shown, name) }
-func (f *fake) Notify(title, text string, warn bool) { f.notes = append(f.notes, title) }
-func (f *fake) SetTray(icon, tip string)             { f.tray = icon }
-func (f *fake) SetMute(k string, m bool)             { f.muted[k] = m }
-func (f *fake) OpenApp(url string)                   { f.opened = append(f.opened, url) }
-func (f *fake) OnScreen() bool                       { return f.onScreen }
+func (f *fake) TakeResumed() bool { r := f.resumed; f.resumed = false; return r }
+func (f *fake) Minimize(h uint64) { f.minimized = append(f.minimized, h) }
+func (f *fake) Show(w Win)        { f.shown[w.Name] = w }
+func (f *fake) Hide(name string)  { delete(f.shown, name) }
+func (f *fake) Notify(title, text string, warn bool) {
+	f.notes = append(f.notes, title)
+	f.texts = append(f.texts, text)
+}
+func (f *fake) SetTray(icon, tip string) { f.tray = icon }
+func (f *fake) SetMute(k string, m bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.muted[k] = m
+}
+func (f *fake) OpenApp(url string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.opened = append(f.opened, url)
+}
+func (f *fake) Boot() (string, time.Duration) { return f.bootID, f.mono + f.bootAt }
+func (f *fake) UnmuteProgram(exe string)      { f.unmuteExe = append(f.unmuteExe, exe) }
+func (f *fake) SyncSound()                    { f.syncs++ }
+func (f *fake) OnScreen() bool                { return f.onScreen }
 func (f *fake) TryDataLock() bool {
 	f.lock.mu.Lock()
 	defer f.lock.mu.Unlock()
