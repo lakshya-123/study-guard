@@ -8,15 +8,23 @@
 <body>
 <main>
   <p class="brand">STUDY <b>GUARD</b></p>
-  <h1 id="reason">Off-task time is used up for today</h1>
+  <h1 id="reason">This page is blocked</h1>
   <p class="url" id="url"></p>
-  <p class="muted">Study sites still open. Off-task time resets at 4 AM.</p>
+  <p class="ends" id="ends">Asking Study Guard why…</p>
   <div class="row">
-    <button id="back">Go back</button>
-    <a id="open" class="btn primary" target="_blank" rel="noopener">Open Study Guard</a>
+    <button id="back" class="primary">Back to study</button>
+    <a id="open" class="btn" target="_blank" rel="noopener">Open Study Guard</a>
     <a id="again" class="btn">Try this page again</a>
   </div>
-  <p class="muted small">A pass, if you have one left, is in Study Guard. After you open it, press "Try this page again".</p>
+  <section id="markbox" class="mark">
+    <p class="muted">Is this page part of your study?</p>
+    <div class="row tight">
+      <button id="study">This is study</button>
+      <button id="notstudy">Not study</button>
+    </div>
+    <p class="muted small" id="marknote" role="status"></p>
+  </section>
+  <p class="muted small" id="pass">A pass, if you have one left, is in Study Guard. After you use it, press "Try this page again".</p>
 </main>
 <script src="block.js"></script>
 </body>

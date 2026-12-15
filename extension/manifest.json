@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Study Guard",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Tells Study Guard on this laptop which site is open, so study time is counted right.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4CcywCVkXTadFsgjwdaQ/81MPfx4reAfKiaMSUe4A/m4VR4lGS+aHqaPpwdQF18YCl5VSmwDYiE67e7OuutI6Ybn1wohT5PIC1Z8qCgs5gwqQ3GP3QXAUG9MPBKdL6mQ3T2asLG/LnWxeHaFR4EqjlkNJNu72TvEbmrR3UCHpjpZWMSVm0aHA5trmB2Nh9BB9toq9M+mP6GmzcTyB3CruIDEPF1842NhPgbj5Czm20vTHsv3y29bPiJWPVER12p8J9HRsQQUxNbOwRF2s0aSbQKcklRL/mCsXyy8sg+5tJO+nQWXDm0c0Gs+t6Mh8TDbQFquLQMObmZCddLxjWYWAwIDAQAB",
   "minimum_chrome_version": "116",
