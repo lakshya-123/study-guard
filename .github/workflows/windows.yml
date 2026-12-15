@@ -246,7 +246,7 @@ jobs:
             [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)] public static extern IntPtr OpenServiceW(IntPtr s, string n, uint a);
           }
           "@
-          $m = [Scm]::OpenSCManagerW($null, $null, 1)
+          $m = [Scm]::OpenSCManagerW([NullString]::Value, [NullString]::Value, 1)
           $h = [Scm]::OpenServiceW($m, 'StudyGuardWatch', 0x0004)
           if ($h -eq [IntPtr]::Zero) { exit 1 }
           Set-Content "$env:RUNNER_TEMP\handle-held.txt" 'yes'
