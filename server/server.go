@@ -387,6 +387,7 @@ func (s *Server) Handler() http.Handler {
 			"offUsedMs": sn.OffUsedMs, "limitMin": sn.LimitMin, "studyMs": sn.Ms[core.BStudy], "watchOnly": sn.WatchOnly,
 		}, nil)
 	})
+	s.testRoutes(mux)
 	return s.guard(mux)
 }
 

@@ -1,0 +1,176 @@
+name: Screenshots
+
+# Real screenshots of every Study Guard screen in every important state, taken on a real Windows runner,
+# for the design review. Run it again for each design round (Actions > Screenshots > Run workflow), then
+# fetch the pictures with tools/fetch_screens.sh <run-id>.
+#
+# The states come from the screenshot test build (go build -tags sgtest, see agent/testhooks_sgtest.go),
+# which makes each state with the real engine. The release build never contains those hooks: the build
+# job checks that.
+
+on:
+  push:
+    branches: [screens]
+  workflow_dispatch:
+    inputs:
+      scenarios:
+        description: Only these scenarios (comma-separated; empty = all)
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install NSIS
+        run: sudo apt-get update && sudo apt-get install -y nsis
+      - name: Build and test (the release build)
+        run: bash build.sh
+      - name: Scenario tests of the screenshot build
+        run: go test -tags sgtest ./agent/ ./server/
+      - name: Screenshot build of the program (test hooks on, counts in any session)
+        run: |
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags sgtest -trimpath \
+            -ldflags "-H windowsgui -X main.testAnySession=1" -o dist/StudyGuard-sgtest.exe ./cmd/studyguard
+      - name: The release program has no test hooks; the screenshot build has them
+        run: |
+          if grep -a -q '/api/test/' dist/files/StudyGuard.exe; then echo 'the release StudyGuard.exe contains the test hooks' >&2; exit 1; fi
+          grep -a -q '/api/test/' dist/StudyGuard-sgtest.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screens-build
+          path: dist/
+          retention-days: 2
+
+  screens:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: screens-build
+          path: dist
+      - name: Install silently
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath (Resolve-Path dist\StudyGuard-Setup-*.exe) -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode)" }
+          Start-Sleep -Seconds 10
+          Stop-Service StudyGuardWatch
+          Get-Process StudyGuard -ErrorAction SilentlyContinue | Stop-Process -Force
+          query user
+      - name: Prepare the desktop (evening time zone, larger screen, every tray icon shown)
+        shell: powershell
+        run: |
+          # An evening time zone, so a made-up study day fits before "now" (Study Guard's day starts at 4 AM).
+          $utc = [DateTime]::UtcNow
+          $pick = $null
+          $ist = [TimeZoneInfo]::FindSystemTimeZoneById('India Standard Time')
+          $h = ($utc + $ist.GetUtcOffset($utc)).TimeOfDay.TotalHours
+          if ($h -ge 19 -and $h -lt 22.5) { $pick = $ist }
+          if (-not $pick) {
+            foreach ($z in [TimeZoneInfo]::GetSystemTimeZones() | Sort-Object { $_.SupportsDaylightSavingTime }) {
+              $h = ($utc + $z.GetUtcOffset($utc)).TimeOfDay.TotalHours
+              if ($h -ge 20 -and $h -lt 21.5) { $pick = $z; break }
+            }
+          }
+          if ($pick) { Set-TimeZone -Id $pick.Id }
+          Write-Host "time zone: $((Get-TimeZone).Id), local time $(Get-Date)"
+          # Every notification-area icon on the taskbar itself, not in the overflow.
+          Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer' -Name EnableAutoTray -Value 0 -Type DWord
+          Add-Type -TypeDefinition @"
+          using System; using System.Runtime.InteropServices;
+          public static class Res {
+            [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+            public struct DEVMODE {
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string dmDeviceName;
+              public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra; public int dmFields;
+              public int dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+              public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string dmFormName;
+              public short dmLogPixels; public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+              public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+            }
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool EnumDisplaySettings(string d, int mode, ref DEVMODE dm);
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int ChangeDisplaySettings(ref DEVMODE dm, int flags);
+            public static string Modes() { var s = ""; var dm = new DEVMODE(); dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+              for (int i = 0; EnumDisplaySettings(null, i, ref dm); i++) s += dm.dmPelsWidth + "x" + dm.dmPelsHeight + " "; return s; }
+            public static int Set(int w, int h) { var dm = new DEVMODE(); dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+              if (!EnumDisplaySettings(null, -1, ref dm)) return -99; dm.dmPelsWidth = w; dm.dmPelsHeight = h; dm.dmFields = 0x80000 | 0x100000;
+              return ChangeDisplaySettings(ref dm, 0); }
+          }
+          "@
+          Write-Host "display modes: $([Res]::Modes())"
+          foreach ($m in @(@(1920, 1080), @(1680, 1050), @(1600, 900), @(1366, 768), @(1280, 1024))) {
+            $r = [Res]::Set($m[0], $m[1])
+            Write-Host "set $($m[0])x$($m[1]): $r"
+            if ($r -eq 0) { break }
+          }
+          Stop-Process -Name explorer -Force
+          Start-Sleep -Seconds 8
+          if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe; Start-Sleep -Seconds 5 }
+      - name: Put the screenshot build in place of the program and start it
+        shell: pwsh
+        run: |
+          $sg = 'C:\Program Files\Study Guard'
+          Copy-Item dist\StudyGuard-sgtest.exe "$sg\StudyGuard.exe" -Force
+          # A fresh start: no saved state, no old heartbeats (they would carry today's off-task time).
+          Remove-Item "$env:ProgramData\StudyGuard\data\*" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "$env:ProgramData\StudyGuard\alive\*.log" -Force -ErrorAction SilentlyContinue
+          Start-Service StudyGuardWatch
+          Start-Process -FilePath "$sg\StudyGuard.exe"
+          $ok = $false
+          foreach ($i in 1..60) {
+            foreach ($port in 47615,47616,47617) {
+              try { Invoke-RestMethod "http://127.0.0.1:$port/api/test/status" -TimeoutSec 2 | Out-Null; $ok = $true; break } catch {}
+            }
+            if ($ok) { break }
+            Start-Sleep -Seconds 1
+          }
+          Get-Process StudyGuard | Format-Table Id, SessionId, StartTime, Path
+          if (-not $ok) { Get-Content "$env:ProgramData\StudyGuard\data\*.log" -ErrorAction SilentlyContinue; throw 'the screenshot build is not answering' }
+      - name: Get Chrome for Testing (stable, win64)
+        shell: pwsh
+        run: |
+          $j = Invoke-RestMethod 'https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json'
+          $st = $j.channels.Stable
+          $url = ($st.downloads.chrome | Where-Object { $_.platform -eq 'win64' }).url
+          Write-Host "Chrome for Testing $($st.version): $url"
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP\cft.zip"
+          Expand-Archive "$env:RUNNER_TEMP\cft.zip" -DestinationPath "$env:RUNNER_TEMP\cft"
+          $exe = Get-ChildItem "$env:RUNNER_TEMP\cft" -Recurse -Filter chrome.exe | Select-Object -First 1
+          if (-not $exe) { throw 'chrome.exe not in the download' }
+          "CHROME=$($exe.FullName)" | Out-File -Append $env:GITHUB_ENV
+      - name: Take the screenshots
+        shell: powershell
+        env:
+          SCENARIOS: ${{ github.event.inputs.scenarios }}
+        run: |
+          & .\tools\screens\capture.ps1 -TestExe dist\StudyGuard-sgtest.exe -Out screens -Only "$env:SCENARIOS"
+      - name: Logs
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force screens | Out-Null
+          Get-Content "$env:ProgramData\StudyGuard\data\*.log" -ErrorAction SilentlyContinue | Set-Content screens\_agent-log.txt
+          Get-Content "$env:ProgramData\StudyGuard\service.log" -ErrorAction SilentlyContinue | Set-Content screens\_service-log.txt
+          Get-Content screens\_failures.txt -ErrorAction SilentlyContinue
+          Get-Content screens\_agent-log.txt -Tail 40
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: screens/
+          retention-days: 7

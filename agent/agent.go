@@ -244,6 +244,7 @@ func (a *Agent) Step() {
 			a.Log.Printf("tick failed: %v\n%s", r, debug.Stack())
 		}
 	}()
+	a.testHook()
 	if !a.soundChecked {
 		a.soundChecked = true
 		a.restoreSound()
