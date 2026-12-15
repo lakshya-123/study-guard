@@ -78,6 +78,24 @@ jobs:
           Start-Sleep -Seconds 25
           Get-Content "$env:ProgramData\StudyGuard\service.log"
           Get-ChildItem "$env:ProgramData\StudyGuard\alive" | Format-Table Name, Length
+          $beats = Get-ChildItem "$env:ProgramData\StudyGuard\alive" -Filter '*.log'
+          if (-not $beats) { throw 'no heartbeat file written' }
+          $age = (Get-Date) - ($beats | Sort-Object LastWriteTime | Select-Object -Last 1).LastWriteTime
+          if ($age.TotalSeconds -gt 30) { throw "newest heartbeat is $([int]$age.TotalSeconds) s old" }
+      - name: Watchdog starts the program again after it is closed
+        shell: pwsh
+        run: |
+          $before = Get-Process StudyGuard -ErrorAction SilentlyContinue
+          if (-not $before) { throw 'program not running before the test' }
+          $before | Stop-Process -Force
+          $ok = $false
+          foreach ($i in 1..24) {
+            Start-Sleep -Seconds 5
+            $now = Get-Process StudyGuard -ErrorAction SilentlyContinue
+            if ($now) { $ok = $true; $now | Format-Table Id, SessionId, StartTime; break }
+          }
+          Get-Content "$env:ProgramData\StudyGuard\service.log" -Tail 15
+          if (-not $ok) { throw 'watchdog did not start the program again within 2 minutes' }
       - name: Program counts and answers on its local page
         shell: pwsh
         run: |

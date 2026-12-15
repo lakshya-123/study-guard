@@ -194,15 +194,18 @@ func userOf(sid uint32) string {
 	return strings.TrimSpace(windows.UTF16ToString(u))
 }
 
-// sessionLocked reads WTSINFOEX level 1: Level (4 bytes), then SessionId (4), SessionState (4), SessionFlags (4).
+// sessionLocked reads WTSINFOEXW level 1. The union after Level is 8-byte
+// aligned (it holds LARGE_INTEGER fields), so the level-1 data starts at
+// offset 8: SessionId (8), SessionState (12), SessionFlags (16).
+// SessionFlags is WTS_SESSIONSTATE_LOCK (0), WTS_SESSIONSTATE_UNLOCK (1)
+// or WTS_SESSIONSTATE_UNKNOWN (-1). Anything we can't read counts as unlocked,
+// because the agent itself also counts the lock screen as Off.
 func sessionLocked(sid uint32) bool {
 	b, ok := querySession(sid, wtsSessionInfoEx)
-	if !ok || len(b) < 16 {
+	if !ok {
 		return false
 	}
-	flags := int32(uint32(b[12]) | uint32(b[13])<<8 | uint32(b[14])<<16 | uint32(b[15])<<24)
-	const wtsSessionStateLock = 0
-	return flags == wtsSessionStateLock
+	return lockedFromInfoEx(b, sid)
 }
 
 // startAsUser starts StudyGuard.exe on the signed-in person's desktop.
