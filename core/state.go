@@ -121,6 +121,8 @@ type Offline struct {
 	NextCheck time.Time `json:"nextCheck"`
 	// CheckShown: the notice for the current check was already sent.
 	CheckShown bool `json:"checkShown,omitempty"`
+	// CountedMs: offline study counted since Started (time paused or waiting for the check not included).
+	CountedMs int64 `json:"countedMs,omitempty"`
 }
 
 // StateVersion is the version of the saved state this build writes. Older states are migrated once on load.

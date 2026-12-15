@@ -60,3 +60,122 @@ func TestEventsPlainClockAndMinutes(t *testing.T) {
 		t.Fatalf("no clock event: %v", evs)
 	}
 }
+
+// The API contract: floored minutes the screens show as they are.
+func TestSnapshotMinutes(t *testing.T) {
+	s := newSim(t, day2, true)
+	s.chrome("https://claude.ai/artifact/abc", "Trigonometry - NCERT Maths")
+	s.run(10*time.Minute + 30*time.Second)
+	s.chrome("https://www.youtube.com/watch?v=x", "Funny video")
+	s.run(5*time.Minute + 40*time.Second)
+	sn := s.e.Snap(s.mono)
+	if sn.StudyMin != 10 || sn.OffUsedMin != 5 || sn.OffLeftMin != 25 {
+		t.Fatalf("studyMin %d offUsedMin %d offLeftMin %d, want 10 5 25", sn.StudyMin, sn.OffUsedMin, sn.OffLeftMin)
+	}
+	if sn.PassLeftSec != 0 || sn.OfflineElapsedSec != 0 || sn.OfflineAnswerBy != nil {
+		t.Fatalf("pass/offline fields set with no pass or offline study: %+v", sn)
+	}
+	w := s.e.Week(7)
+	if got := w[len(w)-1].StudyMin; got != sn.StudyMin {
+		t.Fatalf("week today %d != studyMin %d", got, sn.StudyMin)
+	}
+	// Over the limit: left is 0, never negative.
+	s.run(30 * time.Minute)
+	if sn := s.e.Snap(s.mono); sn.OffLeftMin != 0 || sn.OffUsedMin < 30 {
+		t.Fatalf("over the limit: %d used %d left", sn.OffUsedMin, sn.OffLeftMin)
+	}
+}
+
+func TestSnapshotPassLeftSec(t *testing.T) {
+	s := newSim(t, day2, true)
+	s.chrome("https://www.youtube.com/watch?v=x", "Funny video")
+	s.run(31 * time.Minute)
+	if _, err := s.e.RequestPass(); err != nil {
+		t.Fatal(err)
+	}
+	s.run(time.Duration(s.e.set().PassWaitSec)*time.Second + time.Second)
+	if _, err := s.e.ConfirmPass(s.e.PassSentence()); err != nil {
+		t.Fatal(err)
+	}
+	want := s.e.set().PassMin * 60
+	if got := s.e.Snap(s.mono).PassLeftSec; got != want {
+		t.Fatalf("passLeftSec %d, want %d", got, want)
+	}
+	s.run(61 * time.Second)
+	if got := s.e.Snap(s.mono).PassLeftSec; got != want-61 {
+		t.Fatalf("passLeftSec after 61 s: %d, want %d", got, want-61)
+	}
+	s.run(time.Duration(want) * time.Second)
+	if got := s.e.Snap(s.mono).PassLeftSec; got != 0 {
+		t.Fatalf("passLeftSec after the pass: %d", got)
+	}
+}
+
+// #8: while the offline check waits, the snapshot says by when to answer; elapsed offline study is given.
+func TestSnapshotOfflineElapsedAndAnswerBy(t *testing.T) {
+	s := newSim(t, day2, true)
+	s.app("calculatorapp.exe", "Calculator")
+	s.active = false
+	s.run(2 * time.Minute)
+	if err := s.e.StartOffline("Quant"); err != nil {
+		t.Fatal(err)
+	}
+	s.run(10*time.Minute + 30*time.Second)
+	sn := s.e.Snap(s.mono)
+	if sn.OfflineElapsedSec < 629 || sn.OfflineElapsedSec > 631 {
+		t.Fatalf("offlineElapsedSec %d, want 630", sn.OfflineElapsedSec)
+	}
+	if sn.OfflineAnswerBy != nil {
+		t.Fatal("answer-by set before the check")
+	}
+	next := s.e.S.Offline.NextCheck
+	s.run(next.Sub(s.e.Trusted()) + 30*time.Second)
+	sn = s.e.Snap(s.mono)
+	if sn.OfflineAnswerBy == nil || !sn.OfflineAnswerBy.Equal(next.Add(OfflineGrace)) {
+		t.Fatalf("offlineAnswerBy %v, want %v", sn.OfflineAnswerBy, next.Add(OfflineGrace))
+	}
+	// Waiting for the answer doesn't add to the elapsed offline study.
+	el := sn.OfflineElapsedSec
+	s.run(time.Minute)
+	if got := s.e.Snap(s.mono).OfflineElapsedSec; got != el {
+		t.Fatalf("elapsed grew while the check waited: %d -> %d", el, got)
+	}
+	if err := s.e.ConfirmOffline(); err != nil {
+		t.Fatal(err)
+	}
+	s.run(time.Minute)
+	sn = s.e.Snap(s.mono)
+	if sn.OfflineAnswerBy != nil || sn.OfflineElapsedSec != el+60 {
+		t.Fatalf("after answering: answerBy %v elapsed %d (want %d)", sn.OfflineAnswerBy, sn.OfflineElapsedSec, el+60)
+	}
+	s.e.StopOffline()
+	if sn := s.e.Snap(s.mono); sn.OfflineElapsedSec != 0 {
+		t.Fatal("elapsed kept after stopping")
+	}
+}
+
+// #13: a day's bar is study only (away and essential time aren't stacked on it), floored, with goal met.
+func TestWeekBarsStudyOnly(t *testing.T) {
+	s := newSim(t, time.Date(2026, 12, 15, 22, 0, 0, 0, ist), true)
+	s.chrome("https://claude.ai/artifact/abc", "Trigonometry - NCERT Maths")
+	s.run(61*time.Minute + 59*time.Second)
+	s.app("calculatorapp.exe", "Calculator")
+	s.run(20 * time.Minute)
+	s.active = false
+	s.run(30 * time.Minute)
+	s.active = true
+	s.run(5 * time.Hour) // past 4 AM: the day is archived
+	w := s.e.Week(7)
+	var past DaySummary
+	for _, d := range w {
+		if d.Day == "2026-12-15" {
+			past = d
+		}
+	}
+	if !past.Saved || past.StudyMin != 61 {
+		t.Fatalf("yesterday's bar: %+v, want 61 study minutes", past)
+	}
+	if past.GoalMet {
+		t.Fatal("goal met with 61 minutes")
+	}
+}

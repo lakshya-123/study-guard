@@ -115,23 +115,10 @@ func (e *Engine) MarkSite(host string, study bool, now time.Time) error {
 	}
 
 	// "This is study": never for anything an off-task rule covers.
-	for _, rules := range [][]Rule{e.S.Settings.Active.Rules, chosen.Rules} {
-		for _, r := range rules {
-			if !r.Enabled || r.Cat != CatOffTask || r.Kind != kind {
-				continue
-			}
-			if (kind == KindSite && SiteMatch(r.Pattern, name, "/") > 0) || (kind == KindApp && ruleKey(r) == KindApp+"|"+name) {
-				return fmt.Errorf("%s is on your off-task list, so it can't be marked as study here. You can change it in Settings (from tomorrow).", name)
-			}
-		}
+	if e.offTaskCovers(kind, name) {
+		return fmt.Errorf("%s is on your off-task list, so it can't be marked as study here. You can change it in Settings (from tomorrow).", name)
 	}
-	var v Verdict
-	if kind == KindSite {
-		v = e.cls.ClassifyURL("https://"+name+"/", "")
-	} else {
-		v = e.cls.ClassifyApp(name, "")
-	}
-	if v.Cat == CatStudy {
+	if e.countsAsStudy(kind, name) {
 		return fmt.Errorf("%s already counts as study.", name)
 	}
 	if !setup && len(e.S.Day.Marked) >= MaxMarksPerDay {
@@ -162,6 +149,73 @@ func (e *Engine) MarkSite(host string, study bool, now time.Time) error {
 		e.event("marked %s as study: not counted today, study from tomorrow", name)
 	}
 	return nil
+}
+
+// offTaskCovers: an off-task rule, today's or the one chosen for tomorrow, covers this site or program.
+func (e *Engine) offTaskCovers(kind, name string) bool {
+	chosen := e.S.Settings.Chosen()
+	for _, rules := range [][]Rule{e.S.Settings.Active.Rules, chosen.Rules} {
+		for _, r := range rules {
+			if !r.Enabled || r.Cat != CatOffTask || r.Kind != kind {
+				continue
+			}
+			if (kind == KindSite && SiteMatch(r.Pattern, name, "/") > 0) || (kind == KindApp && ruleKey(r) == KindApp+"|"+name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// countsAsStudy: the site's front page or the program already counts as study.
+func (e *Engine) countsAsStudy(kind, name string) bool {
+	if kind == KindSite {
+		return e.cls.ClassifyURL("https://"+name+"/", "").Cat == CatStudy
+	}
+	return e.cls.ClassifyApp(name, "").Cat == CatStudy
+}
+
+// canMarkStudy: would "This is study" be accepted for this site ("youtube.com", a URL) or program
+// ("vlc.exe")? False for anything an off-task rule covers, anything that already counts as study and
+// anything that can't be marked at all. The marks left today aren't looked at (MarkSite says so itself).
+func (e *Engine) canMarkStudy(target string) bool {
+	kind, name, ok := markTarget(target)
+	return ok && !e.offTaskCovers(kind, name) && !e.countsAsStudy(kind, name)
+}
+
+// CanMarkStudy is canMarkStudy for callers outside the engine.
+func (e *Engine) CanMarkStudy(target string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.canMarkStudy(target)
+}
+
+// noStudyMark lists the sites and programs in today's record for which "This is study" must not be
+// offered. Programs are listed by file name ("vlc.exe") and by the label the record shows ("vlc").
+func (e *Engine) noStudyMark() []string {
+	seen := map[string]bool{}
+	out := []string{}
+	add := func(x string) {
+		if x != "" && !seen[x] {
+			seen[x] = true
+			out = append(out, x)
+		}
+	}
+	for k := range e.S.Day.Items {
+		parts := strings.SplitN(k, "|", 3)
+		if len(parts) != 3 || (parts[1] != ItemSite && parts[1] != ItemApp) || seen[parts[2]] {
+			continue
+		}
+		if e.canMarkStudy(parts[2]) {
+			continue
+		}
+		add(parts[2])
+		if parts[1] == ItemApp {
+			add(appLabel(parts[2]))
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // BlockInfo says why off-task things are blocked and until when, in plain words.

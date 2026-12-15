@@ -320,6 +320,21 @@ type Snapshot struct {
 	// Marked: sites and apps marked "This is study" today; MarksLeft: how many more may be marked.
 	Marked    []string `json:"marked"`
 	MarksLeft int      `json:"marksLeft"`
+
+	// The numbers the screens show as they are, each floored to whole minutes the one way (FloorMin).
+	StudyMin   int `json:"studyMin"`   // study today; the week view's bar for today is the same number
+	OffUsedMin int `json:"offUsedMin"` // off-task plus untracked today
+	OffLeftMin int `json:"offLeftMin"` // max(0, limitMin - offUsedMin)
+	// PassLeftSec: whole seconds left on the open pass (0 when none).
+	PassLeftSec int `json:"passLeftSec"`
+	// OfflineElapsedSec: offline study counted since the timer started (pauses and checks not included);
+	// 0 when offline study isn't running.
+	OfflineElapsedSec int `json:"offlineElapsedSec"`
+	// OfflineAnswerBy: while the offline check waits, the time by which it must be answered.
+	OfflineAnswerBy *time.Time `json:"offlineAnswerBy,omitempty"`
+	// NoStudyMark: sites ("youtube.com") and programs ("vlc.exe", and its label "vlc") seen today for which
+	// "This is study" must not be offered (an off-task rule covers them, or they already count as study).
+	NoStudyMark []string `json:"noStudyMark"`
 }
 
 func top(m map[string]int64, n int) []Item {
@@ -378,7 +393,16 @@ func (e *Engine) Snap(mono time.Duration) Snapshot {
 	if e.S.Offline.Active {
 		o := e.S.Offline
 		sn.Offline = &o
+		sn.OfflineElapsedSec = int(o.CountedMs / 1000)
+		if e.offlineCheckWaiting(now) {
+			sn.OfflineAnswerBy = tp(o.NextCheck.Add(OfflineGrace))
+		}
 	}
+	sn.StudyMin, sn.OffUsedMin, sn.OffLeftMin = FloorMin(d.Ms[BStudy]), FloorMin(d.OffUsedMs()), LeftMin(sn.LimitMin, d.OffUsedMs())
+	if sn.PassUntil != nil {
+		sn.PassLeftSec = int(sn.PassUntil.Sub(now) / time.Second)
+	}
+	sn.NoStudyMark = e.noStudyMark()
 	tl := append([]Segment(nil), d.Segments...)
 	for _, r := range e.Recent {
 		sg := Segment{Start: r.Start, End: r.End, Bucket: r.Bucket, Label: r.Label, Subject: r.Subject, Why: r.Why, Self: r.Self}
@@ -407,6 +431,11 @@ type DaySummary struct {
 	SelfMs   int64            `json:"selfMs"`
 	Passes   int              `json:"passes"`
 	Saved    bool             `json:"saved"`
+	// StudyMin is the day's bar: study only, floored (today: the same number as Snapshot.StudyMin).
+	StudyMin int `json:"studyMin"`
+	// OffUsedMin: off-task plus untracked, floored. GoalMet: StudyMin reached the day's goal.
+	OffUsedMin int  `json:"offUsedMin"`
+	GoalMet    bool `json:"goalMet"`
 }
 
 // Week returns the last n days, oldest first, today included.
@@ -434,6 +463,8 @@ func (e *Engine) Week(n int) []DaySummary {
 				sum.Ms[k] = v
 			}
 			sum.GoalMin, sum.LimitMin, sum.Subjects, sum.SelfMs, sum.Passes = d.GoalMin, d.LimitMin, top(d.SubjectMs, 0), d.SelfMs, d.PassesUsed
+			sum.StudyMin, sum.OffUsedMin = FloorMin(d.Ms[BStudy]), FloorMin(d.OffUsedMs())
+			sum.GoalMet = d.GoalMin > 0 && sum.StudyMin >= d.GoalMin
 		}
 		out = append(out, sum)
 		day = prevDay(day)

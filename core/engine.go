@@ -489,7 +489,7 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 			e.event("offline study stopped: no answer to the check")
 			a.Notes = append(a.Notes, Note{Key: "offline-stop", Title: "Offline study stopped", Text: "There was no answer to the check, so the timer stopped."})
 			b, v = BAway, Verdict{Label: "Away"}
-		case !off.NextCheck.IsZero() && now.After(off.NextCheck):
+		case e.offlineCheckWaiting(now):
 			b, v = BAway, Verdict{Label: "Offline study: waiting for your check"}
 			a.Overlay = "offline-check"
 			if !off.CheckShown {
@@ -574,6 +574,9 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 		e.prompt = nil
 	}
 
+	if selfStudy && ms > 0 {
+		e.S.Offline.CountedMs += ms
+	}
 	if b != BOff && ms > 0 {
 		r := rec{Start: now.Add(-delta), End: now, Ms: ms, Bucket: b, Label: v.Label, Subject: v.Subject, Rule: v.RuleID, Why: v.Why,
 			Media: media, StudyMedia: studyVideo, Self: selfStudy}
@@ -644,6 +647,13 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 
 	a.Notes = append(a.Notes, e.notices(now, o, fgIsChrome)...)
 	return a
+}
+
+// offlineCheckWaiting: the offline timer's "still studying?" check is due and not answered yet (and the
+// timer isn't paused, which holds the check).
+func (e *Engine) offlineCheckWaiting(now time.Time) bool {
+	off := e.S.Offline
+	return off.Active && !off.Paused && !off.NextCheck.IsZero() && now.After(off.NextCheck) && !now.After(off.NextCheck.Add(OfflineGrace))
 }
 
 func labelOr(a, b string) string {
