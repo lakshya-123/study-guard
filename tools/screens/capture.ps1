@@ -222,6 +222,30 @@ function ChromeWindow {
   return $null
 }
 
+# Waits (up to $sec seconds) until the CfT window's title is a loaded page's, not a bare address or "Untitled".
+function WaitLoaded($sec) {
+  $deadline = (Get-Date).AddSeconds($sec)
+  while ((Get-Date) -lt $deadline) {
+    $w = ChromeWindow
+    if ($w -and $w[2] -notmatch '^(Untitled|127\.0\.0\.1|New Tab|about:blank)' ) { Start-Sleep -Seconds 2; return $w[2] }
+    Start-Sleep -Milliseconds 500
+  }
+  $w = ChromeWindow
+  if ($w) { return "still '$($w[2])' after $sec s" } else { return "no window after $sec s" }
+}
+# Windows 11 hides new tray icons in the overflow; show Study Guard's on the taskbar itself.
+function PromoteTray {
+  try {
+    Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction Stop | ForEach-Object {
+      $v = Get-ItemProperty $_.PSPath
+      if ($v.ExecutablePath -like '*StudyGuard*' -and $v.IsPromoted -ne 1) {
+        Set-ItemProperty $_.PSPath -Name IsPromoted -Value 1 -Type DWord
+        Say "tray icon promoted ($($_.PSChildName))"
+      }
+    }
+  } catch { Say "tray icon not promoted: $($_.Exception.Message)" }
+}
+
 # ---------- Study Guard's own windows ----------
 function OurWindows {
   $out = @()
@@ -234,6 +258,7 @@ function Slug($s) { (($s.ToLower() -replace '[^a-z0-9]+', '-').Trim('-')) }
 function NativeWindows($scen, $tag) {
   $ws = OurWindows
   if ($ws.Count -eq 0) { Fail "$scen native $tag" 'no Study Guard window is showing'; return }
+  Desktop "$scen`__native-$tag`__desktop.png"
   foreach ($w in $ws) {
     $r = $w[3].Split(',') | ForEach-Object { [int]$_ }
     $rect = [System.Drawing.Rectangle]::FromLTRB($r[0], $r[1], $r[2], $r[3])
@@ -241,11 +266,14 @@ function NativeWindows($scen, $tag) {
     if (-not $n) { $n = Slug $w[1] }
     Region $rect "$scen`__native-$tag-$n`__window.png"
   }
-  Desktop "$scen`__native-$tag`__desktop.png"
 }
 
 # =====================================================================
 Say "screen before: $([Shot]::Screen())"
+# A clean desktop: close browsers the installer or the image left open (not Chrome for Testing) and minimize the rest.
+Get-Process chrome, msedge -ErrorAction SilentlyContinue | Where-Object { $_.Path -ne $Chrome } | Stop-Process -Force -ErrorAction SilentlyContinue
+try { (New-Object -ComObject Shell.Application).MinimizeAll() } catch { Say "could not minimize windows: $($_.Exception.Message)" }
+Start-Sleep -Seconds 2
 $base = FindBase
 for ($i = 0; -not $base -and $i -lt 60; $i++) { Start-Sleep -Seconds 2; $base = FindBase }
 if (-not $base) { throw 'Study Guard is not answering' }
@@ -282,6 +310,7 @@ foreach ($scen in $names) {
   Desktop "$scen`__desktop__screen.png"
   $icon = ''
   try { $icon = (TestGet 'state').tray } catch {}
+  PromoteTray; Start-Sleep -Milliseconds 800
   Region ([Shot]::Tray()) "$scen`__tray-$icon`__crop.png"
 
   # Native windows that this scenario shows by itself.
@@ -297,8 +326,8 @@ foreach ($scen in $names) {
       'focus-block' { Fg 'offtask-app'; Start-Sleep -Seconds 5; NativeWindows $scen 'block'; Fg 'study'; Start-Sleep -Seconds 4 }
       'normal-day' {
         Fg 'offtask-web'; Start-Sleep -Seconds 3; Region ([Shot]::Tray()) "$scen`__tray-$((TestGet 'state').tray)`__crop.png"
-        Fg 'idle'; Start-Sleep -Seconds 3; Region ([Shot]::Tray()) "$scen`__tray-$((TestGet 'state').tray)`__crop.png"
         Fg 'study'; Start-Sleep -Seconds 2
+        # (idle comes last, after the Chrome shots: coming back from it raises the away prompt)
       }
       'near-limit' {
         Fg 'offtask-app'; Start-Sleep -Seconds 1; Region ([Shot]::Tray()) "$scen`__tray-$((TestGet 'state').tray)`__crop.png"
@@ -314,12 +343,13 @@ foreach ($scen in $names) {
       Fg 'essential' # Chrome in front would be checked against the made-up tab
       StopChrome
       $prof = Join-Path $env:RUNNER_TEMP ('ext-' + [guid]::NewGuid().ToString('n'))
-      Headful $prof @('https://example.com/') @()
-      Start-Sleep -Seconds 10
-      Desktop "$scen`__ext-$($ext[$scen])-example-com__desktop.png"
+      Headful $prof @('https://en.wikipedia.org/wiki/Cricket') @()
+      $t = WaitLoaded 25; Say "wikipedia: $t"
+      Start-Sleep -Seconds 3
+      Desktop "$scen`__ext-$($ext[$scen])-wikipedia__desktop.png"
       if ($scen -eq 'normal-day' -or $scen -eq 'blocked') {
         Headful $prof @('https://www.youtube.com/') @()
-        Start-Sleep -Seconds 9
+        Start-Sleep -Seconds 4; $t = WaitLoaded 20; Say "youtube: $t"; Start-Sleep -Seconds 3
         Desktop "$scen`__ext-$($ext[$scen])-youtube__desktop.png"
       }
       if ($scen -eq 'normal-day') {
@@ -332,7 +362,7 @@ foreach ($scen in $names) {
         $prof2 = Join-Path $env:RUNNER_TEMP ('app-' + [guid]::NewGuid().ToString('n'))
         Start-Process -FilePath $Chrome -ArgumentList @("--user-data-dir=`"$prof2`"", '--no-first-run', '--no-default-browser-check', '--test-type',
           '--window-position=60,40', '--window-size=1280,860', "--app=$base/#today") | Out-Null
-        Start-Sleep -Seconds 7
+        $t = WaitLoaded 30; Say "app window: $t"
         $w = ChromeWindow
         if ($w) {
           $r = $w[3].Split(',') | ForEach-Object { [int]$_ }
@@ -342,6 +372,10 @@ foreach ($scen in $names) {
       }
       Fg 'study'
     } catch { Fail "$scen extension" $_.Exception.Message; StopChrome }
+  }
+  if ($scen -eq 'normal-day') {
+    try { Fg 'idle'; Start-Sleep -Seconds 3; PromoteTray; Start-Sleep -Milliseconds 800; Region ([Shot]::Tray()) "$scen`__tray-$((TestGet 'state').tray)`__crop.png"; Fg 'study' }
+    catch { Fail "$scen idle tray" $_.Exception.Message }
   }
   SaveFailures
 }

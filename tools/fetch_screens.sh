@@ -26,14 +26,16 @@ if [ -n "$id" ] && gh api -H "Accept: application/vnd.github+json" "repos/$repo/
 fi
 # 2. The same zip on the branch screens-results (only the newest run is kept there), through the git blobs API.
 if [ -z "$got" ]; then
-  sha="$(gh api "repos/$repo/git/trees/screens-results" --jq ".tree[] | select(.path == \"$run.zip\") | .sha" 2>/dev/null || true)"
-  if [ -z "$sha" ]; then
-    latest="$(gh api "repos/$repo/git/trees/screens-results" --jq '.tree[] | select(.path | endswith(".zip")) | .path' 2>/dev/null || true)"
+  # The zip itself, or its parts <run>.zip.000, .001, ... (a zip over 95 MB is cut up), in order.
+  mapfile -t shas < <(gh api "repos/$repo/git/trees/screens-results" --jq ".tree[] | select(.path == \"$run.zip\" or (.path | startswith(\"$run.zip.\"))) | \"\(.path) \(.sha)\"" 2>/dev/null | sort | cut -d' ' -f2)
+  if [ "${#shas[@]}" -eq 0 ]; then
+    latest="$(gh api "repos/$repo/git/trees/screens-results" --jq '.tree[] | select(.path | contains(".zip")) | .path' 2>/dev/null | tr '\n' ' ' || true)"
     echo "run $run: no artifact this machine can download, and screens-results holds ${latest:-nothing} rather than $run.zip" >&2
     exit 1
   fi
-  gh api -H "Accept: application/vnd.github.raw" "repos/$repo/git/blobs/$sha" > "$zip"
-  got="screens-results blob $sha"
+  : > "$zip"
+  for sha in "${shas[@]}"; do gh api -H "Accept: application/vnd.github.raw" "repos/$repo/git/blobs/$sha" >> "$zip"; done
+  got="screens-results (${#shas[@]} part(s))"
 fi
 echo "downloaded from $got ($(stat -c %s "$zip") bytes)"
 unzip -o -q "$zip" -d "$dest"
