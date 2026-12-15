@@ -9,7 +9,9 @@ const media = new Map(); // tabId -> {playing, visible, pip, at}
 let port = null;
 let lastOk = 0;
 let lastAnswer = null;
-let busy = false;
+let inflight = null; // the report running now, if any
+const pills = new Map(); // tabId -> {msg, at}: the last pill sent, for a page whose script starts late
+const titles = new Map(); // address without #… -> page title, for study pages seen lately ("Back to <title>")
 
 async function ensureOffscreen() {
   try {
@@ -31,12 +33,19 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     media.set(sender.tab.id, { playing: !!msg.playing, visible: !!msg.visible, pip: !!msg.pip, at: Date.now() });
     return;
   }
-  if (msg.type === "status") { reply({ ok: Date.now() - lastOk < 5000, answer: lastAnswer, port }); return true; }
+  if (msg.type === "status") { status().then(reply, () => reply({ ok: false, answer: null, port: null })); return true; }
+  // A page's script just started (first load, or the page replaced its document): send its pill at once.
+  if (msg.type === "hello" && sender.tab && typeof sender.tab.id === "number") {
+    const p = pills.get(sender.tab.id);
+    reply(p && Date.now() - p.at < 5000 ? p.msg : null);
+    if (!p) report();
+    return;
+  }
   if (msg.type === "block") { blockInfo(msg.port).then(reply, () => reply({ ok: false, down: true })); return true; }
   if (msg.type === "mark") { mark(msg, sender).then(reply, () => reply({ ok: false, text: NOT_ANSWERING })); return true; }
   if (msg.type === "leave" && fromOwnPage(sender) && sender.tab) { leave(sender.tab, msg.url).then(() => reply({ ok: true }), () => reply({ ok: false })); return true; }
 });
-chrome.tabs.onRemoved.addListener((id) => media.delete(id));
+chrome.tabs.onRemoved.addListener((id) => { media.delete(id); pills.delete(id); });
 chrome.tabs.onActivated.addListener(() => report());
 chrome.tabs.onUpdated.addListener((id, info) => { if (info.url || info.audible !== undefined || info.status === "complete") report(); });
 chrome.windows.onFocusChanged.addListener(() => report());
@@ -104,9 +113,13 @@ async function post(p, body) {
   }
 }
 
-async function report() {
-  if (busy) return;
-  busy = true;
+// report: posts the tabs to the program and carries out its answer. A call while one runs joins it.
+function report() {
+  if (!inflight) inflight = doReport().finally(() => { inflight = null; });
+  return inflight;
+}
+
+async function doReport() {
   try {
     const rep = await collect();
     const body = JSON.stringify(rep);
@@ -117,13 +130,105 @@ async function report() {
     }
     if (!ans) { port = null; return; }
     lastOk = Date.now();
-    lastAnswer = { blocking: ans.blocking, blockReason: ans.blockReason, offUsedMs: ans.offUsedMs, limitMin: ans.limitMin, studyMs: ans.studyMs, watchOnly: ans.watchOnly, uiPort: ans.uiPort };
+    lastAnswer = numbers(ans);
     await apply(rep, ans);
   } catch (e) {
     // a tab closed mid-report; the next second tries again
-  } finally {
-    busy = false;
   }
+}
+
+// status: what the popup shows. After a service worker restart nothing is known yet, so ask first.
+async function status() {
+  if (Date.now() - lastOk >= 2500) await report();
+  const ok = Date.now() - lastOk < 5000 && !!lastAnswer;
+  let site = null;
+  try {
+    const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    const p = t && pills.get(t.id);
+    const host = t ? hostOf(t.url || "") : "";
+    if (host) site = { host: host.replace(/^www\./, ""), markHost: host, offTask: !!(p && p.msg.pill), canMarkStudy: !!(p && p.msg.pill && p.msg.pill.canStudy) };
+  } catch (e) { /* no tab */ }
+  return { ok, answer: ok ? lastAnswer : null, port, site };
+}
+
+// ---------- numbers: one rule everywhere ----------
+// Durations are floored to whole minutes (never overstate study). Left = limit - shown used, never below 0.
+const num = (v) => (typeof v === "number" && isFinite(v) ? v : null);
+const floorMin = (ms) => Math.max(0, Math.floor((num(ms) || 0) / 60000));
+
+// fmtDur: "0 min", "45 min", "4h 59m".
+function fmtDur(min) {
+  const m = Math.max(0, Math.floor(num(min) || 0));
+  return m < 60 ? m + " min" : Math.floor(m / 60) + "h " + String(m % 60).padStart(2, "0") + "m";
+}
+// fmtShort: the collapsed pill's number: "18m", "1h 5m".
+function fmtShort(min) {
+  const m = Math.max(0, Math.floor(num(min) || 0));
+  return m < 60 ? m + "m" : Math.floor(m / 60) + "h " + (m % 60) + "m";
+}
+const fmtClock = (sec) => { const s = Math.max(0, Math.floor(num(sec) || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+
+// numbers: the program's answer as the numbers every screen shows. Uses the program's own minutes when it
+// sends them (offLeftMin, studyMin, ...); an older program sends milliseconds, floored the same way here.
+function numbers(a) {
+  a = a || {};
+  const studyMin = num(a.studyMin) !== null ? Math.max(0, Math.floor(a.studyMin)) : floorMin(a.studyMs);
+  const offUsedMin = num(a.offUsedMin) !== null ? Math.max(0, Math.floor(a.offUsedMin)) : floorMin(a.offUsedMs);
+  const limitMin = Math.max(0, Math.floor(num(a.limitMin) || 0));
+  const offLeftMin = num(a.offLeftMin) !== null ? Math.max(0, Math.floor(a.offLeftMin)) : Math.max(0, limitMin - offUsedMin);
+  const passLeftSec = Math.max(0, Math.floor(num(a.passLeftSec) || 0));
+  const goalMin = Math.max(0, Math.floor(num(a.goalMin) || 0));
+  const passesPerDay = num(a.passesPerDay), passesUsed = num(a.passesUsed);
+  const passesLeft = num(a.passesLeft) !== null ? Math.max(0, a.passesLeft) : passesPerDay !== null && passesUsed !== null ? Math.max(0, passesPerDay - passesUsed) : null;
+  const passMin = num(a.passMin);
+  const watchOnly = !!a.watchOnly, blocking = !!a.blocking;
+  const level = watchOnly ? (offLeftMin > 0 ? "neutral" : "amber") : passLeftSec > 0 ? "amber" : offLeftMin <= 0 ? "red" : offLeftMin <= 10 ? "amber" : "neutral";
+  return {
+    studyMin, studyText: fmtDur(studyMin), goalMin, goalText: goalMin ? fmtDur(goalMin) : "",
+    offUsedMin, limitMin, offLeftMin, leftText: fmtDur(offLeftMin) + " left",
+    usedText: offUsedMin + " of " + limitMin + " min used", level,
+    overMin: Math.max(0, offUsedMin - limitMin), overText: "Over by " + fmtDur(Math.max(0, offUsedMin - limitMin)),
+    passLeftSec, passesLeft, passMin, watchOnly, blocking, blockReason: typeof a.blockReason === "string" ? a.blockReason : "",
+    noStudyMark: Array.isArray(a.noStudyMark) ? a.noStudyMark.filter((x) => typeof x === "string").map((x) => x.toLowerCase()) : [],
+    uiPort: num(a.uiPort),
+  };
+}
+
+// canMark: whether "This is study" may be offered for this tab. The program says so when it can
+// (canMarkStudy, noStudyMark); an older program only gives the reason, and with no reason at all the
+// buttons show as they always did.
+function canMark(d, n, url) {
+  if (typeof d.canMarkStudy === "boolean") return d.canMarkStudy;
+  const host = hostOf(url).replace(/^www\./, "");
+  if (host && n.noStudyMark.some((x) => x === host || x.replace(/^www\./, "") === host)) return false;
+  const why = String(d.reason || "");
+  return !/off-task|limit for/i.test(why);
+}
+
+// pillFor: what the floating pill on an off-task page shows.
+// Colours: neutral above 10 min left, amber at 10 or less and during a pass, red only at 0.
+function pillFor(d, n, url) {
+  const text = String(d.text || "");
+  const pm = /^pass\b.*?(\d+):(\d{2})/i.exec(text);
+  const passSec = n.passLeftSec > 0 ? n.passLeftSec : pm ? +pm[1] * 60 + +pm[2] : 0;
+  const p = { canStudy: canMark(d, n, url), leftMin: n.offLeftMin, passLeftSec: 0 };
+  const over = Math.max(0, n.offUsedMin - n.limitMin);
+  if (passSec > 0) {
+    Object.assign(p, { kind: "pass", level: "amber", passLeftSec: passSec, text: "Pass · " + fmtClock(passSec) + " left", short: fmtClock(passSec),
+      label: "Pass: " + fmtClock(passSec) + " left. Then off-task sites block again." });
+  } else if (n.watchOnly) {
+    Object.assign(p, n.offLeftMin > 0
+      ? { kind: "watch", level: "neutral", text: fmtDur(n.offLeftMin) + " left · practice day", short: fmtShort(n.offLeftMin), label: fmtDur(n.offLeftMin) + " of off-task time left today. Practice day: nothing is blocked." }
+      : { kind: "watch", level: "amber", text: "Over by " + fmtDur(over) + " · not blocking today", short: "+" + fmtShort(over), label: "Over the off-task limit by " + fmtDur(over) + ". Practice day: nothing is blocked." });
+  } else if (n.offLeftMin <= 0) {
+    Object.assign(p, over > 0
+      ? { kind: "over", level: "red", text: "Over by " + fmtDur(over), short: "+" + fmtShort(over), label: "Over the off-task limit by " + fmtDur(over) + " today." }
+      : { kind: "left", level: "red", text: "0 min left", short: "0m", label: "No off-task time left today." });
+  } else {
+    Object.assign(p, { kind: "left", level: n.offLeftMin <= 10 ? "amber" : "neutral", text: fmtDur(n.offLeftMin) + " left", short: fmtShort(n.offLeftMin),
+      label: fmtDur(n.offLeftMin) + " of off-task time left today." });
+  }
+  return p;
 }
 
 async function apply(rep, ans) {
@@ -136,11 +241,20 @@ async function apply(rep, ans) {
       const u = BLOCK_PAGE + "?r=" + encodeURIComponent(d.text || "") + "&u=" + encodeURIComponent(t.url.slice(0, 2000)) + "&p=" + (ans.uiPort || "");
       try { await chrome.tabs.update(d.id, { url: u, muted: false }); } catch (e) { /* tab gone */ }
     } else if (d.do === "strip") {
-      sendStrip(d.id, d.text || "");
+      sendStrip(d.id, { type: "strip", text: String(d.text || ""), pill: pillFor(d, lastAnswer || numbers(ans), t.url) });
     } else {
-      sendStrip(d.id, "");
+      sendStrip(d.id, { type: "strip", text: "", pill: null });
     }
+    if (d.cat === "study" && /^(https?|file):\/\//i.test(t.url)) rememberTitle(t.url, t.title);
   }
+}
+
+// rememberTitle keeps the titles of the last 40 study pages, so the block page can say "Back to <title>".
+function rememberTitle(url, title) {
+  const k = url.split("#")[0].slice(0, 2000);
+  titles.delete(k);
+  titles.set(k, String(title || "").slice(0, 200));
+  while (titles.size > 40) titles.delete(titles.keys().next().value);
 }
 
 const NOT_ANSWERING = "Study Guard isn't answering on this laptop right now. Nothing was changed.";
@@ -183,12 +297,23 @@ async function blockInfo(hint) {
     if (!a) continue;
     if (!a.ok) return { ok: false, text: String(a.data.error).slice(0, 300), port: p };
     const d = a.data;
-    return {
+    const backURL = cutBytes(pick(d, "backURL", "backUrl", "BackURL"), MAX_BYTES);
+    // Numbers the block page shows beside the reason: the program's own when it sends them, else the last report's.
+    const n = lastAnswer || numbers({});
+    const b = numbers(d);
+    const flag = [d.canMarkStudy, d.CanMarkStudy].find((x) => typeof x === "boolean");
+    const out = {
       ok: true, port: p,
       reason: pick(d, "reason", "Reason").slice(0, 40),
       endsText: pick(d, "endsText", "EndsText").slice(0, 200),
-      backURL: cutBytes(pick(d, "backURL", "backUrl", "BackURL"), MAX_BYTES),
+      backURL,
+      backTitle: backURL ? (titles.get(backURL.split("#")[0]) || "").slice(0, 120) : "",
+      studyText: num(d.studyMin) !== null || num(d.studyMs) !== null ? b.studyText : lastAnswer ? n.studyText : "",
+      passesLeft: b.passesLeft !== null ? b.passesLeft : lastAnswer ? n.passesLeft : null,
+      passMin: b.passMin !== null ? b.passMin : lastAnswer ? n.passMin : null,
     };
+    if (flag !== undefined) out.canMarkStudy = flag; // absent from an older program: the page keeps its buttons
+    return out;
   }
   return { ok: false, down: true };
 }
@@ -244,8 +369,12 @@ async function leave(tab, url) {
   await chrome.tabs.remove(tab.id);
 }
 
-function sendStrip(tabId, text) {
-  chrome.tabs.sendMessage(tabId, { type: "strip", text }).catch(() => {});
+function sendStrip(tabId, msg) {
+  if (msg.pill) pills.set(tabId, { msg, at: Date.now() }); else pills.delete(tabId);
+  try {
+    const r = chrome.tabs.sendMessage(tabId, msg);
+    if (r && r.catch) r.catch(() => {}); // a page without our script (chrome:// pages, the Web Store, still loading)
+  } catch (e) { /* tab gone */ }
 }
 
 ensureOffscreen();
