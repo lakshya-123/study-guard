@@ -485,15 +485,15 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 		off := e.S.Offline
 		switch {
 		case off.Paused:
-			b, v = BAway, Verdict{Label: "Offline study paused"}
+			b, v = BAway, Verdict{Label: "Offline study paused", Why: "you paused offline study, or used the laptop while it ran"}
 			a.Overlay = "offline"
 		case !off.NextCheck.IsZero() && now.After(off.NextCheck.Add(OfflineGrace)):
 			e.S.Offline = Offline{}
 			e.event("offline study stopped: no answer to the check")
 			a.Notes = append(a.Notes, Note{Key: "offline-stop", Title: "Offline study stopped", Text: "There was no answer to the check, so the timer stopped."})
-			b, v = BAway, Verdict{Label: "Away"}
+			b, v = BAway, Verdict{Label: "Away", Why: "the offline check wasn't answered"}
 		case e.offlineCheckWaiting(now):
-			b, v = BAway, Verdict{Label: "Offline study: waiting for your check"}
+			b, v = BAway, Verdict{Label: "Offline study: waiting for your check", Why: "waiting for your answer to the offline check"}
 			a.Overlay = "offline-check"
 			if !off.CheckShown {
 				e.S.Offline.CheckShown = true
@@ -501,7 +501,7 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 					Text: fmt.Sprintf("Answer in Study Guard by %s, or the offline timer stops.", clockAt(off.NextCheck.Add(OfflineGrace), e.zone()))})
 			}
 		default:
-			b, v = BStudy, Verdict{Cat: CatStudy, Label: "Offline study", Subject: off.Subject}
+			b, v = BStudy, Verdict{Cat: CatStudy, Label: "Offline study", Subject: off.Subject, Why: "offline study you started (your report)"}
 			selfStudy = true
 			a.Overlay = "offline"
 		}
@@ -521,7 +521,7 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 					Text: fmt.Sprintf("Sound from %s counts as off-task, even with study in front. Pause it to keep your off-task minutes.", strings.TrimPrefix(mv.Label, "Playing: "))})
 			}
 		case o.IdleFor >= time.Duration(s.IdleMin)*time.Minute && !studyMedia:
-			b, v = BAway, Verdict{Label: "Away"}
+			b, v = BAway, Verdict{Label: "Away", Why: e.awayWhy()}
 		default:
 			v = fgV
 			switch fgV.Cat {
@@ -723,7 +723,7 @@ func (e *Engine) classifyFg(o Obs, now time.Time) (Verdict, bool) {
 			}
 			if o.Mono-from < ChromeGrace && (!e.staleCharged || o.Mono-e.staleChargedAt >= chromeGraceAgain) {
 				e.extGrace = true
-				return Verdict{Cat: CatEssential, Label: "Chrome", Why: "waiting for the Study Guard extension"}, true
+				return Verdict{Cat: CatEssential, Label: "Chrome", Why: "waiting for the Study Guard extension (a few seconds)"}, true
 			}
 			e.staleCharged, e.staleChargedAt = true, o.Mono
 			return Verdict{Cat: CatOffTask, Label: "Chrome", Why: "the Study Guard extension is not connected"}, true
@@ -738,7 +738,7 @@ func (e *Engine) classifyFg(o Obs, now time.Time) (Verdict, bool) {
 				return Verdict{Cat: CatOffTask, Label: "Chrome", Why: "a Chrome window the extension can't see (Incognito or another profile)"}, true
 			}
 			if t == nil {
-				return Verdict{Cat: CatEssential, Label: "Chrome"}, true
+				return Verdict{Cat: CatEssential, Label: "Chrome", Why: "checking which Chrome tab is in front (a few seconds)"}, true
 			}
 		} else {
 			e.mismatchOn = false
@@ -752,7 +752,7 @@ func (e *Engine) classifyFg(o Obs, now time.Time) (Verdict, bool) {
 			e.unknownOn, e.unknownSince = true, o.Mono
 		}
 		if o.Mono-e.unknownSince < unknownGrace {
-			return Verdict{Cat: CatEssential, Label: "Unknown program"}, false
+			return Verdict{Cat: CatEssential, Label: "Unknown program", Why: "Windows didn't say which program this is (the first 2 min aren't charged)"}, false
 		}
 		return Verdict{Cat: CatOffTask, Label: "Unknown program", Why: "Windows didn't say which program this is"}, false
 	}

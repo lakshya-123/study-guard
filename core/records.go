@@ -173,11 +173,11 @@ func (e *Engine) retroAway(from time.Time) int64 {
 			e.book(keep, 1)
 			out = append(out, keep)
 		}
-		ar := rec{Start: mv.Start, End: mv.End, Ms: mv.Ms, Bucket: BAway, Label: "Away"}
+		ar := rec{Start: mv.Start, End: mv.End, Ms: mv.Ms, Bucket: BAway, Label: "Away", Why: e.awayWhy()}
 		if ar.Ms > 0 {
 			e.book(ar, 1)
 			moved += ar.Ms
-			if n := len(out); n > 0 && out[n-1].Bucket == BAway && out[n-1].Label == "Away" && ar.Start.Sub(out[n-1].End) <= 3*time.Second {
+			if n := len(out); n > 0 && out[n-1].Bucket == BAway && out[n-1].Label == "Away" && out[n-1].Why == ar.Why && ar.Start.Sub(out[n-1].End) <= 3*time.Second {
 				out[n-1].End = ar.End
 				out[n-1].Ms += ar.Ms
 			} else {

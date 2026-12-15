@@ -367,3 +367,74 @@ func TestAnswerAwayPartialKeepsRest(t *testing.T) {
 	}
 	checkRecordMatches(t, s.e, "after a partial answer")
 }
+
+// #6: every stretch in the record says why it was counted that way.
+func TestWhyOnEveryRecord(t *testing.T) {
+	s := newSim(t, time.Date(2026, 12, 15, 9, 0, 0, 0, ist), true)
+	s.e.SetUIPorts([]int{47615})
+	steps := []func(){
+		func() { s.chrome("https://claude.ai/artifact/abc", "Trigonometry - NCERT Maths") },
+		func() { s.chrome("https://www.youtube.com/watch?v=x", "Funny video") },
+		func() { s.chrome("https://www.thehindu.com/opinion/", "Editorial") },
+		func() { s.chrome("https://example.com/", "Example") },
+		func() { s.chrome("chrome://newtab/", "New Tab") },
+		func() { s.chrome("about:blank", ""); s.fg.Title = "" },
+		func() { s.chrome("http://127.0.0.1:47615/#today", "Study Guard") },
+		func() { s.app("calculatorapp.exe", "Calculator") },
+		func() { s.fg = Window{Exe: "explorer.exe", Path: `C:\Windows\explorer.exe`, Title: "Files", Hwnd: 3} },
+		func() { s.app("notepad.exe", "notes") },
+		func() { s.fg = Window{Hwnd: 4} },                                            // Windows didn't say which program
+		func() { s.chrome("https://claude.ai/artifact/abc", "Notes"); s.tabs = nil }, // the extension sees no tab
+	}
+	for _, f := range steps {
+		f()
+		s.run(3 * time.Minute)
+	}
+	// The extension stops: a short grace, then off-task.
+	s.chrome("https://claude.ai/artifact/abc", "Notes")
+	s.ext = false
+	s.run(time.Minute)
+	s.ext = true
+	// Away, then "yes, I was studying".
+	s.app("calculatorapp.exe", "Calculator")
+	s.active = false
+	s.run(12 * time.Minute)
+	s.active = true
+	s.tick(time.Second)
+	if p := s.last.Prompt; p != nil {
+		s.e.AnswerAway(p.ID, true)
+	}
+	// Offline study, through its check.
+	s.active = false
+	s.e.StartOffline("Quant")
+	s.run(62 * time.Minute)
+	s.e.ConfirmOffline()
+	s.run(time.Minute)
+	s.e.StopOffline()
+	s.active = true
+	// Study Guard stops for a while.
+	s.beat(s.wall, 5*time.Minute, HBDown)
+	s.restart(5 * time.Minute)
+	s.run(time.Minute)
+
+	d, _ := s.e.PastDay(s.e.S.Day.Day)
+	kinds := map[Bucket]bool{}
+	for _, sg := range d.Segments {
+		kinds[sg.Bucket] = true
+		if strings.TrimSpace(sg.Why) == "" {
+			t.Errorf("no WHY: %s %q (%s)", sg.Bucket, sg.Label, sg.Subject)
+		}
+	}
+	for _, b := range []Bucket{BStudy, BEssential, BOffTask, BAway} {
+		if !kinds[b] {
+			t.Errorf("scenario has no %s time", b)
+		}
+	}
+	// Spot checks of the wording.
+	want := map[string]string{"claude.ai": "matches claude.ai/artifact/*", "Away": "no keyboard or mouse for 5 min", "Study Guard": "Study Guard's own window"}
+	for _, sg := range d.Segments {
+		if w, ok := want[sg.Label]; ok && sg.Bucket != BOffTask && sg.Why != w {
+			t.Errorf("%s: WHY %q, want %q", sg.Label, sg.Why, w)
+		}
+	}
+}
