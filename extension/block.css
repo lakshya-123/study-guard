@@ -1,0 +1,10 @@
+:root{color-scheme:light dark}
+html,body{margin:0;height:100%;background:#0d0f11;color:#eef1f3;font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:620px;margin:12vh auto 0;padding:0 24px}
+.brand{letter-spacing:.12em;font-weight:700;font-size:14px}.brand b{color:#e8251a}
+h1{font-size:30px;line-height:1.2;margin:8px 0 14px}
+.url{color:#a9b3bb;word-break:break-all;font-size:14px}
+.muted{color:#a9b3bb}.small{font-size:13px;margin-top:22px}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:22px}
+button,.btn{font:inherit;font-weight:600;border:1px solid #343b42;background:#1d2125;color:#eef1f3;border-radius:7px;padding:9px 16px;cursor:pointer;text-decoration:none}
+.primary{background:#eef1f3;color:#0d0f11;border-color:#eef1f3}

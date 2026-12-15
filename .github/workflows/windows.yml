@@ -1,0 +1,109 @@
+name: Windows check
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install NSIS
+        run: sudo apt-get update && sudo apt-get install -y nsis
+      - name: Build and test
+        run: bash build.sh
+      - name: Test build of the program (counts in any session)
+        run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-X main.testAnySession=1" -o dist/StudyGuard-test.exe ./cmd/studyguard
+      - uses: actions/upload-artifact@v4
+        with:
+          name: study-guard
+          path: dist/
+
+  windows:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Tests on Windows
+        run: go test ./...
+      - uses: actions/download-artifact@v4
+        with:
+          name: study-guard
+          path: dist
+      - name: Program starts and reports its version
+        shell: pwsh
+        run: |
+          $v = & dist\files\StudyGuard.exe --version | Out-String
+          Write-Host "version: $v"
+      - name: Install silently
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath (Resolve-Path dist\StudyGuard-Setup-*.exe) -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode)" }
+          Start-Sleep -Seconds 15
+      - name: Installed files, service, Chrome rules and start-up entry
+        shell: pwsh
+        run: |
+          foreach ($f in 'StudyGuard.exe','sgsvc.exe','extension\manifest.json','uninstall.exe') {
+            if (-not (Test-Path "C:\Program Files\Study Guard\$f")) { throw "missing $f" }
+          }
+          $s = Get-Service StudyGuardWatch
+          Write-Host "service: $($s.Status) $($s.StartType)"
+          if ($s.Status -ne 'Running') { throw 'watchdog service not running' }
+          $pol = Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome'
+          if ($pol.IncognitoModeAvailability -ne 1 -or $pol.BrowserGuestModeEnabled -ne 0 -or $pol.BrowserAddPersonEnabled -ne 0) { throw 'Chrome rules not set' }
+          $run = Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'
+          if (-not $run.StudyGuard) { throw 'start-up entry missing' }
+          if (-not (Test-Path "$env:ProgramData\StudyGuard\alive\installed")) { throw 'watchdog did not mark the install' }
+          Get-Content "$env:ProgramData\StudyGuard\service.log" -ErrorAction SilentlyContinue
+      - name: Watchdog writes heartbeats only while someone uses the screen
+        shell: pwsh
+        run: |
+          Start-Sleep -Seconds 25
+          Get-ChildItem "$env:ProgramData\StudyGuard\alive" | Format-Table Name, Length
+      - name: Program counts and answers on its local page
+        shell: pwsh
+        run: |
+          Stop-Service StudyGuardWatch
+          Get-Process StudyGuard -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 2
+          Copy-Item dist\StudyGuard-test.exe "$env:TEMP\StudyGuard.exe"
+          $p = Start-Process -FilePath "$env:TEMP\StudyGuard.exe" -PassThru
+          Start-Sleep -Seconds 12
+          if ($p.HasExited) { throw "program exited with $($p.ExitCode)" }
+          $info = $null
+          foreach ($port in 47615,47616,47617) {
+            try { $info = Invoke-RestMethod "http://127.0.0.1:$port/api/info" -TimeoutSec 3; $base = "http://127.0.0.1:$port"; break } catch {}
+          }
+          if (-not $info) { throw 'local page not answering' }
+          $info | ConvertTo-Json
+          $snap = Invoke-RestMethod "$base/api/snap"
+          Write-Host "watch-only: $($snap.watchOnly)  now: $($snap.current.bucket) $($snap.current.now.label)"
+          # Another site may not read it.
+          try { Invoke-WebRequest "$base/api/snap" -Headers @{ Origin = 'https://example.com' } -UseBasicParsing | Out-Null; throw 'foreign site was allowed' } catch { if ($_.Exception.Message -eq 'foreign site was allowed') { throw } }
+          # A second start opens the running one and exits.
+          $q = Start-Process -FilePath "$env:TEMP\StudyGuard.exe" -PassThru
+          Start-Sleep -Seconds 6
+          if (-not $q.HasExited) { throw 'second copy kept running' }
+          Get-ChildItem "$env:ProgramData\StudyGuard\data"
+          Stop-Process -Id $p.Id -Force
+      - name: Logs
+        if: always()
+        shell: pwsh
+        run: |
+          Get-ChildItem "$env:ProgramData\StudyGuard" -Recurse -ErrorAction SilentlyContinue | Format-Table FullName, Length
+          Get-Content "$env:ProgramData\StudyGuard\data\*.log" -ErrorAction SilentlyContinue
+          Get-Content "$env:ProgramData\StudyGuard\service.log" -ErrorAction SilentlyContinue

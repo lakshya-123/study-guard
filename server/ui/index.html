@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Study Guard</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>STUDY <b>GUARD</b></h1>
+  <nav id="nav">
+    <a href="#today" data-v="today">Today</a>
+    <a href="#week" data-v="week">Week</a>
+    <a href="#check" data-v="check">Check the record</a>
+    <a href="#list" data-v="list">Study list</a>
+    <a href="#settings" data-v="settings">Settings</a>
+    <a href="#help" data-v="help">Setup and help</a>
+  </nav>
+</header>
+<main id="main"><p class="muted">Loading…</p></main>
+
+<dialog id="passDlg">
+  <h3 style="margin-top:0">Get a pass</h3>
+  <p id="passInfo" class="muted"></p>
+  <p>Wait <b id="passWait">60</b> seconds, then type:</p>
+  <p><b id="passSentence"></b></p>
+  <input id="passInput" style="width:100%" autocomplete="off" spellcheck="false" disabled>
+  <p class="err" id="passErr"></p>
+  <div class="row"><button class="primary" id="passOk" disabled>Open the pass</button><button id="passCancel">Back to study</button></div>
+</dialog>
+
+<dialog id="offDlg">
+  <h3 style="margin-top:0">Offline study</h3>
+  <p class="muted">For books and notebooks away from the laptop. Every 60 minutes you confirm you're still studying. If you don't answer within 10 minutes, the timer stops. Using another program on the laptop pauses it.</p>
+  <label>Subject <select id="offSubject"></select></label>
+  <p class="err" id="offErr"></p>
+  <div class="row"><button class="primary" id="offStart">Start</button><button id="offCancel">Cancel</button></div>
+</dialog>
+
+<div class="toast" id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
