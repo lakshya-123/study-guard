@@ -187,13 +187,15 @@ button:disabled{opacity:.55;cursor:default}
     }
     return false;
   }
-  // covers: page controls under the pill's box (its corners and middle), the pill itself left out.
+  // covers: page controls under the pill or within 8px of it (sampled at its corners, edges and middle),
+  // the pill itself left out.
+  const MARGIN = 8;
   function covers() {
     if (typeof document.elementsFromPoint !== "function") return false;
     let r;
     try { r = ui.pill.getBoundingClientRect(); } catch (e) { return false; }
     if (!r || !(r.width > 0)) return false;
-    const xs = [r.left + 3, r.left + r.width / 2, r.right - 3], ys = [r.top + 3, r.top + r.height / 2, r.bottom - 3];
+    const xs = [r.left - MARGIN, r.left + r.width / 2, r.right + MARGIN], ys = [r.top - MARGIN, r.top + r.height / 2, r.bottom + MARGIN];
     for (const x of xs) for (const y of ys) {
       let list = [];
       try { list = document.elementsFromPoint(x, y) || []; } catch (e) { /* off screen */ }
@@ -205,17 +207,18 @@ button:disabled{opacity:.55;cursor:default}
     }
     return false;
   }
-  // avoid: where the person hasn't placed it, lift the pill (in 40px steps, up to a third of the window)
-  // until no page control is under it. Checked on show, on resize and every 2 s, as pages draw late.
+  // avoid: where the person hasn't placed it, lift the pill (8px at a time, up to a third of the window)
+  // until no page control is under it or next to it. Checked on show, on resize and every 2 s, as pages
+  // draw late.
   function avoid() {
     if (!ui || saved || drag) return;
     const max = Math.floor(viewport().h / 3);
     const was = lift;
-    for (lift = 0; ; lift += 40) {
+    for (lift = 0; ; lift += 8) {
       applyPos();
-      if (!covers() || lift + 40 > max) break;
+      if (!covers()) break;
+      if (lift + 8 > max) { lift = was; break; } // nowhere clear: stay where it was
     }
-    if (lift > max) lift = was;
     applyPos();
   }
   function loadPos() {

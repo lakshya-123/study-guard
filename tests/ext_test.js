@@ -759,15 +759,33 @@ async function test(name, fn) {
       p.document.elementsFromPoint = (x, y) => [y > 660 ? button : plainDiv];
     });
     p.strip("x", PILL);
-    assert.deepStrictEqual(at(p.bar()), ["16px", "96px"], "lifted clear of the buttons");
+    assert.deepStrictEqual(at(p.bar()), ["16px", "72px"], "lifted just clear of the buttons (8px apart)");
     // a place the person chose is kept even over a control
     const b = p.bar();
     const ev = (cx, cy) => ({ isTrusted: true, button: 0, pointerId: 1, clientX: cx, clientY: cy, preventDefault() {} });
     b.fire("pointerdown", ev(1000, 600));
-    b.fire("pointermove", ev(1000, 680));
-    b.fire("pointerup", ev(1000, 680));
+    b.fire("pointermove", ev(1000, 656));
+    b.fire("pointerup", ev(1000, 656));
     p.intervals[0]();
     assert.deepStrictEqual(at(b), ["16px", "16px"], "dragged there by the person: it stays");
+  });
+
+  await test("pill with controls everywhere above it stays in its corner rather than wander", async () => {
+    const p = contentPage((p) => {
+      const mk = p.document.createElement;
+      p.document.createElement = (t) => {
+        const e = mk(t);
+        e.getBoundingClientRect = function () {
+          const r = parseFloat(this.style.right) || 16, bo = parseFloat(this.style.bottom) || 16;
+          return { left: 1280 - r - 120, right: 1280 - r, top: 720 - bo - 32, bottom: 720 - bo, width: 120, height: 32 };
+        };
+        return e;
+      };
+      const link = Object.assign(fakeEl("a"), { nodeType: 1, parentElement: null });
+      p.document.elementsFromPoint = () => [link];
+    });
+    p.strip("x", PILL);
+    assert.deepStrictEqual(at(p.bar()), ["16px", "16px"]);
   });
 
   await test("pill hides Study / Not study where marking isn't offered (#11)", async () => {

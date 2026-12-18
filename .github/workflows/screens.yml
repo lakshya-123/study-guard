@@ -1,7 +1,9 @@
 name: Screenshots
 
 # Real screenshots of every Study Guard screen in every important state, taken on a real Windows runner,
-# for the design review. Run it again for each design round (Actions > Screenshots > Run workflow), then
+# for the design review. The extension pictures use local stand-ins for web pages (tools/screens/sites.js),
+# so they never depend on the internet; every picture waits for its page to load, and a picture that comes
+# out blank is listed in _failures.txt instead of kept. Run it again for each design round (Actions > Screenshots > Run workflow), then
 # fetch the pictures with tools/fetch_screens.sh <run-id>.
 #
 # The states come from the screenshot test build (go build -tags sgtest, see agent/testhooks_sgtest.go),
@@ -142,6 +144,10 @@ jobs:
           }
           Get-Process StudyGuard | Format-Table Id, SessionId, StartTime, Path
           if (-not $ok) { Get-Content "$env:ProgramData\StudyGuard\data\*.log" -ErrorAction SilentlyContinue; throw 'the screenshot build is not answering' }
+      # Node runs the local test pages and the DevTools helper of the extension pictures (no packages).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
       - name: Get Chrome for Testing (stable, win64)
         shell: pwsh
         run: |
