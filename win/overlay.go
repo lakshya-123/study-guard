@@ -3,8 +3,9 @@
 package win
 
 import (
-	"fmt"
+	"strings"
 	"time"
+	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -14,9 +15,13 @@ import (
 type Window struct {
 	Name       string // "block", "away", "offline", "uninstall" ...
 	Title      string
+	Stats      []Stat // key numbers shown large, side by side
 	Body       string
 	Emph       string    // a line in bold just above the text box (the sentence to type)
-	Buttons    []string  // left to right; none is a default button
+	Buttons    []string  // by number (OnButton gets the number); none is a default button
+	Styles     []string  // one per button: StylePrimary, StyleSecondary, StyleQuiet, StyleDanger
+	State      string    // StateBlock, StateFocus, ...: the colour of the bar at the top
+	Esc        string    // the button Esc presses ("" = Esc does nothing); only a safe choice
 	Edit       bool      // a text box under the body; Enter in it presses the first button
 	EnableAt   time.Time // the first button and the text box stay greyed until then (the button counts down)
 	ExpireAt   time.Time // closes by itself then, reported as ButtonTimeout
@@ -25,17 +30,24 @@ type Window struct {
 }
 
 type overlay struct {
-	w       Window
-	hwnd    uintptr
-	edit    uintptr
-	buttons []uintptr
-	enabled bool
-	// laid out by place() for windows that aren't full screen
-	titleR, bodyR, emphR rect
+	w         Window
+	hwnd      uintptr
+	edit      uintptr
+	buttons   []uintptr // by button number
+	labels    []string  // what each button says now (a countdown while it waits)
+	enabled   bool
+	dpi       int
+	screen    rect   // the monitor (full screen) or its work area (a dialog)
+	lay       Layout // the last layout the controls were moved to
+	hot       int    // the button under the mouse, or -1
+	kbNav     bool   // the keyboard moved the focus (Tab): show the focus ring, let Enter press it
+	editFocus bool
+	buf       paintBuf
 }
 
 const (
 	btnBase   = 1000
+	editID    = 900
 	timerTick = 1
 )
 
@@ -46,7 +58,19 @@ type monitorInfo struct {
 	Flags   uint32
 }
 
-func sameButtons(a, b []string) bool {
+func sameStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func sameStats(a, b []Stat) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -62,16 +86,21 @@ func sameButtons(a, b []string) bool {
 func (u *UI) Show(w Window) {
 	u.Do(func() {
 		if o := u.byName[w.Name]; o != nil {
-			if sameButtons(o.w.Buttons, w.Buttons) && o.w.Edit == w.Edit && o.w.FullScreen == w.FullScreen {
-				changed := o.w.Title != w.Title || o.w.Body != w.Body || o.w.Emph != w.Emph
+			if sameStrings(o.w.Buttons, w.Buttons) && sameStrings(o.w.Styles, w.Styles) && o.w.Edit == w.Edit && o.w.FullScreen == w.FullScreen {
+				changed := o.w.Title != w.Title || o.w.Body != w.Body || o.w.Emph != w.Emph || o.w.State != w.State || !sameStats(o.w.Stats, w.Stats)
 				enableMoved := !o.w.EnableAt.Equal(w.EnableAt)
-				o.w.Title, o.w.Body, o.w.Emph = w.Title, w.Body, w.Emph
+				o.w.Title, o.w.Body, o.w.Emph, o.w.State, o.w.Stats, o.w.Esc = w.Title, w.Body, w.Emph, w.State, w.Stats, w.Esc
 				o.w.ExpireAt, o.w.EnableAt, o.w.OverHwnd = w.ExpireAt, w.EnableAt, w.OverHwnd
-				if changed || w.FullScreen {
-					u.place(o)
-				}
 				if enableMoved {
 					u.refreshButtons(o)
+				}
+				if changed || enableMoved || w.FullScreen {
+					u.place(o)
+				}
+				if changed {
+					// Paint now, whole, from the back buffer: no erase, no half-drawn frame.
+					call(pInvalidateRect, o.hwnd, 0, 0)
+					call(pUpdateWindow, o.hwnd)
 				}
 				// Keep it on top without taking the keyboard from what the person is typing in.
 				call(pSetWindowPos, o.hwnd, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpShowWindow|swpNoActivate)
@@ -104,37 +133,62 @@ func (u *UI) Visible(name string) bool {
 	}
 }
 
-func (u *UI) open(w Window) {
-	o := &overlay{w: w}
-	style := uintptr(wsPopup | wsVisible)
-	ex := uintptr(wsExTopmost | wsExToolWindow)
-	if !w.FullScreen {
-		style = wsPopup | wsVisible | wsCaption | wsBorder
+func (o *overlay) content() Content {
+	c := Content{Title: o.w.Title, Stats: o.w.Stats, Body: o.w.Body, Emph: o.w.Emph, Edit: o.w.Edit,
+		Buttons: append([]string(nil), o.w.Buttons...), Styles: o.w.Styles, State: o.w.State, FullScreen: o.w.FullScreen}
+	// A button that counts down is laid out at its widest ("Remove in 88 s"), so it doesn't move each second.
+	if !o.w.EnableAt.IsZero() && len(c.Buttons) > 0 {
+		c.Buttons[0] = CountdownLabel(c.Buttons[0], 88)
 	}
-	h := call(pCreateWindowExW, ex, uintptr(unsafe.Pointer(u16("StudyGuardOverlay"))), uintptr(unsafe.Pointer(u16("Study Guard"))), style, 0, 0, uintptr(u.px(640)), uintptr(u.px(320)), 0, 0, u.inst, 0)
+	return c
+}
+
+func (o *overlay) style() (style, ex uintptr) {
+	ex = wsExTopmost | wsExToolWindow
+	if o.w.FullScreen {
+		return wsPopup | wsClipChildren, ex
+	}
+	return wsPopup | wsCaption | wsClipChildren, ex
+}
+
+func (u *UI) open(w Window) {
+	o := &overlay{w: w, hot: -1}
+	style, ex := o.style()
+	// Made hidden: it is shown only once it is laid out and painted whole (bug #10).
+	h := call(pCreateWindowExW, ex, uintptr(unsafe.Pointer(u16("StudyGuardOverlay"))), uintptr(unsafe.Pointer(u16("Study Guard"))), style, 0, 0, 1, 1, 0, 0, u.inst, 0)
 	if h == 0 {
 		return
 	}
 	o.hwnd = h
 	u.wins[h] = o
 	u.byName[w.Name] = o
+	darkFrame(h, w.FullScreen)
 	if w.Edit {
-		o.edit = call(pCreateWindowExW, 0x200 /*WS_EX_CLIENTEDGE*/, uintptr(unsafe.Pointer(u16("EDIT"))), 0, wsChild|wsVisible|wsTabStop|esAutoHScroll, 0, 0, 10, 10, h, 900, u.inst, 0)
-		call(pSendMessageW, o.edit, wmSetFont, u.fontSmall, 1)
+		o.edit = call(pCreateWindowExW, 0, uintptr(unsafe.Pointer(u16("EDIT"))), 0, wsChild|wsVisible|wsTabStop|esAutoHScroll, 0, 0, 10, 10, h, editID, u.inst, 0)
 	}
-	for i, label := range w.Buttons {
-		// No default button: Enter must never press one by itself.
-		bs := uintptr(wsChild | wsVisible | wsTabStop | bsPushButton)
-		b := call(pCreateWindowExW, 0, uintptr(unsafe.Pointer(u16("BUTTON"))), uintptr(unsafe.Pointer(u16(label))), bs, 0, 0, 10, 10, h, uintptr(btnBase+i), u.inst, 0)
-		call(pSendMessageW, b, wmSetFont, u.fontSmall, 1)
-		o.buttons = append(o.buttons, b)
+	// Buttons are made left to right as they are shown, so Tab goes the same way. None is a default
+	// button: Enter never presses one by itself.
+	o.buttons = make([]uintptr, len(w.Buttons))
+	o.labels = append([]string(nil), w.Buttons...)
+	for _, i := range ButtonOrder(o.content()) {
+		bs := uintptr(wsChild | wsVisible | wsTabStop | bsOwnerDraw)
+		o.buttons[i] = call(pCreateWindowExW, 0, uintptr(unsafe.Pointer(u16("BUTTON"))), uintptr(unsafe.Pointer(u16(w.Buttons[i]))), bs, 0, 0, 10, 10, h, uintptr(btnBase+i), u.inst, 0)
 	}
-	u.place(o)
 	u.refreshButtons(o)
+	u.place(o)
+	// Show it cloaked, paint it, then uncloak: the first frame on screen is the whole window.
+	cloak(h, true)
+	call(pSetWindowPos, h, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpShowWindow|swpNoActivate)
+	call(pUpdateWindow, h)
+	cloak(h, false)
 	call(pSetTimer, h, timerTick, 500, 0)
 	call(pSetForegroundWindow, h)
+	// The keyboard goes to the text box, or to the window itself: never to a button, so typing or Enter
+	// carried over from another program can't answer.
 	if o.edit != 0 {
 		call(pSetFocus, o.edit)
+	} else {
+		call(pSetFocus, h)
 	}
 }
 
@@ -145,27 +199,11 @@ func (u *UI) close(o *overlay) {
 		delete(u.byName, o.w.Name)
 	}
 	call(pDestroyWindow, o.hwnd)
+	o.buf.free()
 }
 
-// textHeight measures wrapped text in a font at a width (DT_CALCRECT).
-func (u *UI) textHeight(h uintptr, font uintptr, text string, width int32) int32 {
-	if text == "" {
-		return 0
-	}
-	dc := call(pGetDC, h)
-	if dc == 0 {
-		return u.px(24)
-	}
-	defer call(pReleaseDC, h, dc)
-	old := call(pSelectObject, dc, font)
-	r := rect{0, 0, width, 0}
-	call(pDrawTextW, dc, uintptr(unsafe.Pointer(u16(text))), ^uintptr(0), uintptr(unsafe.Pointer(&r)), dtCalcRect|dtWordBreak|dtNoPrefix|dtCenter)
-	call(pSelectObject, dc, old)
-	return r.Bottom - r.Top
-}
-
-// place sizes the window to its text and lays out its controls.
-func (u *UI) place(o *overlay) {
+// monitorOf finds the monitor to show on: the one with the window being covered, or the one in front.
+func (o *overlay) monitorOf() (uintptr, monitorInfo) {
 	var mi monitorInfo
 	mi.Size = uint32(unsafe.Sizeof(mi))
 	ref := o.w.OverHwnd
@@ -177,76 +215,76 @@ func (u *UI) place(o *overlay) {
 		mi.Monitor = rect{0, 0, int32(call(pGetSystemMetrics, 0)), int32(call(pGetSystemMetrics, 1))}
 		mi.Work = mi.Monitor
 	}
-	bh, gap := u.px(40), u.px(14)
-	if o.w.FullScreen {
-		x, y, w, h := mi.Monitor.Left, mi.Monitor.Top, mi.Monitor.Right-mi.Monitor.Left, mi.Monitor.Bottom-mi.Monitor.Top
-		call(pSetWindowPos, o.hwnd, hwndTopmost, uintptr(x), uintptr(y), uintptr(w), uintptr(h), swpShowWindow|swpNoActivate)
-		var cr rect
-		call(pGetClientRect, o.hwnd, uintptr(unsafe.Pointer(&cr)))
-		u.layoutButtons(o, cr.Right, cr.Bottom/2+u.px(130), bh, gap)
-		call(pInvalidateRect, o.hwnd, 0, 1)
-		return
-	}
-	workW, workH := mi.Work.Right-mi.Work.Left, mi.Work.Bottom-mi.Work.Top
-	w := u.px(620)
-	if w > workW-u.px(20) {
-		w = workW - u.px(20)
-	}
-	// First pass: learn the frame size (caption and borders) from a guess.
-	guessH := u.px(300)
-	call(pSetWindowPos, o.hwnd, hwndTopmost, uintptr(mi.Work.Left), uintptr(mi.Work.Top), uintptr(w), uintptr(guessH), swpNoActivate)
-	var cr rect
-	call(pGetClientRect, o.hwnd, uintptr(unsafe.Pointer(&cr)))
-	cw := cr.Right
-	frameH := guessH - cr.Bottom
-	m := u.px(30)
-	iw := cw - 2*m
-	// Top to bottom: title, body, the line to type, the text box, the buttons.
-	y := u.px(22)
-	th := u.textHeight(o.hwnd, u.fontTitle, o.w.Title, iw)
-	o.titleR = rect{m, y, cw - m, y + th}
-	y += th + u.px(12)
-	bodyH := u.textHeight(o.hwnd, u.fontBody, o.w.Body, iw)
-	o.bodyR = rect{m, y, cw - m, y + bodyH}
-	y += bodyH
-	o.emphR = rect{}
-	if o.w.Emph != "" {
-		y += u.px(14)
-		eh := u.textHeight(o.hwnd, u.fontBold, o.w.Emph, iw)
-		o.emphR = rect{m, y, cw - m, y + eh}
-		y += eh
-	}
-	editH := u.px(34)
-	if o.edit != 0 {
-		y += u.px(10)
-		call(pSetWindowPos, o.edit, 0, uintptr(u.px(40)), uintptr(y), uintptr(cw-2*u.px(40)), uintptr(editH), 0x4 /*NOZORDER*/)
-		y += editH
-	}
-	clientH := y + u.px(24) + bh + u.px(22)
-	h := clientH + frameH
-	if h > workH {
-		h = workH
-	}
-	x := mi.Work.Left + (workW-w)/2
-	top := mi.Work.Top + (workH-h)/2
-	call(pSetWindowPos, o.hwnd, hwndTopmost, uintptr(x), uintptr(top), uintptr(w), uintptr(h), swpShowWindow|swpNoActivate)
-	call(pGetClientRect, o.hwnd, uintptr(unsafe.Pointer(&cr)))
-	u.layoutButtons(o, cr.Right, cr.Bottom-bh-u.px(22), bh, gap)
-	call(pInvalidateRect, o.hwnd, 0, 1)
+	return mon, mi
 }
 
-func (u *UI) layoutButtons(o *overlay, cw, by, bh, gap int32) {
-	n := len(o.buttons)
-	if n == 0 {
+// place sizes and moves the window for its content on its monitor, and moves its controls.
+func (u *UI) place(o *overlay) {
+	mon, mi := o.monitorOf()
+	o.dpi = monitorDPI(mon, o.hwnd)
+	if o.w.FullScreen {
+		o.screen = mi.Monitor
+	} else {
+		o.screen = mi.Work
+	}
+	L := Lay(o.content(), u.measurer(o.dpi), o.dpi, o.screen)
+	var x, y, w, h int32
+	if o.w.FullScreen {
+		x, y, w, h = mi.Monitor.Left, mi.Monitor.Top, L.ClientW, L.ClientH
+	} else {
+		style, ex := o.style()
+		wr := rect{0, 0, L.ClientW, L.ClientH}
+		if call(pAdjustWindowRectExForDpi, uintptr(unsafe.Pointer(&wr)), style, 0, ex, uintptr(o.dpi)) == 0 {
+			wr = rect{0, 0, L.ClientW, L.ClientH}
+			call(pAdjustWindowRectEx, uintptr(unsafe.Pointer(&wr)), style, 0, ex)
+		}
+		w, h = wr.Right-wr.Left, wr.Bottom-wr.Top
+		workW, workH := mi.Work.Right-mi.Work.Left, mi.Work.Bottom-mi.Work.Top
+		if h > workH {
+			h = workH
+		}
+		x = mi.Work.Left + (workW-w)/2
+		y = mi.Work.Top + (workH-h)/2
+	}
+	var cur rect
+	call(pGetWindowRect, o.hwnd, uintptr(unsafe.Pointer(&cur)))
+	if cur != (rect{x, y, x + w, y + h}) {
+		call(pSetWindowPos, o.hwnd, hwndTopmost, uintptr(x), uintptr(y), uintptr(w), uintptr(h), swpNoActivate)
+	}
+	u.moveControls(o, L)
+}
+
+// moveControls puts the buttons and the text box where the layout says, when anything moved.
+func (u *UI) moveControls(o *overlay, L Layout) {
+	same := o.lay.DPI == L.DPI && o.lay.Edit == L.Edit && len(o.lay.Buttons) == len(L.Buttons)
+	if same {
+		for i := range L.Buttons {
+			if o.lay.Buttons[i] != L.Buttons[i] {
+				same = false
+			}
+		}
+	}
+	if same {
 		return
 	}
-	bw := ButtonWidth(cw, gap, u.px(230), u.px(48), n)
-	total := int32(n)*bw + int32(n-1)*gap
-	bx := (cw - total) / 2
-	for _, b := range o.buttons {
-		call(pSetWindowPos, b, 0, uintptr(bx), uintptr(by), uintptr(bw), uintptr(bh), 0x4 /*NOZORDER*/)
-		bx += bw + gap
+	dpiMoved := o.lay.DPI != L.DPI
+	o.lay = L
+	const noZ = 0x4 // SWP_NOZORDER
+	for i, b := range o.buttons {
+		if i < len(L.Buttons) {
+			r := L.Buttons[i]
+			call(pSetWindowPos, b, 0, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), noZ|swpNoActivate)
+			call(pInvalidateRect, b, 0, 0)
+		}
 	}
+	if o.edit != 0 {
+		r := L.Edit
+		call(pSetWindowPos, o.edit, 0, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), noZ|swpNoActivate)
+		if dpiMoved {
+			call(pSendMessageW, o.edit, wmSetFont, u.font(L.DPI, FontEdit), 1)
+		}
+	}
+	call(pInvalidateRect, o.hwnd, 0, 0)
 }
 
 func (u *UI) refreshButtons(o *overlay) {
@@ -257,10 +295,14 @@ func (u *UI) refreshButtons(o *overlay) {
 		e := uintptr(1)
 		if !on && i == 0 {
 			e = 0
-			label = fmt.Sprintf("%s (%d)", label, int(time.Until(o.w.EnableAt).Seconds())+1)
+			label = CountdownLabel(label, int(time.Until(o.w.EnableAt).Seconds())+1)
+		}
+		if o.labels[i] != label {
+			o.labels[i] = label
+			call(pSetWindowTextW, b, uintptr(unsafe.Pointer(u16(label)))) // for screen readers
 		}
 		call(pEnableWindow, b, e)
-		call(pSetWindowTextW, b, uintptr(unsafe.Pointer(u16(label))))
+		call(pInvalidateRect, b, 0, 0)
 	}
 	if o.edit != 0 {
 		e := uintptr(0)
@@ -285,6 +327,9 @@ func (u *UI) editText(o *overlay) string {
 }
 
 func (u *UI) pressed(o *overlay, i int) {
+	if i < 0 || i >= len(o.buttons) {
+		return
+	}
 	if i == 0 && !o.enabled {
 		return
 	}
@@ -293,6 +338,99 @@ func (u *UI) pressed(o *overlay, i int) {
 	if u.OnButton != nil {
 		go u.OnButton(name, i, text)
 	}
+}
+
+func (o *overlay) buttonIndex(h uintptr) int {
+	if h == 0 {
+		return -1
+	}
+	for i, b := range o.buttons {
+		if b == h {
+			return i
+		}
+	}
+	return -1
+}
+
+// escIndex is the button Esc presses, or -1.
+func (o *overlay) escIndex() int {
+	if o.w.Esc == "" {
+		return -1
+	}
+	for i, b := range o.w.Buttons {
+		if b == o.w.Esc {
+			return i
+		}
+	}
+	return -1
+}
+
+// key handles a key pressed in one of our windows (from the message loop). It returns true when the key
+// is used up. Enter presses a button only when the person moved to it with Tab (or types in the text box),
+// never by itself: a stray Enter can't answer "Yes, I was studying" or close a block screen.
+func (u *UI) key(o *overlay, m *msg) bool {
+	switch m.WParam {
+	case vkReturn:
+		if o.edit != 0 && m.Hwnd == o.edit {
+			if len(o.buttons) > 0 && call(pIsWindowVisible, o.buttons[0]) != 0 {
+				u.pressed(o, 0)
+			}
+		} else if i := o.buttonIndex(call(pGetFocus)); i >= 0 && o.kbNav {
+			u.pressed(o, i)
+		}
+		return true
+	case vkEscape:
+		if i := o.escIndex(); i >= 0 {
+			u.pressed(o, i)
+		}
+		return true
+	case vkTab:
+		if !o.kbNav {
+			o.kbNav = true
+			for _, b := range o.buttons {
+				call(pInvalidateRect, b, 0, 0)
+			}
+		}
+	}
+	return false
+}
+
+// mouse tracks hover and clicks on our buttons (from the message loop).
+func (u *UI) mouse(o *overlay, m *msg) {
+	i := o.buttonIndex(m.Hwnd)
+	switch m.Message {
+	case wmMouseMove:
+		if i >= 0 && o.hot != i {
+			old := o.hot
+			o.hot = i
+			tme := trackMouseEvent{Flags: 2 /*TME_LEAVE*/, Hwnd: m.Hwnd}
+			tme.Size = uint32(unsafe.Sizeof(tme))
+			call(pTrackMouseEvent, uintptr(unsafe.Pointer(&tme)))
+			call(pInvalidateRect, m.Hwnd, 0, 0)
+			if old >= 0 {
+				call(pInvalidateRect, o.buttons[old], 0, 0)
+			}
+		}
+	case wmMouseLeave:
+		if i >= 0 && o.hot == i {
+			o.hot = -1
+			call(pInvalidateRect, m.Hwnd, 0, 0)
+		}
+	case wmLButtonDown:
+		if o.kbNav {
+			o.kbNav = false
+			for _, b := range o.buttons {
+				call(pInvalidateRect, b, 0, 0)
+			}
+		}
+	}
+}
+
+type trackMouseEvent struct {
+	Size      uint32
+	Flags     uint32
+	Hwnd      uintptr
+	HoverTime uint32
 }
 
 type paintStruct struct {
@@ -304,48 +442,162 @@ type paintStruct struct {
 	Reserved  [32]byte
 }
 
+type drawItemStruct struct {
+	CtlType, CtlID, ItemID, ItemAction, ItemState uint32
+	HwndItem, Hdc                                 uintptr
+	RcItem                                        rect
+	ItemData                                      uintptr
+}
+
+const (
+	odsSelected = 0x1
+	odsDisabled = 0x4
+	odsFocus    = 0x10
+)
+
+// layoutNow lays the window out for its client area as it is now. WM_PAINT uses it, so a paint always
+// draws the full content, whatever happened before.
+func (u *UI) layoutNow(o *overlay) Layout {
+	if o.dpi == 0 {
+		o.dpi = monitorDPI(0, o.hwnd)
+	}
+	screen := o.screen
+	if o.w.FullScreen || screen.empty() {
+		var cr rect
+		call(pGetClientRect, o.hwnd, uintptr(unsafe.Pointer(&cr)))
+		screen = cr
+	}
+	return Lay(o.content(), u.measurer(o.dpi), o.dpi, screen)
+}
+
+func (u *UI) paint(o *overlay, h uintptr) {
+	var ps paintStruct
+	dc := call(pBeginPaint, h, uintptr(unsafe.Pointer(&ps)))
+	defer call(pEndPaint, h, uintptr(unsafe.Pointer(&ps)))
+	var cr rect
+	call(pGetClientRect, h, uintptr(unsafe.Pointer(&cr)))
+	if cr.empty() {
+		return
+	}
+	L := u.layoutNow(o)
+	u.moveControls(o, L)
+	cv, mdc := o.buf.get(dc, int(cr.Right), int(cr.Bottom))
+	if cv == nil {
+		// No back buffer (out of memory): paint straight onto the window, still whole.
+		call(pFillRect, dc, uintptr(unsafe.Pointer(&cr)), u.brush(ColSurface))
+		u.drawTexts(dc, L)
+		return
+	}
+	PaintBackground(cv, L, o.editFocus)
+	call(pGdiFlush)
+	u.drawTexts(mdc, L)
+	call(pBitBlt, dc, 0, 0, uintptr(cr.Right), uintptr(cr.Bottom), mdc, 0, 0, srcCopy)
+}
+
+// drawItem paints an owner-drawn button: rounded, by style, with hover, pressed, focus and greyed states.
+func (u *UI) drawItem(o *overlay, d *drawItemStruct) {
+	i := int(d.CtlID) - btnBase
+	if i < 0 || i >= len(o.buttons) {
+		return
+	}
+	w, h := int(d.RcItem.Right-d.RcItem.Left), int(d.RcItem.Bottom-d.RcItem.Top)
+	var b paintBuf
+	defer b.free()
+	cv, mdc := b.get(d.Hdc, w, h)
+	if cv == nil {
+		return
+	}
+	dpi := o.dpi
+	if dpi == 0 {
+		dpi = 96
+	}
+	st := BtnState{Hover: o.hot == i, Pressed: d.ItemState&odsSelected != 0, Focus: d.ItemState&odsFocus != 0 && o.kbNav, Disabled: d.ItemState&odsDisabled != 0}
+	look := ButtonLook(o.content().ButtonStyle(i), st, ColSurface)
+	ring := Scale(spRing, dpi)
+	cv.PaintButton(look, ColSurface, ring, Scale(spRadiusBtn, dpi), max(1, Scale(1, dpi)))
+	call(pGdiFlush)
+	inner := rect{0, 0, int32(w), int32(h)}.inset(ring)
+	if st.Pressed {
+		inner = inner.offset(0, 1)
+	}
+	call(pSetBkMode, mdc, 1)
+	old := call(pSelectObject, mdc, u.font(dpi, FontButton))
+	call(pSetTextColor, mdc, colorref(look.Text))
+	call(pDrawTextW, mdc, uintptr(unsafe.Pointer(u16(o.labels[i]))), ^uintptr(0), uintptr(unsafe.Pointer(&inner)), dtCenter|dtVCenter|dtSingleLine|dtNoPrefix|dtEndEllips)
+	call(pSelectObject, mdc, old)
+	call(pBitBlt, d.Hdc, uintptr(d.RcItem.Left), uintptr(d.RcItem.Top), uintptr(w), uintptr(h), mdc, 0, 0, srcCopy)
+}
+
+// drawTexts draws the layout's lines of text.
+func (u *UI) drawTexts(dc uintptr, L Layout) {
+	call(pSetBkMode, dc, 1)
+	old := call(pSelectObject, dc, u.font(L.DPI, FontBody))
+	for _, t := range L.Texts {
+		call(pSelectObject, dc, u.font(L.DPI, t.Font))
+		call(pSetTextColor, dc, colorref(t.Color))
+		r := t.R
+		if !t.Tabular {
+			call(pDrawTextW, dc, uintptr(unsafe.Pointer(u16(t.Text))), ^uintptr(0), uintptr(unsafe.Pointer(&r)), dtSingleLine|dtVCenter|dtNoPrefix|dtEndEllips)
+			continue
+		}
+		// Digits each in a cell as wide as the widest digit, so "28:14" doesn't jiggle as it counts.
+		cell := u.digitCell(L.DPI, t.Font)
+		x := r.Left
+		for _, ch := range t.Text {
+			s := string(ch)
+			adv := u.textWidth(L.DPI, t.Font, s)
+			if ch >= '0' && ch <= '9' {
+				adv = cell
+			}
+			box := rect{x, r.Top, x + adv, r.Bottom}
+			call(pDrawTextW, dc, uintptr(unsafe.Pointer(u16(s))), ^uintptr(0), uintptr(unsafe.Pointer(&box)), dtSingleLine|dtVCenter|dtCenter|dtNoPrefix)
+			x += adv
+		}
+	}
+	call(pSelectObject, dc, old)
+}
+
 func (u *UI) overlayProc(o *overlay, h uintptr, m uint32, wp, lp uintptr) (uintptr, bool) {
 	switch m {
+	case wmEraseBkgnd:
+		return 1, true // WM_PAINT paints everything from the back buffer
 	case wmPaint:
-		var ps paintStruct
-		dc := call(pBeginPaint, h, uintptr(unsafe.Pointer(&ps)))
-		var cr rect
-		call(pGetClientRect, h, uintptr(unsafe.Pointer(&cr)))
-		br := call(pCreateSolidBrush, rgb(13, 15, 17))
-		call(pFillRect, dc, uintptr(unsafe.Pointer(&cr)), br)
-		call(pDeleteObject, br)
-		bar := call(pCreateSolidBrush, rgb(232, 37, 26))
-		top := rect{0, 0, cr.Right, u.px(6)}
-		call(pFillRect, dc, uintptr(unsafe.Pointer(&top)), bar)
-		call(pDeleteObject, bar)
-		call(pSetBkMode, dc, 1)
-		titleFont, bodyFont := u.fontTitle, u.fontBody
-		tr, brc := o.titleR, o.bodyR
-		if o.w.FullScreen {
-			titleFont, bodyFont = u.fontBig, u.fontMid
-			tr = rect{u.px(60), cr.Bottom/2 - u.px(170), cr.Right - u.px(60), cr.Bottom/2 - u.px(80)}
-			brc = rect{cr.Right/2 - u.px(440), cr.Bottom/2 - u.px(60), cr.Right/2 + u.px(440), cr.Bottom/2 + u.px(115)}
-		}
-		old := call(pSelectObject, dc, titleFont)
-		call(pSetTextColor, dc, rgb(238, 241, 243))
-		call(pDrawTextW, dc, uintptr(unsafe.Pointer(u16(o.w.Title))), ^uintptr(0), uintptr(unsafe.Pointer(&tr)), dtCenter|dtWordBreak|dtNoPrefix)
-		call(pSelectObject, dc, bodyFont)
-		call(pSetTextColor, dc, rgb(190, 198, 205))
-		call(pDrawTextW, dc, uintptr(unsafe.Pointer(u16(o.w.Body))), ^uintptr(0), uintptr(unsafe.Pointer(&brc)), dtCenter|dtWordBreak|dtNoPrefix)
-		if o.w.Emph != "" && !o.w.FullScreen {
-			call(pSelectObject, dc, u.fontBold)
-			call(pSetTextColor, dc, rgb(255, 255, 255))
-			er := o.emphR
-			call(pDrawTextW, dc, uintptr(unsafe.Pointer(u16(o.w.Emph))), ^uintptr(0), uintptr(unsafe.Pointer(&er)), dtCenter|dtWordBreak|dtNoPrefix)
-		}
-		call(pSelectObject, dc, old)
-		call(pEndPaint, h, uintptr(unsafe.Pointer(&ps)))
+		u.paint(o, h)
 		return 0, true
+	case wmDrawItem:
+		// lp points at a DRAWITEMSTRUCT owned by Windows for this call.
+		u.drawItem(o, *(**drawItemStruct)(unsafe.Pointer(&lp)))
+		return 1, true
+	case wmCtlColorEdit, wmCtlColorStatic:
+		if lp != 0 && lp == o.edit {
+			col := ColText
+			if !o.enabled {
+				col = ColText3
+			}
+			call(pSetTextColor, wp, colorref(col))
+			call(pSetBkColor, wp, colorref(ColSurface2))
+			return u.brush(ColSurface2), true
+		}
+		return 0, false
 	case wmCommand:
 		id := int(wp & 0xFFFF)
-		if id >= btnBase && id < btnBase+len(o.buttons) {
+		if id == editID && o.edit != 0 {
+			switch (wp >> 16) & 0xFFFF {
+			case 0x100: // EN_SETFOCUS
+				o.editFocus = true
+				call(pInvalidateRect, h, 0, 0)
+			case 0x200: // EN_KILLFOCUS
+				o.editFocus = false
+				call(pInvalidateRect, h, 0, 0)
+			}
+			return 0, true
+		}
+		if id >= btnBase && id < btnBase+len(o.buttons) && (wp>>16)&0xFFFF == 0 /*BN_CLICKED*/ {
 			u.pressed(o, id-btnBase)
 		}
+		return 0, true
+	case wmDpiChanged:
+		u.place(o)
 		return 0, true
 	case wmTimer:
 		if !o.w.ExpireAt.IsZero() && time.Now().After(o.w.ExpireAt) {
@@ -361,23 +613,236 @@ func (u *UI) overlayProc(o *overlay, h uintptr, m uint32, wp, lp uintptr) (uintp
 			u.refreshButtons(o)
 		}
 		if was != o.enabled {
-			call(pInvalidateRect, h, 0, 1)
+			call(pInvalidateRect, h, 0, 0)
 		}
 		if o.w.FullScreen {
 			call(pSetWindowPos, h, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
 		}
 		return 0, true
 	case wmClose:
-		// The close box (or Alt+F4) is reported as ButtonClosed; the program decides what it means
-		// (the offline timer pauses, the away prompt answers No, the uninstall check keeps Study Guard).
-		// The full-screen block can't be closed this way.
+		// Alt+F4 is reported as ButtonClosed; the program decides what it means (the offline timer pauses,
+		// the away prompt answers No, the uninstall check keeps Study Guard). The full-screen block can't be
+		// closed this way.
 		if !o.w.FullScreen && u.OnButton != nil {
 			name, text := o.w.Name, u.editText(o)
 			go u.OnButton(name, ButtonClosed, text)
 		}
 		return 0, true
-	case wmCtlColorStatic:
-		return 0, false
 	}
 	return 0, false
+}
+
+// ---------- drawing helpers ----------
+
+const srcCopy = 0x00CC0020
+
+func colorref(c Color) uintptr { return rgb(c.R, c.G, c.B) }
+
+// brush is a solid brush in a token colour, made once.
+func (u *UI) brush(c Color) uintptr {
+	if b, ok := u.brushes[c]; ok {
+		return b
+	}
+	b := call(pCreateSolidBrush, colorref(c))
+	u.brushes[c] = b
+	return b
+}
+
+type bitmapInfo struct {
+	Size                   uint32
+	Width, Height          int32
+	Planes, BitCount       uint16
+	Compression, SizeImage uint32
+	XPels, YPels           int32
+	ClrUsed, ClrImportant  uint32
+	Colors                 [1]uint32
+}
+
+// paintBuf is a back buffer: a memory DC with a 32-bit DIB section whose pixels a Canvas draws into.
+type paintBuf struct {
+	dc, bmp, old uintptr
+	cv           *Canvas
+}
+
+func (b *paintBuf) get(ref uintptr, w, h int) (*Canvas, uintptr) {
+	if w <= 0 || h <= 0 {
+		return nil, 0
+	}
+	if b.cv != nil && b.cv.W == w && b.cv.H == h {
+		return b.cv, b.dc
+	}
+	b.free()
+	dc := call(pCreateCompatDC, ref)
+	if dc == 0 {
+		return nil, 0
+	}
+	bi := bitmapInfo{Size: 40, Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32}
+	var bits unsafe.Pointer
+	bmp := call(pCreateDIBSection, ref, uintptr(unsafe.Pointer(&bi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if bmp == 0 || bits == nil {
+		if bmp != 0 {
+			call(pDeleteObject, bmp)
+		}
+		call(pDeleteDC, dc)
+		return nil, 0
+	}
+	b.dc, b.bmp = dc, bmp
+	b.old = call(pSelectObject, dc, bmp)
+	b.cv = &Canvas{W: w, H: h, Pix: unsafe.Slice((*uint32)(bits), w*h)}
+	return b.cv, b.dc
+}
+
+func (b *paintBuf) free() {
+	if b.dc != 0 {
+		call(pSelectObject, b.dc, b.old)
+		call(pDeleteDC, b.dc)
+	}
+	if b.bmp != 0 {
+		call(pDeleteObject, b.bmp)
+	}
+	*b = paintBuf{}
+}
+
+// ---------- fonts and measuring ----------
+
+type fontKey struct {
+	dpi  int
+	role FontRole
+}
+
+// font is a font role at a DPI, made once: Segoe UI Variable (Display or Text), or Segoe UI where that
+// isn't installed (CreateFont silently gives another face, so the face we got is checked).
+func (u *UI) font(dpi int, role FontRole) uintptr {
+	k := fontKey{dpi, role}
+	if f, ok := u.fonts[k]; ok {
+		return f
+	}
+	spec := Fonts[role]
+	face := FaceText
+	if spec.Display {
+		face = FaceDisplay
+	}
+	f := mkFont(Scale(spec.Size, dpi), int(spec.Weight), face)
+	if got := u.faceOf(f); !strings.HasPrefix(strings.ToLower(got), "segoe ui variable") {
+		call(pDeleteObject, f)
+		f = mkFont(Scale(spec.Size, dpi), int(spec.Weight), FaceFallback)
+	}
+	u.fonts[k] = f
+	return f
+}
+
+func (u *UI) faceOf(f uintptr) string {
+	if u.mdc == 0 || f == 0 {
+		return ""
+	}
+	old := call(pSelectObject, u.mdc, f)
+	defer call(pSelectObject, u.mdc, old)
+	buf := make([]uint16, 64)
+	n := call(pGetTextFaceW, u.mdc, uintptr(len(buf)), uintptr(unsafe.Pointer(&buf[0])))
+	if n == 0 {
+		return ""
+	}
+	return windows.UTF16ToString(buf)
+}
+
+type size struct{ CX, CY int32 }
+
+func (u *UI) textWidth(dpi int, role FontRole, s string) int32 {
+	if s == "" || u.mdc == 0 {
+		return 0
+	}
+	old := call(pSelectObject, u.mdc, u.font(dpi, role))
+	defer call(pSelectObject, u.mdc, old)
+	w := utf16.Encode([]rune(s))
+	var sz size
+	call(pGetTextExtent, u.mdc, uintptr(unsafe.Pointer(&w[0])), uintptr(len(w)), uintptr(unsafe.Pointer(&sz)))
+	return sz.CX
+}
+
+// digitCell is the width of the widest digit in a font.
+func (u *UI) digitCell(dpi int, role FontRole) int32 {
+	k := fontKey{dpi, role}
+	if c, ok := u.cells[k]; ok {
+		return c
+	}
+	var c int32
+	for d := '0'; d <= '9'; d++ {
+		c = max(c, u.textWidth(dpi, role, string(d)))
+	}
+	u.cells[k] = c
+	return c
+}
+
+type winMeasurer struct {
+	u   *UI
+	dpi int
+}
+
+func (m winMeasurer) Width(f FontRole, s string) int32 {
+	if !Fonts[f].Tabular {
+		return m.u.textWidth(m.dpi, f, s)
+	}
+	var w int32
+	for _, ch := range s {
+		if ch >= '0' && ch <= '9' {
+			w += m.u.digitCell(m.dpi, f)
+		} else {
+			w += m.u.textWidth(m.dpi, f, string(ch))
+		}
+	}
+	return w
+}
+
+func (u *UI) measurer(dpi int) Measurer { return winMeasurer{u, dpi} }
+
+// ---------- DPI and the window frame ----------
+
+// monitorDPI is the DPI of a monitor (GetDpiForMonitor, Windows 8.1+), else of the window (Windows 10
+// 1607+), else of the system.
+func monitorDPI(mon, h uintptr) int {
+	if mon != 0 && pGetDpiForMonitor.Find() == nil {
+		var dx, dy uint32
+		if r, _, _ := pGetDpiForMonitor.Call(mon, 0 /*MDT_EFFECTIVE_DPI*/, uintptr(unsafe.Pointer(&dx)), uintptr(unsafe.Pointer(&dy))); r == 0 && dy >= 72 {
+			return int(dy)
+		}
+	}
+	if h != 0 {
+		if d := int(call(pGetDpiForWindow, h)); d >= 72 {
+			return d
+		}
+	}
+	return systemDPI()
+}
+
+func dwmSet(h uintptr, attr uintptr, v uint32) bool {
+	if pDwmSetWindowAttribute.Find() != nil {
+		return false
+	}
+	r, _, _ := pDwmSetWindowAttribute.Call(h, attr, uintptr(unsafe.Pointer(&v)), 4)
+	return r == 0
+}
+
+// darkFrame gives a dialog a dark caption that matches the card (Windows 10 1809+ / 11) and rounded
+// corners (Windows 11); the full-screen block gets square corners. Older Windows ignores what it lacks.
+func darkFrame(h uintptr, fullScreen bool) {
+	if !dwmSet(h, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, 1) {
+		dwmSet(h, 19 /*the same, before Windows 10 20H1*/, 1)
+	}
+	if fullScreen {
+		dwmSet(h, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, 1 /*DWMWCP_DONOTROUND*/)
+		return
+	}
+	dwmSet(h, 33, 2 /*DWMWCP_ROUND*/)
+	dwmSet(h, 34 /*DWMWA_BORDER_COLOR*/, uint32(colorref(ColBorder)))
+	dwmSet(h, 35 /*DWMWA_CAPTION_COLOR*/, uint32(colorref(ColSurface)))
+	dwmSet(h, 36 /*DWMWA_TEXT_COLOR*/, uint32(colorref(ColText2)))
+}
+
+// cloak hides a shown window from the screen while it paints its first frame (Windows 8+).
+func cloak(h uintptr, on bool) {
+	v := uint32(0)
+	if on {
+		v = 1
+	}
+	dwmSet(h, 13 /*DWMWA_CLOAK*/, v)
 }

@@ -1,9 +1,7 @@
 package agent
 
 import (
-	"fmt"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -43,8 +41,8 @@ func TestOfflineWindowMinutesMatchSnapshot(t *testing.T) {
 	f.idle = 2 * time.Minute
 	run(a, f, 7*time.Minute+50*time.Second)
 	sn := a.Engine().Snap(f.mono)
-	want := fmt.Sprintf("%d min so far", sn.OfflineElapsedSec/60)
-	if w := f.shown["offline"]; !strings.Contains(w.Body, want) {
-		t.Fatalf("offline body %q, want %q", w.Body, want)
+	want := clockDur(time.Duration(sn.OfflineElapsedSec) * time.Second)
+	if w := f.shown["offline"]; len(w.Stats) == 0 || w.Stats[0].Value != want {
+		t.Fatalf("offline window stats %+v, want clock %q", w.Stats, want)
 	}
 }

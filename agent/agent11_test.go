@@ -131,8 +131,13 @@ func TestOfflineWindowTexts(t *testing.T) {
 	f.idle = 2 * time.Minute
 	run(a, f, 7*time.Minute)
 	w := f.shown["offline"]
-	if !strings.Contains(w.Body, "7 min so far") && !strings.Contains(w.Body, "6 min so far") {
-		t.Fatalf("offline body = %q, want the minutes so far", w.Body)
+	// The time so far is the window's big clock (it used to be "7 min so far" in the body).
+	if len(w.Stats) != 1 || !strings.HasSuffix(w.Stats[0].Label, "so far") ||
+		(!strings.HasPrefix(w.Stats[0].Value, "7:") && !strings.HasPrefix(w.Stats[0].Value, "6:")) {
+		t.Fatalf("offline stats = %+v, want the time so far as a clock", w.Stats)
+	}
+	if w.State != "offline" || w.Styles[0] != "primary" || w.Buttons[0] != "Still studying" {
+		t.Fatalf("offline window = %+v", w)
 	}
 	if len(w.Buttons) != 3 {
 		t.Fatalf("buttons = %v", w.Buttons)
