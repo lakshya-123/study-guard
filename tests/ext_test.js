@@ -1003,7 +1003,8 @@ async function test(name, fn) {
     assert.strictEqual(b.els.until.className, "v accent");
     assert.strictEqual(b.els.nums.className, "nums lead", "the countdown leads, as in the native window");
     assert.strictEqual(b.els.again.style.display, "none", "'Try this page again' can't work before the block ends");
-    assert.strictEqual(b.els.ends.textContent, `Off-task sites stay blocked until the focus block ends at ${h}:${mm} ${ap}. Study sites still open.`);
+    const shown = mm === "00" ? `${h} ${ap}` : `${h}:${mm} ${ap}`; // whole hours drop ":00" (round 3 rule)
+    assert.strictEqual(b.els.ends.textContent, `Off-task sites stay blocked until the focus block ends at ${shown}. Study sites still open.`);
     // the program's own seconds win when it sends them
     b = blockPage(blockedYT, blockAnswerFor({ ok: true, reason: "focus", endsText: `until the focus block ends at ${h}:${mm} ${ap}`, focusLeftSec: 37 * 60 + 15 }));
     await sleep(20);

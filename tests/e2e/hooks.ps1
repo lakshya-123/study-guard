@@ -82,13 +82,13 @@ Test 'H03' 'Near the limit the tray turns "near"' {
 Test 'H04' 'At the limit an off-task program gets the real block window; the block info says until 4:00 AM' {
   Scenario 'blocked'
   TestApi 'fg' @{ fg = 'offtask-app' } | Out-Null
-  $o = WaitFor 15 { $global:Seen = OverlayLabels; Overlay 'Back to study' } 'the block window'
+  $o = WaitFor 15 { $global:Seen = OverlayLabels; Overlay 'Open Study Guard' } 'the block window'
   $b = Api '/api/block'
   Assert ($b.reason -eq 'limit' -and $b.endsText -eq 'until 4:00 AM') "block info $(J $b)"
   $st = TestApi 'state' $null
   Assert ($st.tray -eq 'block') "tray '$($st.tray)'"
   TestApi 'fg' @{ fg = 'study' } | Out-Null
-  WaitFor 15 { -not (Overlay 'Back to study') } 'the block window to go with study in front' | Out-Null
+  WaitFor 15 { -not (Overlay 'Open Study Guard') } 'the block window to go with study in front' | Out-Null
   "window [$($o.Labels)]; $(J $b); tray block; gone with study in front"
 }
 
@@ -99,13 +99,29 @@ Test 'H05' 'The hourly offline check: its window asks, and "Still studying" answ
   $by = T $s.offlineAnswerBy
   $left = ($by - [DateTime]::UtcNow).TotalMinutes
   Assert ($left -gt 5 -and $left -le 15.1) "answer within $left min"
-  $o = WaitFor 15 { $global:Seen = OverlayLabels; Overlay 'Still studying' } 'the offline check window'
-  PressButton 'Still studying' '^Still studying$' | Out-Null
+  $o = WaitFor 15 { $global:Seen = OverlayLabels; Overlay 'Yes, still studying' } 'the offline check window'
+  Assert ($o.Labels -match 'No, I stopped') "check buttons [$($o.Labels)]"
+  $f1 = (Snap).offlineElapsedSec; Start-Sleep -Seconds 5; $f2 = (Snap).offlineElapsedSec
+  Assert ($f2 -eq $f1) "offline time kept counting while the check waits ($f1 -> $f2 s)"
+  PressButton 'Yes, still studying' '^Yes, still studying$' | Out-Null
   $a = WaitFor 15 { $x = Snap; if ($x.offline -and -not $x.offline.checkShown) { $x } } 'the check to be answered'
   $next = ((T $a.offline.nextCheck) - [DateTime]::UtcNow).TotalMinutes
   Assert ($next -ge 44) "next check in $next min"
   $a = Wait-Current 'study' '^Offline study$' 10
-  "answer-by in $([int]$left) min; pressed Still studying; next check in $([int]$next) min; $(Cur $a)"
+  "answer-by in $([int]$left) min; pressed Yes, still studying; elapsed frozen at $f1 s while waiting; next check in $([int]$next) min; $(Cur $a)"
+}
+
+Test 'H05b' 'The offline check: "No, I stopped" ends offline study and keeps the time up to the check' {
+  Scenario 'offline-check'
+  $s = Snap
+  Assert ($s.offline.active -and $s.offline.checkShown) "offline $(J $s.offline)"
+  $kept = $s.offlineElapsedSec
+  PressButton 'No, I stopped' '^No, I stopped$' | Out-Null
+  $a = WaitFor 15 { $x = Snap; $global:Seen = "offline=$(J $x.offline)"; if (-not $x.offline -or -not $x.offline.active) { $x } } 'offline study to stop'
+  $g = Gain 10
+  Assert ($g.study -le 500) "study still grows ($(GainText $g))"
+  Assert (-not (Overlay 'still studying')) 'the check window is still up'
+  "stopped; time at the check $kept s; $(Cur $a)"
 }
 
 Test 'H06' 'Offline check with no answer: offline study stops and stops counting' {

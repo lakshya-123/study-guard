@@ -256,7 +256,8 @@ func (s *Server) Handler() http.Handler {
 		bi := s.engine().BlockInfoFor(time.Now(), r.URL.Query().Get("site"))
 		sn := s.engine().Snap(mono())
 		return map[string]any{"reason": bi.Reason, "endsText": bi.EndsText, "backURL": bi.BackURL, "canMarkStudy": bi.CanMarkStudy,
-			"passesLeft": max(0, sn.PassesPerDay-sn.PassesUsed), "passMin": sn.Settings.PassMin, "studyMin": sn.StudyMin}, nil
+			"passesLeft": max(0, sn.PassesPerDay-sn.PassesUsed), "passMin": sn.Settings.PassMin, "studyMin": sn.StudyMin,
+			"backTitle": bi.BackTitle, "focusLeftSec": focusLeftSec(sn)}, nil
 	})
 	api("/api/review", http.MethodGet, func(r *http.Request) (any, error) {
 		rows := s.engine().DayReview()
@@ -391,7 +392,7 @@ func (s *Server) Handler() http.Handler {
 			// The same floored numbers the app shows (core.FloorMin), so the popup and pill match it.
 			"studyMin": sn.StudyMin, "offUsedMin": sn.OffUsedMin, "offLeftMin": sn.OffLeftMin, "passLeftSec": sn.PassLeftSec,
 			"goalMin": sn.GoalMin, "passesUsed": sn.PassesUsed, "passesPerDay": sn.PassesPerDay, "passMin": sn.Settings.PassMin,
-			"noStudyMark": sn.NoStudyMark,
+			"noStudyMark": sn.NoStudyMark, "focusLeftSec": focusLeftSec(sn),
 		}, nil)
 	})
 	s.testRoutes(mux)
@@ -530,4 +531,12 @@ func writeJSON(w http.ResponseWriter, v any, err error) {
 		return
 	}
 	json.NewEncoder(w).Encode(v)
+}
+
+// focusLeftSec: whole seconds left in the focus block (0 when none), so countdowns elsewhere match the app's.
+func focusLeftSec(sn core.Snapshot) int {
+	if sn.FocusUntil == nil {
+		return 0
+	}
+	return max(0, int(sn.FocusUntil.Sub(sn.Now)/time.Second))
 }

@@ -218,7 +218,7 @@ Test 'C13' 'The numbers agree: snapshot, week, the extension, the popup and the 
   $pv = WaitFor 10 { $v = Js $pop "JSON.stringify({state: document.getElementById('state').textContent, study: document.getElementById('study').textContent, left: document.getElementById('left').textContent, used: document.getElementById('used').textContent})" | ConvertFrom-Json; if ($v.state -eq 'Connected') { $v } } 'the popup to connect'
   $s = Snap
   Close-Tab $pop
-  Assert ($pv.left -eq "$($s.offLeftMin) min left" -or $pv.left -eq "$($s.offLeftMin + 1) min left") "popup left '$($pv.left)' vs $($s.offLeftMin)"
+  Assert ($pv.left -eq "$($s.offLeftMin) min" -or $pv.left -eq "$($s.offLeftMin + 1) min") "popup left '$($pv.left)' vs $($s.offLeftMin)"
   Assert ($pv.used -match "^$($s.offUsedMin)|^$($s.offUsedMin - 1) of $($s.limitMin) min used") "popup used '$($pv.used)' vs $($s.offUsedMin) of $($s.limitMin)"
   "study $($s.studyMin) min, off-task $($s.offUsedMin) of $($s.limitMin), left $($s.offLeftMin): snap = week = extension = pill; popup '$($pv.study)' / '$($pv.left)' / '$($pv.used)'"
 }
@@ -237,8 +237,8 @@ Test 'C14' 'At the limit the off-task tab goes to the block page, which says why
   Assert ($s.blocking -and $s.blockReason -eq 'limit') "blocking=$($s.blocking) reason=$($s.blockReason)"
   $b = WaitFor 10 { $x = BlockPageInfo $id; if ($x.cls -eq 'limit') { $x } } 'the block page to load'
   Assert ($b.reason -eq 'Off-task time is used up for today') "heading '$($b.reason)'"
-  Assert ($b.ends -eq 'Off-task sites stay blocked until 4:00 AM. Study sites still open.') "ends '$($b.ends)'"
-  Assert ($b.untilk -eq 'Back at' -and $b.until -eq '4:00 AM') "until '$($b.untilk) $($b.until)'"
+  Assert ($b.ends -eq 'Off-task sites stay blocked until 4 AM. Study sites still open.') "ends '$($b.ends)'"
+  Assert ($b.untilk -eq 'Back at' -and $b.until -eq '4 AM') "until '$($b.untilk) $($b.until)'"
   Assert ($b.passShown -and $b.pass -match '^2 passes left \(1 min each\)') "pass line '$($b.pass)'"
   Assert ($b.host -eq 'en.wikipedia.org') "site shown '$($b.host)'"
   "blocked at used $($s.offUsedMin) of $($s.limitMin): '$($b.reason)' / '$($b.ends)' / '$($b.untilk) $($b.until)' / '$($b.pass)'"
@@ -279,7 +279,7 @@ Test 'C17' 'While blocked, study and essential sites and programs still work' {
   Show-App $np | Out-Null
   Wait-Current 'essential' 'notepad' | Out-Null
   Start-Sleep 3
-  Assert (-not (Overlay 'Back to study')) "a block window came up over Notepad"
+  Assert (-not (Overlay 'Open Study Guard')) "a block window came up over Notepad"
   "ncert study, google search essential, notepad essential: none blocked"
 }
 
@@ -289,7 +289,7 @@ Test 'C18' 'An off-task program at the limit is minimized and covered by the ful
   $seen = $null; $min = $false
   $t0 = Get-Date
   while (((Get-Date) - $t0).TotalSeconds -lt 20 -and -not ($seen -and $min)) {
-    if (-not $seen) { $o = Overlay 'Back to study'; if ($o) { $seen = $o } }
+    if (-not $seen) { $o = Overlay 'Open Study Guard'; if ($o) { $seen = $o } }
     if ([E2E]::Iconic($vlc.Hwnd)) { $min = $true }
     Start-Sleep -Milliseconds 200
   }
@@ -439,8 +439,9 @@ $global:offline = $false
 Test 'C27' 'Offline study: the timer window comes up and the time counts as study' {
   PostOK '/api/offline/start' @{ subject = 'Maths' } | Out-Null
   $global:offline = $true
-  $o = WaitFor 15 { $global:Seen = OverlayLabels; Overlay 'Still studying' } 'the offline timer window'
-  Assert ($o.Labels -match 'Still studying' -and $o.Labels -match '\bPause\b' -and $o.Labels -match '\bStop\b') "buttons [$($o.Labels)]"
+  $o = WaitFor 15 { $global:Seen = OverlayLabels; Overlay '\bPause\b' } 'the offline timer window'
+  # With no check due, the running timer offers only Pause and Stop (round 3).
+  Assert ($o.Labels -match '\bPause\b' -and $o.Labels -match '\bStop\b' -and $o.Labels -notmatch 'still studying') "buttons [$($o.Labels)]"
   $w = SGAppWindow
   Assert $w 'Study Guard''s window is gone'
   Front $w.Hwnd | Out-Null
@@ -476,11 +477,11 @@ Test 'C29' 'Offline study pauses when another program is used; Resume, Pause and
   Assert ($o.Labels -match '\bResume\b' -and $o.Labels -match '\bStop\b') "paused buttons [$($o.Labels)]"
   PressButton '\bResume\b' '^Resume$' | Out-Null
   WaitFor 10 { -not (Snap).offline.paused } 'Resume to take effect' | Out-Null
-  PressButton 'Still studying' '^Pause$' | Out-Null
+  PressButton '\bPause\b' '^Pause$' | Out-Null
   WaitFor 10 { (Snap).offline.paused } 'Pause to take effect' | Out-Null
   PressButton '\bResume\b' '^Stop$' | Out-Null
   $e = WaitFor 10 { $x = Snap; if (-not $x.offline) { $x } } 'Stop to end offline study'
-  WaitFor 10 { -not (Overlay 'Resume|Still studying') } 'the timer window to close' | Out-Null
+  WaitFor 10 { -not (Overlay 'Resume|\bPause\b|still studying') } 'the timer window to close' | Out-Null
   $global:offline = $false
   "paused: '$(Cur $s)'; Resume, Pause, Stop pressed; window closed"
 }
@@ -502,7 +503,7 @@ Test 'C30' 'A focus block blocks off-task sites with its own page; passes are re
   WaitFor 30 { (TabUrl $id) -like "$BlockPage*" } 'the YouTube tab to be blocked' 1000 | Out-Null
   $b = WaitFor 15 { $x = BlockPageInfo $id; if ($x.cls -eq 'focus') { $x } } 'the focus block page'
   Assert ($b.reason -eq 'A focus block is on') "heading '$($b.reason)'"
-  Assert ($b.untilk -match '^Focus ends at \d{1,2}:\d\d [AP]M$' -and $b.until -match 'min left') "until '$($b.untilk)' '$($b.until)'"
+  Assert ($b.untilk -eq 'Left in this block' -and $b.until -match '^\d{1,2}:\d\d$') "until '$($b.untilk)' '$($b.until)'"
   Assert (-not $b.passShown) 'pass line shown during focus'
   "focus until $($r.until); page '$($b.reason)' / '$($b.untilk)' / '$($b.until)'; pass: '$($e.Body.error)'"
 }
@@ -513,7 +514,7 @@ Test 'C31' 'During a focus block study still counts and an off-task program gets
   $g = Gain 4
   Assert ($g.study -ge 2500) "study did not grow ($(GainText $g))"
   Show-App $vlc | Out-Null
-  $o = WaitFor 15 { Overlay 'Back to study' } 'the block window over vlc' 200
+  $o = WaitFor 15 { Overlay 'Open Study Guard' } 'the block window over vlc' 200
   Show-App $np | Out-Null
   "ncert study during focus; block window [$($o.Labels)] over vlc"
 }

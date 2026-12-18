@@ -7,7 +7,7 @@ name: End-to-end
 
 on:
   push:
-    branches: [r2-e2e, r2, main]
+    branches: [r2-e2e, r2, r3, main]
   workflow_dispatch:
 
 permissions:
