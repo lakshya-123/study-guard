@@ -224,7 +224,7 @@ function nowAt() {
 
 // ---------- connection state ----------
 function placeholderHtml() {
-  if (conn === "paused") return `<div class="card empty-state">${icon("pause", "")}<h2>Paused on this account</h2><p>${esc(connMsg || "Another account on this laptop is using Study Guard right now.")}</p><span class="wait"><i class="spin" aria-hidden="true"></i>This page comes back by itself.</span></div>`;
+  if (conn === "paused") return `<div class="card empty-state">${icon("pause", "")}<h2>Paused on this account</h2><p>Another account on this laptop is using Study Guard right now. To use it here, sign out of that Windows account, or switch to it.</p><span class="wait"><i class="spin" aria-hidden="true"></i>This page comes back by itself.</span></div>`;
   if (fails >= 10) return `<div class="card empty-state">${icon("shield", "")}<h2>Still starting</h2><p>Study Guard hasn't answered yet. If this lasts more than a few minutes, open Study Guard from the Start menu, or restart the laptop.</p><span class="wait"><i class="spin" aria-hidden="true"></i>Trying again</span></div>`;
   return `<div class="card empty-state">${icon("shield", "")}<h2>Starting</h2><p>Study Guard is getting ready. This page connects by itself in a few seconds.</p><span class="wait"><i class="spin" aria-hidden="true"></i>Connecting</span></div>`;
 }
