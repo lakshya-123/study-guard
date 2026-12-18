@@ -90,7 +90,7 @@ func (e *Engine) notices(now time.Time, o Obs, fgIsChrome bool) []Note {
 			every("remind", remindEvery, "You're past your off-task limit", fmt.Sprintf("%s off-task today. Time to get back to study.", fmtMin(used)))
 		}
 	}
-	if fgIsChrome && e.browserStale(o) && !e.extGrace {
+	if fgIsChrome && e.browserStale(o) && !e.extGrace && !e.fgOurs {
 		if e.everBrowser {
 			every("ext", 10*time.Minute, "Chrome extension not connected", "Chrome time counts as off-task until the Study Guard extension is back on. Open Study Guard's Help to repair it.")
 		} else {
@@ -115,13 +115,44 @@ func (e *Engine) notices(now time.Time, o Obs, fgIsChrome bool) []Note {
 	return out
 }
 
-func fmtMin(ms int64) string {
-	m := ms / 60000
+// FloorMin is the one rounding rule for every number shown: whole minutes, rounded down (never overstate
+// study), never below 0.
+func FloorMin(ms int64) int {
+	if ms <= 0 {
+		return 0
+	}
+	return int(ms / 60000)
+}
+
+// LeftMin is what is left of a limit in minutes: the limit minus the used minutes as shown, never below 0.
+func LeftMin(limitMin int, usedMs int64) int {
+	if l := limitMin - FloorMin(usedMs); l > 0 {
+		return l
+	}
+	return 0
+}
+
+// FmtMin writes milliseconds the one way the screens do: "45 min", "4h 59m", "0 min" (floored).
+func FmtMin(ms int64) string {
+	m := FloorMin(ms)
 	if m < 60 {
 		return fmt.Sprintf("%d min", m)
 	}
 	return fmt.Sprintf("%dh %02dm", m/60, m%60)
 }
+
+// FmtDur writes a duration for the record: FmtMin, or "less than a minute" for a short one.
+func FmtDur(d time.Duration) string {
+	if d < 0 {
+		d = -d
+	}
+	if d < time.Minute {
+		return "less than a minute"
+	}
+	return FmtMin(d.Milliseconds())
+}
+
+func fmtMin(ms int64) string { return FmtMin(ms) }
 
 func clockStr(min int) string {
 	h, m := min/60, min%60
@@ -171,7 +202,7 @@ type Pace struct {
 
 func (e *Engine) pace(now time.Time) Pace {
 	s := e.set()
-	study := e.S.Day.Ms[BStudy] / 60000
+	study := int64(FloorMin(e.S.Day.Ms[BStudy]))
 	start := DayStart(e.S.Day.Day, s.DayStartHour, e.zone())
 	first := start
 	for _, sg := range e.S.Day.Segments {

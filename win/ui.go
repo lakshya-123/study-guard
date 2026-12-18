@@ -100,13 +100,10 @@ type UI struct {
 	ready          chan struct{}
 	wins           map[uintptr]*overlay
 	byName         map[string]*overlay
-	scale          float64 // screen DPI / 96
-	fontBig        uintptr // full-screen title
-	fontMid        uintptr // full-screen body
-	fontSmall      uintptr // buttons and edit box
-	fontTitle      uintptr // window title
-	fontBody       uintptr // window body
-	fontBold       uintptr // the line to type
+	mdc            uintptr             // a memory DC for measuring text
+	fonts          map[fontKey]uintptr // font roles by DPI, made when first used
+	cells          map[fontKey]int32   // widest digit of a font
+	brushes        map[Color]uintptr
 	queryEnd       func()
 	endSession     func()
 }
@@ -118,14 +115,6 @@ func (u *UI) OnEndSession(query, end func()) {
 	u.mu.Lock()
 	u.queryEnd, u.endSession = query, end
 	u.mu.Unlock()
-}
-
-// px scales a size in 96-DPI pixels to the screen.
-func (u *UI) px(n int32) int32 {
-	if u.scale <= 0 {
-		return n
-	}
-	return int32(float64(n)*u.scale + 0.5)
 }
 
 var (
@@ -143,7 +132,8 @@ var (
 
 // StartUI starts the window thread and waits until it is ready.
 func StartUI(iconFiles map[string][]byte, onMenu func(int), onPower func(bool), onButton func(string, int, string)) *UI {
-	u := &UI{OnMenu: onMenu, OnPower: onPower, OnButton: onButton, icons: map[string]uintptr{}, ready: make(chan struct{}), wins: map[uintptr]*overlay{}, byName: map[string]*overlay{}}
+	u := &UI{OnMenu: onMenu, OnPower: onPower, OnButton: onButton, icons: map[string]uintptr{}, ready: make(chan struct{}), wins: map[uintptr]*overlay{}, byName: map[string]*overlay{},
+		fonts: map[fontKey]uintptr{}, cells: map[fontKey]int32{}, brushes: map[Color]uintptr{}}
 	theUI = u
 	go u.run(iconFiles)
 	select {
@@ -166,8 +156,13 @@ func (u *UI) Do(f func()) {
 
 func (u *UI) run(iconFiles map[string][]byte) {
 	runtime.LockOSThread()
-	call(pSetProcessDPIAware)
-	u.scale = float64(systemDPI()) / 96
+	// Per-monitor DPI (v2) where Windows has it, so each window is sharp at its own monitor's scale;
+	// else the system DPI.
+	if call(pSetProcessDpiAwarenessCtx, ^uintptr(3) /*PER_MONITOR_AWARE_V2 = -4*/) == 0 &&
+		call(pSetProcessDpiAwarenessCtx, ^uintptr(2) /*PER_MONITOR_AWARE = -3*/) == 0 {
+		call(pSetProcessDPIAware)
+	}
+	u.mdc = call(pCreateCompatDC, 0)
 	u.inst = call(pGetModuleHandleW, 0)
 	if b, ok := iconFiles["app"]; ok {
 		u.appIcon = iconFromICO(b, 32)
@@ -186,15 +181,9 @@ func (u *UI) run(iconFiles map[string][]byte) {
 	wc := wndClassEx{WndProc: wndProc, Instance: u.inst, ClassName: cls, Cursor: call(pLoadCursorW, 0, 32512), Icon: u.appIcon, IconSm: u.appIcon}
 	wc.Size = uint32(unsafe.Sizeof(wc))
 	call(pRegisterClassExW, uintptr(unsafe.Pointer(&wc)))
-	oc := wndClassEx{WndProc: wndProc, Instance: u.inst, ClassName: u16("StudyGuardOverlay"), Cursor: call(pLoadCursorW, 0, 32512), Icon: u.appIcon, IconSm: u.appIcon, Background: call(pCreateSolidBrush, rgb(13, 15, 17))}
+	oc := wndClassEx{WndProc: wndProc, Instance: u.inst, ClassName: u16("StudyGuardOverlay"), Cursor: call(pLoadCursorW, 0, 32512), Icon: u.appIcon, IconSm: u.appIcon, Background: call(pCreateSolidBrush, colorref(ColBg))}
 	oc.Size = uint32(unsafe.Sizeof(oc))
 	call(pRegisterClassExW, uintptr(unsafe.Pointer(&oc)))
-	u.fontBig = mkFont(u.px(44), 700)
-	u.fontMid = mkFont(u.px(22), 400)
-	u.fontSmall = mkFont(u.px(18), 600)
-	u.fontTitle = mkFont(u.px(24), 700)
-	u.fontBody = mkFont(u.px(18), 400)
-	u.fontBold = mkFont(u.px(19), 700)
 
 	h := call(pCreateWindowExW, 0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(u16("Study Guard"))), wsOverlapped, 0, 0, 0, 0, 0, 0, u.inst, 0)
 	u.mu.Lock()
@@ -213,13 +202,14 @@ func (u *UI) run(iconFiles map[string][]byte) {
 			return
 		}
 		if o := u.wins[ancestor(m.Hwnd)]; o != nil {
-			// Enter acts only inside a text box (where it presses the first button). Anywhere else in our
-			// windows it does nothing, so a stray Enter can never answer "Yes, I was studying".
-			if m.Message == wmKeyDown && m.WParam == vkReturn {
-				if o.edit != 0 && m.Hwnd == o.edit && len(o.buttons) > 0 && call(pIsWindowVisible, o.buttons[0]) != 0 {
-					u.pressed(o, 0)
-				}
+			// Enter acts in the text box (it presses the first button) or on a button the person moved to with
+			// Tab; nowhere else, so a stray Enter can never answer "Yes, I was studying". Esc presses only the
+			// window's safe choice, if it has one.
+			if m.Message == wmKeyDown && u.key(o, &m) {
 				continue
+			}
+			if m.Message == wmMouseMove || m.Message == wmMouseLeave || m.Message == wmLButtonDown {
+				u.mouse(o, &m)
 			}
 			// Tab and Shift+Tab move between the buttons and the text box; Space presses the focused button.
 			if call(pIsDialogMessageW, o.hwnd, uintptr(unsafe.Pointer(&m))) != 0 {
@@ -249,8 +239,9 @@ func systemDPI() int {
 	return 96
 }
 
-func mkFont(px int32, weight int) uintptr {
-	return call(pCreateFontW, uintptr(uint32(-px)), 0, 0, 0, uintptr(weight), 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(u16("Segoe UI"))))
+// mkFont makes a font px pixels high (character height) with ClearType.
+func mkFont(px int32, weight int, face string) uintptr {
+	return call(pCreateFontW, uintptr(uint32(-px)), 0, 0, 0, uintptr(weight), 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(u16(face))))
 }
 
 func (u *UI) proc(h uintptr, m uint32, wp, lp uintptr) (uintptr, bool) {

@@ -266,15 +266,15 @@ func (c Classifier) ClassifyURL(raw, title string) Verdict {
 	scheme, host, p := splitURL(raw)
 	switch {
 	case raw == "" || raw == "about:blank" || scheme == "about":
-		return Verdict{Cat: CatEssential, Label: "Empty tab"}
+		return Verdict{Cat: CatEssential, Label: "Empty tab", Why: "Essential: an empty tab"}
 	case scheme == "chrome" || scheme == "edge":
 		if chromePages[host] {
-			return Verdict{Cat: CatEssential, Label: "Chrome page"}
+			return Verdict{Cat: CatEssential, Label: "Chrome page", Why: "Essential: Chrome's own page"}
 		}
 		return Verdict{Cat: CatOffTask, Label: "Chrome page: " + host, Why: "not on your study list"}
 	case scheme == "chrome-extension":
 		if host == ExtensionID {
-			return Verdict{Cat: CatEssential, Label: "Study Guard"}
+			return Verdict{Cat: CatEssential, Label: "Study Guard", Why: WhyOurs}
 		}
 		return Verdict{Cat: CatOffTask, Label: "Extension page", Why: "not on your study list"}
 	case scheme == "devtools" || scheme == "view-source":
@@ -283,10 +283,10 @@ func (c Classifier) ClassifyURL(raw, title string) Verdict {
 		return c.classifyFile(p, title)
 	}
 	if u, err := url.Parse(raw); err == nil && c.isOurUI(host, p, u.Port()) {
-		return Verdict{Cat: CatEssential, Label: "Study Guard"}
+		return Verdict{Cat: CatEssential, Label: "Study Guard", Why: WhyOurs}
 	}
 	if host == "www.google.com" && strings.HasPrefix(p, "/_/chrome/newtab") {
-		return Verdict{Cat: CatEssential, Label: "New tab"}
+		return Verdict{Cat: CatEssential, Label: "New tab", Why: "Essential: Chrome's new tab page"}
 	}
 	var best *Rule
 	bestScore := 0
@@ -310,10 +310,31 @@ func (c Classifier) ClassifyURL(raw, title string) Verdict {
 			v.Subject = c.GuessSubject(title + " " + host + p)
 		}
 	}
-	if best.Cat == CatOffTask {
-		v.Why = "on your list as off-task"
-	}
+	v.Why = ruleWhy(*best)
 	return v
+}
+
+// WhyOurs is the reason shown for Study Guard's own windows and pages.
+const WhyOurs = "Study Guard's own window"
+
+// ruleWhy says which rule on the study list decided: "matches claude.ai/artifact/*", "Essential: Calculator".
+func ruleWhy(r Rule) string {
+	switch r.Cat {
+	case CatOffTask:
+		return "on your list as off-task"
+	case CatEssential:
+		if r.Kind == KindApp {
+			if n := strings.TrimSpace(r.Note); n != "" {
+				return "Essential: " + n
+			}
+			return "Essential: on your list"
+		}
+		return "Essential: matches " + r.Pattern
+	}
+	if r.Kind == KindApp {
+		return "on your study list: " + r.Pattern
+	}
+	return "matches " + r.Pattern
 }
 
 func (c Classifier) classifyFile(p, title string) Verdict {
@@ -322,11 +343,11 @@ func (c Classifier) classifyFile(p, title string) Verdict {
 	for _, f := range c.S.StudyFolders {
 		nf := normPath(f)
 		if nf != "" && (strings.HasPrefix(np, strings.TrimSuffix(nf, "/")+"/")) {
-			return Verdict{Cat: CatStudy, Label: name, Subject: c.GuessSubject(name + " " + title), RuleID: "folder", Kind: ItemFile, Name: name}
+			return Verdict{Cat: CatStudy, Label: name, Subject: c.GuessSubject(name + " " + title), RuleID: "folder", Kind: ItemFile, Name: name, Why: "in a study folder"}
 		}
 	}
 	if c.S.AnyPdfStudy && strings.HasSuffix(np, ".pdf") {
-		return Verdict{Cat: CatStudy, Label: name, Subject: c.GuessSubject(name + " " + title), RuleID: "anypdf", Kind: ItemFile, Name: name}
+		return Verdict{Cat: CatStudy, Label: name, Subject: c.GuessSubject(name + " " + title), RuleID: "anypdf", Kind: ItemFile, Name: name, Why: "any PDF counts as study"}
 	}
 	return Verdict{Cat: CatOffTask, Label: name, Why: "file is not in a study folder", Kind: ItemFile, Name: name}
 }
@@ -355,7 +376,11 @@ func (c Classifier) ClassifyAppAt(exe, exePath, title string) Verdict {
 		return Verdict{Cat: "", Label: "Unknown program"}
 	}
 	if isBuiltinEssential(e) && systemPathOK(exePath) {
-		return Verdict{Cat: CatEssential, Label: appLabel(e), Kind: ItemApp, Name: e}
+		why := "Essential: part of Windows"
+		if isOurs(e) {
+			why = WhyOurs
+		}
+		return Verdict{Cat: CatEssential, Label: appLabel(e), Kind: ItemApp, Name: e, Why: why}
 	}
 	tl := strings.ToLower(title)
 	for _, pa := range c.S.PdfApps {
@@ -364,11 +389,11 @@ func (c Classifier) ClassifyAppAt(exe, exePath, title string) Verdict {
 		}
 		for f := range c.StudyFiles {
 			if len(f) >= 5 && strings.Contains(tl, f) {
-				return Verdict{Cat: CatStudy, Label: f, Subject: c.GuessSubject(f + " " + title), RuleID: "folder", Kind: ItemFile, Name: f}
+				return Verdict{Cat: CatStudy, Label: f, Subject: c.GuessSubject(f + " " + title), RuleID: "folder", Kind: ItemFile, Name: f, Why: "a file from a study folder"}
 			}
 		}
 		if c.S.AnyPdfStudy && strings.Contains(tl, ".pdf") {
-			return Verdict{Cat: CatStudy, Label: title, Subject: c.GuessSubject(title), RuleID: "anypdf", Kind: ItemApp, Name: e}
+			return Verdict{Cat: CatStudy, Label: title, Subject: c.GuessSubject(title), RuleID: "anypdf", Kind: ItemApp, Name: e, Why: "any PDF counts as study"}
 		}
 	}
 	for i := range c.S.Rules {
@@ -383,9 +408,7 @@ func (c Classifier) ClassifyAppAt(exe, exePath, title string) Verdict {
 				v.Subject = c.GuessSubject(title)
 			}
 		}
-		if r.Cat == CatOffTask {
-			v.Why = "on your list as off-task"
-		}
+		v.Why = ruleWhy(r)
 		return v
 	}
 	if isBuiltinEssential(e) {

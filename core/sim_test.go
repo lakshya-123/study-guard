@@ -27,7 +27,8 @@ func TestRandomDays(t *testing.T) {
 		{"https://ncert.nic.in/textbook.php", "NCERT"},
 	}
 	apps := []Window{{Exe: "vlc.exe", Title: "movie"}, {Exe: "calculatorapp.exe", Title: "Calculator"}, {Exe: "explorer.exe", Title: "Files"},
-		{Exe: "acrord32.exe", Title: "reasoning.pdf - Adobe"}, {Exe: "", Title: ""}, {Exe: "studyguard.exe", Title: "Study Guard"}, {Exe: "notepad.exe", Title: "x"}}
+		{Exe: "acrord32.exe", Title: "reasoning.pdf - Adobe"}, {Exe: "", Title: ""}, {Exe: "studyguard.exe", Title: "Study Guard"}, {Exe: "notepad.exe", Title: "x"},
+		{Exe: "chrome.exe", Title: "Study Guard"}} // Study Guard's own --app window
 	totalTicks := 0
 	for seed := 1; seed <= seeds; seed++ {
 		r := rand.New(rand.NewSource(int64(seed)))
@@ -121,6 +122,7 @@ func TestRandomDays(t *testing.T) {
 					gapMax += st.Milliseconds()
 				}
 			case 13:
+				s.e.AppOpened(s.mono)
 				s.e.Snap(s.mono)
 				s.e.Week(7)
 			}
@@ -170,6 +172,8 @@ func TestRandomDays(t *testing.T) {
 					t.Fatalf("seed %d: negative bucket %s", seed, b)
 				}
 			}
+			// The record (with the last hour) adds up exactly to the summary at any moment.
+			checkRecordMatches(t, s.e, "seed "+strconv.Itoa(seed))
 		}
 		// Balance: everything counted on every day equals what we fed.
 		var counted, untracked int64

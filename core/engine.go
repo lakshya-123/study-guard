@@ -111,6 +111,9 @@ type TabDecision struct {
 	Cat     Category `json:"cat"`
 	Subject string   `json:"subject,omitempty"`
 	Reason  string   `json:"reason,omitempty"`
+	// CanMarkStudy: offer "This is study" for this tab's site (false for off-task-list sites, study, and
+	// pages that aren't web sites).
+	CanMarkStudy bool `json:"canMarkStudy"`
 }
 
 // Archive keeps finished days.
@@ -235,6 +238,12 @@ type Engine struct {
 
 	fixedZone *time.Location
 	fixedOff  int
+
+	// Study Guard's own Chrome window (ours.go)
+	appOpened   bool
+	appOpenedAt time.Duration
+	ourWins     map[uint64]bool
+	fgOurs      bool // the window in front this tick is Study Guard's own
 }
 
 // NewEngine wraps a loaded state. An older saved state is migrated here, once.
@@ -401,16 +410,17 @@ func (e *Engine) Tick(o Obs) Action {
 	return a
 }
 
+// roundDur writes a clock change for the record: "6 min back", "2h 00m forward".
 func roundDur(d time.Duration) string {
 	if d < 0 {
-		return "-" + (-d).Round(time.Second).String()
+		return FmtDur(-d) + " back"
 	}
-	return d.Round(time.Second).String()
+	return FmtDur(d) + " forward"
 }
 
 func (e *Engine) event(f string, args ...any) {
 	msg := fmt.Sprintf(f, args...)
-	ts := e.trusted.In(e.zone()).Format("15:04")
+	ts := clockAt(e.trusted, e.zone())
 	ev := ts + " " + msg
 	if len(e.S.Day.Events) < 500 {
 		e.S.Day.Events = append(e.S.Day.Events, ev)
@@ -452,7 +462,8 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 	a := Action{Day: d.Day}
 	ms := delta.Milliseconds()
 	media, selfStudy, studyVideo := false, false, false
-	ours := isOursAt(o.Fg.Exe, o.Fg.Path)
+	e.fgOurs = e.ourChromeWindow(o)
+	ours := isOursAt(o.Fg.Exe, o.Fg.Path) || e.fgOurs
 	e.extGrace = false
 	chromeNow := !o.Locked && strings.EqualFold(o.Fg.Exe, ChromeExe)
 	if chromeNow && !e.lastFgChrome {
@@ -481,15 +492,15 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 		off := e.S.Offline
 		switch {
 		case off.Paused:
-			b, v = BAway, Verdict{Label: "Offline study paused"}
+			b, v = BAway, Verdict{Label: "Offline study paused", Why: "you paused offline study, or used the laptop while it ran"}
 			a.Overlay = "offline"
 		case !off.NextCheck.IsZero() && now.After(off.NextCheck.Add(OfflineGrace)):
 			e.S.Offline = Offline{}
 			e.event("offline study stopped: no answer to the check")
 			a.Notes = append(a.Notes, Note{Key: "offline-stop", Title: "Offline study stopped", Text: "There was no answer to the check, so the timer stopped."})
-			b, v = BAway, Verdict{Label: "Away"}
-		case !off.NextCheck.IsZero() && now.After(off.NextCheck):
-			b, v = BAway, Verdict{Label: "Offline study: waiting for your check"}
+			b, v = BAway, Verdict{Label: "Away", Why: "the offline check wasn't answered"}
+		case e.offlineCheckWaiting(now):
+			b, v = BAway, Verdict{Label: "Offline study: waiting for your check", Why: "waiting for your answer to the offline check"}
 			a.Overlay = "offline-check"
 			if !off.CheckShown {
 				e.S.Offline.CheckShown = true
@@ -497,7 +508,7 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 					Text: fmt.Sprintf("Answer in Study Guard by %s, or the offline timer stops.", clockAt(off.NextCheck.Add(OfflineGrace), e.zone()))})
 			}
 		default:
-			b, v = BStudy, Verdict{Cat: CatStudy, Label: "Offline study", Subject: off.Subject}
+			b, v = BStudy, Verdict{Cat: CatStudy, Label: "Offline study", Subject: off.Subject, Why: "offline study you started (your report)"}
 			selfStudy = true
 			a.Overlay = "offline"
 		}
@@ -517,7 +528,7 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 					Text: fmt.Sprintf("Sound from %s counts as off-task, even with study in front. Pause it to keep your off-task minutes.", strings.TrimPrefix(mv.Label, "Playing: "))})
 			}
 		case o.IdleFor >= time.Duration(s.IdleMin)*time.Minute && !studyMedia:
-			b, v = BAway, Verdict{Label: "Away"}
+			b, v = BAway, Verdict{Label: "Away", Why: e.awayWhy()}
 		default:
 			v = fgV
 			switch fgV.Cat {
@@ -573,6 +584,9 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 		e.prompt = nil
 	}
 
+	if selfStudy && ms > 0 {
+		e.S.Offline.CountedMs += ms
+	}
 	if b != BOff && ms > 0 {
 		r := rec{Start: now.Add(-delta), End: now, Ms: ms, Bucket: b, Label: v.Label, Subject: v.Subject, Rule: v.RuleID, Why: v.Why,
 			Media: media, StudyMedia: studyVideo, Self: selfStudy}
@@ -645,6 +659,13 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 	return a
 }
 
+// offlineCheckWaiting: the offline timer's "still studying?" check is due and not answered yet (and the
+// timer isn't paused, which holds the check).
+func (e *Engine) offlineCheckWaiting(now time.Time) bool {
+	off := e.S.Offline
+	return off.Active && !off.Paused && !off.NextCheck.IsZero() && now.After(off.NextCheck) && !now.After(off.NextCheck.Add(OfflineGrace))
+}
+
 func labelOr(a, b string) string {
 	if a != "" {
 		return a
@@ -696,6 +717,10 @@ func (e *Engine) focusedTab() *Tab {
 // classifyFg sorts the window in front.
 func (e *Engine) classifyFg(o Obs, now time.Time) (Verdict, bool) {
 	exe := strings.ToLower(o.Fg.Exe)
+	if exe == ChromeExe && e.fgOurs {
+		e.unknownOn, e.mismatchOn = false, false
+		return Verdict{Cat: CatEssential, Label: "Study Guard", Why: WhyOurs}, true
+	}
 	if exe == ChromeExe {
 		e.unknownOn = false
 		if e.browserStale(o) {
@@ -709,7 +734,7 @@ func (e *Engine) classifyFg(o Obs, now time.Time) (Verdict, bool) {
 			}
 			if o.Mono-from < ChromeGrace && (!e.staleCharged || o.Mono-e.staleChargedAt >= chromeGraceAgain) {
 				e.extGrace = true
-				return Verdict{Cat: CatEssential, Label: "Chrome", Why: "waiting for the Study Guard extension"}, true
+				return Verdict{Cat: CatEssential, Label: "Chrome", Why: "waiting for the Study Guard extension (a few seconds)"}, true
 			}
 			e.staleCharged, e.staleChargedAt = true, o.Mono
 			return Verdict{Cat: CatOffTask, Label: "Chrome", Why: "the Study Guard extension is not connected"}, true
@@ -724,7 +749,7 @@ func (e *Engine) classifyFg(o Obs, now time.Time) (Verdict, bool) {
 				return Verdict{Cat: CatOffTask, Label: "Chrome", Why: "a Chrome window the extension can't see (Incognito or another profile)"}, true
 			}
 			if t == nil {
-				return Verdict{Cat: CatEssential, Label: "Chrome"}, true
+				return Verdict{Cat: CatEssential, Label: "Chrome", Why: "checking which Chrome tab is in front (a few seconds)"}, true
 			}
 		} else {
 			e.mismatchOn = false
@@ -738,7 +763,7 @@ func (e *Engine) classifyFg(o Obs, now time.Time) (Verdict, bool) {
 			e.unknownOn, e.unknownSince = true, o.Mono
 		}
 		if o.Mono-e.unknownSince < unknownGrace {
-			return Verdict{Cat: CatEssential, Label: "Unknown program"}, false
+			return Verdict{Cat: CatEssential, Label: "Unknown program", Why: "Windows didn't say which program this is (the first 2 min aren't charged)"}, false
 		}
 		return Verdict{Cat: CatOffTask, Label: "Unknown program", Why: "Windows didn't say which program this is"}, false
 	}
@@ -846,6 +871,9 @@ func (e *Engine) Browser(rep BrowserReport, mono time.Duration) []TabDecision {
 	for _, t := range rep.Tabs {
 		v := e.cls.ClassifyURL(t.URL, t.Title)
 		d := TabDecision{ID: t.ID, Do: "ok", Cat: v.Cat, Subject: v.Subject}
+		if v.Kind == ItemSite && v.Name != "" && !t.Incognito {
+			d.CanMarkStudy = e.canMarkStudy(v.Name)
+		}
 		off := v.Cat == CatOffTask || e.overCap(v) || t.Incognito
 		if off {
 			d.Cat = CatOffTask
@@ -860,24 +888,16 @@ func (e *Engine) Browser(rep BrowserReport, mono time.Duration) []TabDecision {
 			case e.watchOnly():
 				d.Do, d.Text = "strip", fmt.Sprintf("Off-task (watch-only today). %s used of %d min", fmtMin(e.S.Day.OffUsedMs()), e.effLimitMin())
 			case e.passActive(now):
-				d.Do, d.Text = "strip", fmt.Sprintf("Pass: %s left", fmtDurShort(e.S.PassUntil.Sub(now)))
+				d.Do, d.Text = "strip", fmt.Sprintf("Pass: %s left, ends %s", FmtMin(e.S.PassUntil.Sub(now).Milliseconds()), clockAt(e.S.PassUntil, e.zone()))
 			case s.Mode == ModeRemind && left <= 0:
 				d.Do, d.Text = "strip", fmt.Sprintf("Past your off-task limit: %s used", fmtMin(e.S.Day.OffUsedMs()))
 			default:
-				if left < 0 {
-					left = 0
-				}
-				d.Do, d.Text = "strip", fmt.Sprintf("Off-task: %s left today", fmtMin(left))
+				d.Do, d.Text = "strip", fmt.Sprintf("Off-task: %s left today", FmtMin(int64(LeftMin(e.effLimitMin(), e.S.Day.OffUsedMs()))*60000))
 			}
 		}
 		out = append(out, d)
 	}
 	return out
-}
-
-func fmtDurShort(d time.Duration) string {
-	d = d.Round(time.Second)
-	return fmt.Sprintf("%d:%02d", int(d.Minutes()), int(d.Seconds())%60)
 }
 
 func blockText(why string) string {

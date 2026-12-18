@@ -30,6 +30,7 @@ function makeWorld(setup) {
       create: async (props) => { w.created.push(props); return { id: 99 }; },
       remove: async (id) => { w.removed.push(id); },
       sendMessage: (id, m) => { w.msgs.push({ id, m }); return Promise.resolve(); },
+      query: async () => { for (const win of w.wins) for (const t of win.tabs || []) if (t.active && win.focused) return [JSON.parse(JSON.stringify(t))]; return []; },
     },
     windows: { getAll: async () => JSON.parse(JSON.stringify(w.wins)), onFocusChanged: ev("focus") },
   };
@@ -75,13 +76,16 @@ const plain = (x) => JSON.parse(JSON.stringify(x)); // objects from the script's
 // fakeEl: just enough of a DOM element for content.js and block.js.
 function fakeEl(tag, id) {
   const el = {
-    tagName: String(tag || "div").toUpperCase(), id, textContent: "", href: "", style: { cssText: "", display: "" }, disabled: false,
-    type: "", children: [], listeners: {}, isConnected: false, onclick: null,
+    tagName: String(tag || "div").toUpperCase(), id, textContent: "", href: "", disabled: false, hidden: false, className: "", title: "",
+    style: { cssText: "", display: "", props: {}, setProperty(k, v, pr) { this.props[k] = v + (pr ? " !" + pr : ""); } },
+    type: "", children: [], listeners: {}, isConnected: false, onclick: null, attrs: {},
+    setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return this.attrs[k]; },
     append(...c) { for (const x of c) this.children.push(x); },
     appendChild(c) { this.children.push(c); c.isConnected = true; return c; },
     attachShadow() { this.shadow = fakeEl("shadow-root"); return this.shadow; },
     addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
     remove() { this.isConnected = false; },
+    fire(t, e) { (this.listeners[t] || []).forEach((f) => f(e || {})); },
     click(trusted) {
       const e = { isTrusted: trusted !== false, type: "click" };
       (this.listeners.click || []).forEach((f) => f(e));
@@ -113,12 +117,15 @@ function contentPage(setup) {
     visibilityState: "visible", pictureInPictureElement: null, documentElement: root, listeners: {},
     querySelectorAll: (sel) => (sel === "video" ? p.videos : []),
     createElement: (t) => fakeEl(t),
+    createElementNS: (ns, t) => fakeEl(t),
     addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
   };
   p.root = root;
   const ctx = {
-    document: p.document, String, Date,
-    setInterval: (f) => { p.intervals.push(f); return 1; }, setTimeout: (f) => { p.timers.push(f); return 1; }, clearTimeout: () => {},
+    document: p.document, String, Date, Math,
+    setInterval: (f) => { p.intervals.push(f); return p.intervals.length; }, clearInterval: () => {},
+    setTimeout: (f) => { p.timers.push(f); return 1; }, clearTimeout: () => {},
+    location: { hostname: "www.youtube.com", port: "" },
     chrome: { runtime: { lastError: undefined, onMessage: { addListener: (f) => p.listeners.push(f) },
       sendMessage: (m, cb) => { p.sent.push(m); if (cb) cb(p.answer(m)); } } },
   };
@@ -128,8 +135,11 @@ function contentPage(setup) {
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(EXT, "content.js"), "utf8"), ctx);
   p.ctx = ctx;
-  p.strip = (text) => p.listeners.forEach((f) => f({ type: "strip", text }));
-  p.bar = () => { const host = root.children[root.children.length - 1]; return host && host.isConnected ? host.shadow.children[0] : null; };
+  p.strip = (text, pill) => p.listeners.forEach((f) => f({ type: "strip", text, pill }));
+  p.host = () => { const host = root.children[root.children.length - 1]; return host && host.isConnected ? host : null; };
+  // the pill element inside the closed shadow root (after its style element, when there is one)
+  p.bar = () => { const h = p.host(); return h ? h.shadow.children.find((c) => c.className && /\bpill\b/.test(c.className)) : null; };
+  p.parts = () => { const b = p.bar(); if (!b) return null; const [chip, acts, note] = b.children; return { chip, text: chip.children[1], acts, study: acts.children[0], not: acts.children[1], note }; };
   return p;
 }
 
@@ -180,16 +190,18 @@ async function test(name, fn) {
     assert.strictEqual(rep.tabs.find((t) => t.id === 3).audible, true);
   });
 
-  await test("shows and hides the strip", async () => {
+  await test("shows and hides the pill, with the numbers worked out the app's way", async () => {
     const w = makeWorld();
-    w.answer = (t) => ({ id: t.id, do: "strip", text: "Off-task: 12 min left today" });
+    w.answer = (t) => ({ id: t.id, do: "strip", text: "Off-task: 12 min left today", reason: "not on your study list" });
     await sleep(50);
-    assert.ok(w.msgs.some((m) => m.id === 11 && m.m.text === "Off-task: 12 min left today"));
+    const m = w.msgs.find((m) => m.id === 11);
+    assert.ok(m && m.m.text === "Off-task: 12 min left today", "the program's words travel along");
+    assert.ok(m.m.pill, "a pill is sent");
     w.answer = (t) => ({ id: t.id, do: "ok" });
     w.msgs.length = 0;
     w.fire("message", { type: "tick" }, {});
     await sleep(50);
-    assert.ok(w.msgs.some((m) => m.id === 11 && m.m.text === ""));
+    assert.ok(w.msgs.some((m) => m.id === 11 && m.m.text === "" && m.m.pill === null));
   });
 
   await test("keeps trying when the program is down, and status says so", async () => {
@@ -197,13 +209,12 @@ async function test(name, fn) {
     w.alive = { 47615: false, 47616: false, 47617: false };
     await sleep(50);
     assert.strictEqual(w.updates.length, 0);
-    let st;
-    w.fire("message", { type: "status" }, {}, (s) => (st = s));
+    let st = await ask(w, { type: "status" });
     assert.strictEqual(st.ok, false);
     w.alive[47617] = true;
     w.fire("message", { type: "tick" }, {});
     await sleep(50);
-    w.fire("message", { type: "status" }, {}, (s) => (st = s));
+    st = await ask(w, { type: "status" });
     assert.strictEqual(st.ok, true);
     assert.strictEqual(st.port, 47617);
   });
@@ -549,40 +560,385 @@ async function test(name, fn) {
     assert.strictEqual(w.calls.filter((c) => c.path === "/api/mark").length, 0);
   });
 
-  await test("strip has This is study / Not study; a click marks and shows the answer", async () => {
+  const PILL = { kind: "left", level: "neutral", text: "18 min left", short: "18m", label: "18 min of off-task time left today.", canStudy: true };
+
+  await test("pill has Study / Not study; a click marks and shows the answer", async () => {
     const p = contentPage();
     p.answer = (m) => (m.type === "mark" ? { ok: false, text: "This site is covered by an off-task rule." } : undefined);
-    p.strip("Off-task: 12 min left today");
-    const bar = p.bar();
-    assert.ok(bar, "strip shown");
-    const [text, study, not, note] = bar.children;
-    assert.strictEqual(text.textContent, "STUDY GUARD · Off-task: 12 min left today");
-    assert.deepStrictEqual([study.textContent, not.textContent], ["This is study", "Not study"]);
-    assert.ok(/pointer-events:auto/.test(study.style.cssText), "buttons take clicks");
-    assert.ok(/#c81e14/.test(bar.style.cssText), "darker red for contrast");
+    p.strip("Off-task: 18 min left today", PILL);
+    const x = p.parts();
+    assert.ok(x, "pill shown");
+    assert.strictEqual(x.text.textContent, "18 min left", "opens with the full words");
+    assert.deepStrictEqual([x.study.textContent, x.not.textContent], ["Study", "Not study"]);
+    assert.strictEqual(x.acts.hidden, false);
     assert.ok(!p.sent.some((m) => m.type === "mark"), "nothing marked on its own");
-    study.click(false);
+    x.study.click(false);
     assert.ok(!p.sent.some((m) => m.type === "mark"), "a page script's click is ignored");
-    study.click();
+    x.study.click();
     assert.deepStrictEqual(plain(p.sent.filter((m) => m.type === "mark")), [{ type: "mark", study: true }]);
-    assert.strictEqual(note.textContent, "This site is covered by an off-task rule.");
-    not.click();
+    assert.strictEqual(x.note.textContent, "This site is covered by an off-task rule.");
+    assert.strictEqual(x.note.hidden, false);
+    x.not.click();
     assert.strictEqual(p.sent.filter((m) => m.type === "mark")[1].study, false);
-    // the answer stays readable when the strip is no longer needed, then goes
-    p.strip("");
+    // the answer stays readable when the pill is no longer needed, then goes
+    p.strip("", null);
     assert.ok(p.bar(), "answer still on screen");
-    assert.strictEqual(study.style.display, "none");
+    assert.strictEqual(x.study.hidden, true);
+    const realNow = Date.now;
+    p.ctx.Date.now = () => realNow() + 9000;
     p.timers.forEach((f) => f());
-    assert.strictEqual(p.bar(), null, "strip gone after the answer");
+    p.ctx.Date.now = realNow;
+    assert.strictEqual(p.bar(), null, "pill gone after the answer");
   });
 
-  await test("strip says plainly when the program doesn't answer a click", async () => {
+  await test("pill says plainly when the program doesn't answer a click", async () => {
     const p = contentPage();
     p.answer = () => undefined;
-    p.strip("Off-task: 2 min left today");
-    const [, study, , note] = p.bar().children;
-    study.click();
-    assert.ok(/isn't answering on this laptop/.test(note.textContent), note.textContent);
+    p.strip("Off-task: 2 min left today", Object.assign({}, PILL, { level: "amber", text: "2 min left", short: "2m" }));
+    const x = p.parts();
+    x.study.click();
+    assert.ok(/isn't answering on this laptop/.test(x.note.textContent), x.note.textContent);
+  });
+
+  await test("pill never breaks the page: closed shadow root, no room taken, clicks only on the pill, top z-index", async () => {
+    const p = contentPage();
+    p.strip("x", PILL);
+    const h = p.host();
+    assert.strictEqual(h.tagName, "STUDY-GUARD-PILL", "its own element name: page rules for div don't reach it");
+    assert.ok(h.shadow, "shadow root");
+    assert.strictEqual(h.style.props.position, "fixed !important");
+    assert.strictEqual(h.style.props["z-index"], "2147483647 !important");
+    assert.strictEqual(h.style.props["pointer-events"], "none !important");
+    assert.strictEqual(h.style.props.width, "0 !important", "takes no room: no layout shift");
+    const css = h.shadow.children.find((c) => c.tagName === "STYLE").textContent;
+    assert.ok(/\.pill\{position:fixed;top:12px;right:12px/.test(css), "top right, 12px inset");
+    assert.ok(/pointer-events:auto/.test(css), "the pill itself takes clicks");
+    assert.ok(/border-radius:16px/.test(css) && /min-height:32px/.test(css) && /0 4px 12px rgba\(0,0,0,\.18\)/.test(css), "32px pill, radius 16, the report's shadow");
+    assert.ok(/#171B1F/.test(css) && /#F5A524/.test(css) && /#D93025/.test(css), "dark tokens: surface, warn, off-task");
+    assert.ok(/prefers-reduced-motion/.test(css));
+    // no documentElement yet: wait rather than append to the document itself
+    const q = contentPage((q) => { q.document.documentElement = null; });
+    q.strip("x", PILL);
+    assert.strictEqual(q.root.children.length, 0);
+  });
+
+  await test("pill colours: neutral above 10 min, amber at 10 or less and in a pass, red only at 0", async () => {
+    const p = contentPage();
+    const cls = () => p.bar().className;
+    p.strip("x", PILL);
+    assert.ok(/\bneutral\b/.test(cls()), cls());
+    p.strip("x", Object.assign({}, PILL, { level: "amber", text: "10 min left", short: "10m" }));
+    assert.ok(/\bamber\b/.test(cls()), cls());
+    p.strip("x", Object.assign({}, PILL, { level: "red", text: "0 min left", short: "0m" }));
+    assert.ok(/\bred\b/.test(cls()), cls());
+  });
+
+  await test("pill collapses to the short number, opens again when its colour changes, and dodges the pointer", async () => {
+    const p = contentPage();
+    p.strip("x", PILL);
+    const x = p.parts();
+    assert.strictEqual(x.text.textContent, "18 min left");
+    p.timers.forEach((f) => f()); // the 6 s timer
+    p.timers.length = 0;
+    assert.strictEqual(x.text.textContent, "18m", "collapsed");
+    assert.strictEqual(x.acts.hidden, true, "no buttons when collapsed");
+    assert.strictEqual(x.chip.getAttribute("aria-expanded"), "false");
+    p.strip("x", Object.assign({}, PILL, { text: "17 min left", short: "17m" }));
+    assert.strictEqual(x.text.textContent, "17m", "same colour: stays collapsed, number moves");
+    // pointer over the collapsed pill: it moves to the bottom corner out of the way
+    p.bar().fire("pointerenter");
+    assert.ok(/\blow\b/.test(p.bar().className), p.bar().className);
+    assert.strictEqual(x.text.textContent, "17m", "still collapsed after dodging");
+    p.bar().fire("pointerleave");
+    // followed there, it opens
+    p.bar().fire("pointerenter");
+    assert.strictEqual(x.text.textContent, "17 min left");
+    p.bar().fire("pointerleave");
+    p.timers.forEach((f) => f());
+    p.timers.length = 0;
+    assert.strictEqual(x.text.textContent, "17m");
+    p.strip("x", Object.assign({}, PILL, { level: "amber", text: "10 min left", short: "10m" }));
+    assert.strictEqual(x.text.textContent, "10 min left", "turning amber opens it");
+    // the chip is a button: a keyboard press toggles it
+    x.chip.click();
+    assert.strictEqual(x.text.textContent, "10m");
+    x.chip.click();
+    assert.strictEqual(x.text.textContent, "10 min left");
+    assert.ok(/10 min of off-task|18 min of off-task/.test(x.chip.getAttribute("aria-label")) || /Study Guard:/.test(x.chip.getAttribute("aria-label")));
+  });
+
+  await test("an open pill also moves out of the way the first time the pointer reaches it", async () => {
+    const p = contentPage();
+    p.strip("x", PILL);
+    p.bar().fire("pointerenter");
+    assert.ok(/\blow\b/.test(p.bar().className), "moved to the bottom corner");
+    assert.strictEqual(p.parts().text.textContent, "18 min left", "still open there");
+    p.bar().fire("pointerleave");
+    p.bar().fire("pointerenter");
+    assert.ok(/\blow\b/.test(p.bar().className), "doesn't jump back");
+  });
+
+  await test("pill hides Study / Not study where marking isn't offered (#11)", async () => {
+    const p = contentPage();
+    p.strip("x", Object.assign({}, PILL, { canStudy: false }));
+    const x = p.parts();
+    assert.strictEqual(x.acts.hidden, true);
+    assert.strictEqual(x.study.hidden, true);
+  });
+
+  await test("pass: a live countdown from the seconds left", async () => {
+    const p = contentPage();
+    p.strip("Pass: 4:12 left", { kind: "pass", level: "amber", text: "Pass · 4:12 left", short: "4:12", label: "Pass", passLeftSec: 252, canStudy: true });
+    const x = p.parts();
+    assert.strictEqual(x.text.textContent, "Pass · 4:12 left");
+    const realNow = Date.now;
+    p.ctx.Date.now = () => realNow() + 2000;
+    p.intervals[p.intervals.length - 1]();
+    p.ctx.Date.now = realNow;
+    assert.strictEqual(x.text.textContent, "Pass · 4:10 left");
+    assert.ok(/\bamber\b/.test(p.bar().className));
+  });
+
+  await test("pill goes away when the background stops answering (Study Guard stopped)", async () => {
+    const p = contentPage();
+    p.strip("x", PILL);
+    assert.ok(p.bar());
+    const realNow = Date.now;
+    p.ctx.Date.now = () => realNow() + 7000;
+    p.intervals[0](); // the 2 s media timer also checks for silence
+    p.ctx.Date.now = realNow;
+    assert.strictEqual(p.bar(), null);
+  });
+
+  await test("no pill on Study Guard's own page", async () => {
+    const p = contentPage((p, ctx) => { ctx.location = { hostname: "127.0.0.1", port: "47616" }; });
+    p.strip("x", PILL);
+    assert.strictEqual(p.root.children.length, 0);
+    assert.ok(!p.sent.some((m) => m.type === "hello"), "doesn't even ask");
+    const q = contentPage((q, ctx) => { ctx.location = { hostname: "127.0.0.1", port: "8080" }; });
+    q.strip("x", PILL);
+    assert.ok(q.bar(), "another local page is a page like any other");
+  });
+
+  await test("no pill in a frame: only the top page", async () => {
+    const p = contentPage((p, ctx) => { ctx.top = {}; });
+    assert.strictEqual(p.listeners.length, 0);
+    assert.strictEqual(p.sent.length, 0);
+  });
+
+  await test("#17: a page whose script starts late asks for its pill and shows it at once", async () => {
+    const p = contentPage((p) => { p.answer = (m) => (m.type === "hello" ? { type: "strip", text: "x", pill: PILL } : undefined); });
+    assert.ok(p.sent.some((m) => m.type === "hello"));
+    assert.ok(p.bar(), "shown without waiting for the next report");
+    assert.strictEqual(p.parts().text.textContent, "18 min left");
+    const q = contentPage((q) => { q.answer = () => null; });
+    assert.strictEqual(q.bar(), null, "nothing to show: nothing shown");
+  });
+
+  await test("#17: the pill comes back when the page replaces its document", async () => {
+    const p = contentPage();
+    p.strip("x", PILL);
+    const h = p.host();
+    h.isConnected = false; // document.open() / a framework re-rendering <html>
+    p.strip("x", PILL);
+    assert.strictEqual(h.isConnected, true);
+  });
+
+  // ---- R2: one number rule, pill states, #11 ----
+  await test("numbers: floored minutes, left = limit - shown used (the app's rule, #12)", async () => {
+    const w = makeWorld();
+    const n = w.ctx.numbers({ offUsedMs: 12.9 * 60000, limitMin: 30, studyMs: (4 * 60 + 59) * 60000 + 59000 });
+    assert.strictEqual(n.offUsedMin, 12);
+    assert.strictEqual(n.offLeftMin, 18, "30 - 12, not floor(30 - 12.9) = 17");
+    assert.strictEqual(n.leftText, "18 min left");
+    assert.strictEqual(n.usedText, "12 of 30 min used");
+    assert.strictEqual(n.studyText, "4h 59m", "never rounds study up to 5h 00m");
+    assert.strictEqual(n.level, "neutral");
+    // the program's own minutes win when it sends them
+    const m = w.ctx.numbers({ offUsedMs: 12.9 * 60000, limitMin: 30, studyMs: 1, offLeftMin: 6, offUsedMin: 24, studyMin: 299 });
+    assert.deepStrictEqual([m.offLeftMin, m.offUsedMin, m.studyText, m.level], [6, 24, "4h 59m", "amber"]);
+    assert.strictEqual(w.ctx.numbers({ offUsedMs: 31 * 60000, limitMin: 30 }).offLeftMin, 0, "never below 0");
+    assert.strictEqual(w.ctx.numbers({ offUsedMs: 31 * 60000, limitMin: 30 }).overText, "Over by 1 min");
+    assert.strictEqual(w.ctx.numbers({}).studyText, "0 min");
+    assert.deepStrictEqual(["0 min", "45 min", "1h 00m", "4h 05m", "12h 40m"], [0, 45, 60, 245, 760].map((x) => w.ctx.fmtDur(x)));
+    assert.deepStrictEqual(["18m", "1h 5m"], [18, 65].map((x) => w.ctx.fmtShort(x)));
+    const k = w.ctx.numbers({ passesPerDay: 2, passesUsed: 0, passMin: 5 });
+    assert.deepStrictEqual([k.passesLeft, k.passMin], [2, 5]);
+    assert.strictEqual(w.ctx.numbers({}).passesLeft, null, "unknown stays unknown");
+  });
+
+  await test("pill states: neutral > 10 min, amber <= 10 and in a pass, red only at 0; watch-only never red", async () => {
+    const w = makeWorld();
+    const pill = (ans, d) => plain(w.ctx.pillFor(Object.assign({ text: "", reason: "not on your study list" }, d || {}), w.ctx.numbers(ans), "https://games.example/"));
+    let p = pill({ offUsedMs: 12 * 60000, limitMin: 30 });
+    assert.deepStrictEqual([p.kind, p.level, p.text, p.short], ["left", "neutral", "18 min left", "18m"]);
+    p = pill({ offUsedMs: 19 * 60000, limitMin: 30 });
+    assert.deepStrictEqual([p.level, p.text], ["neutral", "11 min left"]);
+    p = pill({ offUsedMs: 20 * 60000, limitMin: 30 });
+    assert.deepStrictEqual([p.level, p.text], ["amber", "10 min left"]);
+    p = pill({ offUsedMs: 29.99 * 60000, limitMin: 30 });
+    assert.deepStrictEqual([p.level, p.text, p.short], ["amber", "1 min left", "1m"], "29.99 used shows as 29: 1 min left");
+    p = pill({ offUsedMs: 30 * 60000, limitMin: 30 });
+    assert.deepStrictEqual([p.level, p.text, p.short], ["red", "0 min left", "0m"]);
+    p = pill({ offUsedMs: 37 * 60000, limitMin: 30 }, { text: "Past your off-task limit: 37 min used" });
+    assert.deepStrictEqual([p.kind, p.level, p.text, p.short], ["over", "red", "Over by 7 min", "+7m"]);
+    p = pill({ offUsedMs: 30 * 60000, limitMin: 30 }, { text: "Pass: 4:12 left" });
+    assert.deepStrictEqual([p.kind, p.level, p.text, p.short, p.passLeftSec], ["pass", "amber", "Pass · 4:12 left", "4:12", 252]);
+    p = pill({ offUsedMs: 30 * 60000, limitMin: 30, passLeftSec: 61 }, { text: "Pass: 9:99 left" });
+    assert.deepStrictEqual([p.text, p.passLeftSec], ["Pass · 1:01 left", 61], "the program's seconds win");
+    p = pill({ offUsedMs: 12 * 60000, limitMin: 30, watchOnly: true });
+    assert.deepStrictEqual([p.kind, p.level, p.text], ["watch", "neutral", "18 min left · practice day"]);
+    p = pill({ offUsedMs: 73 * 60000, limitMin: 30, watchOnly: true });
+    assert.deepStrictEqual([p.level, p.text, p.short], ["amber", "Over by 43 min · not blocking today", "+43m"]);
+  });
+
+  await test("#11: Study is offered only where marking can work; an older program keeps today's buttons", async () => {
+    const w = makeWorld();
+    const can = (d, ans, url) => w.ctx.pillFor(Object.assign({ text: "" }, d), w.ctx.numbers(Object.assign({ limitMin: 30 }, ans || {})), url || "https://www.youtube.com/").canStudy;
+    assert.strictEqual(can({ reason: "on your list as off-task" }), false, "covered by an off-task rule");
+    assert.strictEqual(can({ reason: "past the 60-minute limit for The Hindu" }), false, "a study site over its cap");
+    assert.strictEqual(can({ reason: "not on your study list" }), true);
+    assert.strictEqual(can({}), true, "no reason at all: as before");
+    assert.strictEqual(can({ reason: "not on your study list", canMarkStudy: false }), false, "the program's own flag wins");
+    assert.strictEqual(can({ reason: "on your list as off-task", canMarkStudy: true }), true);
+    assert.strictEqual(can({ reason: "not on your study list" }, { noStudyMark: ["youtube.com"] }), false, "noStudyMark from the program");
+  });
+
+  await test("the pill goes to the page with the decision; a late page gets it on hello; a closed tab is forgotten", async () => {
+    const w = makeWorld();
+    w.answer = (t) => ({ id: t.id, do: "strip", text: "Off-task: 6 min left today", reason: "on your list as off-task" });
+    w.fetch = ((orig) => orig)(w.fetch);
+    await sleep(50);
+    const m = w.msgs.filter((m) => m.id === 11).pop().m;
+    assert.strictEqual(m.pill.canStudy, false);
+    const hello = await ask(w, { type: "hello" }, { tab: { id: 11 }, url: "https://www.youtube.com/" });
+    assert.ok(hello && hello.pill, "cached pill sent back at once");
+    assert.strictEqual(hello.pill.text, m.pill.text);
+    w.fire("removed", 11);
+    w.posts.length = 0;
+    w.fire("message", { type: "hello" }, { tab: { id: 11 } }, (r) => assert.strictEqual(r, null));
+    await sleep(30);
+    assert.ok(w.posts.length > 0, "no pill known: ask the program now");
+  });
+
+  await test("status after a service worker restart asks the program first; it names the active off-task site", async () => {
+    const w = makeWorld((w) => { w.answer = (t) => ({ id: t.id, do: "strip", text: "x", reason: "not on your study list" }); });
+    const st = await ask(w, { type: "status" });
+    assert.strictEqual(st.ok, true, "no stale 'Not connected' right after a restart");
+    assert.strictEqual(st.answer.leftText.endsWith(" left"), true);
+    assert.deepStrictEqual(plain(st.site), { host: "youtube.com", markHost: "www.youtube.com", offTask: true, canMarkStudy: true });
+  });
+
+  await test("block info: canMarkStudy passes through only when the program sends it; Back gets the study page's title", async () => {
+    const w = makeWorld((w) => {
+      w.wins[0].tabs = [{ id: 11, active: true, url: "https://claude.ai/artifact/notes", title: "Profit and loss" }];
+      w.answer = (t) => ({ id: t.id, do: "ok", cat: "study" });
+    });
+    await sleep(50);
+    let r = await ask(w, { type: "block" }, { url: EXT_URL + "block.html" });
+    assert.ok(!("canMarkStudy" in r), "older program: no flag, the page keeps its buttons");
+    assert.strictEqual(r.backTitle, "Profit and loss");
+    w.blockAnswer = { status: 200, body: { reason: "limit", endsText: "until 4:00 AM", backURL: "https://claude.ai/artifact/notes#top", canMarkStudy: false, passesLeft: 2, passMin: 5, studyMin: 299 } };
+    r = await ask(w, { type: "block" }, { url: EXT_URL + "block.html" });
+    assert.deepStrictEqual([r.canMarkStudy, r.backTitle, r.passesLeft, r.passMin, r.studyText], [false, "Profit and loss", 2, 5, "4h 59m"]);
+  });
+
+  const limitInfo = (more) => Object.assign({ ok: true, reason: "limit", endsText: "until 4:00 AM", backURL: "https://claude.ai/artifact/notes" }, more || {});
+
+  await test("block page: no 'This is study' when the program says so (#11); kept when it doesn't say", async () => {
+    let b = blockPage(blockedYT, blockAnswerFor(limitInfo({ canMarkStudy: false })));
+    await sleep(20);
+    assert.strictEqual(b.els.markbox.style.display, "none");
+    b = blockPage(blockedYT, blockAnswerFor(limitInfo()));
+    await sleep(20);
+    assert.ok(!b.els.markbox || b.els.markbox.style.display !== "none", "field absent: today's behaviour");
+    assert.strictEqual(b.els.markq.textContent, "Is youtube.com part of your study?");
+    assert.strictEqual(b.els.url.textContent, "youtube.com", "the site, not the whole address");
+  });
+
+  await test("block page: Back to <last study page>, passes left, and the two numbers", async () => {
+    let b = blockPage(blockedYT, blockAnswerFor(limitInfo({ backTitle: "Profit and loss", passesLeft: 2, passMin: 5, studyText: "4h 59m" })));
+    await sleep(20);
+    assert.strictEqual(b.els.back.textContent, "Back to Profit and loss");
+    assert.strictEqual(b.els.pass.textContent, "2 passes left (5 min each). Get one in Study Guard, then press \"Try this page again\".");
+    assert.deepStrictEqual([b.els.studied.textContent, b.els.untilk.textContent, b.els.until.textContent, b.els.nums.hidden], ["4h 59m", "Back at", "4:00 AM", false]);
+    b = blockPage(blockedYT, blockAnswerFor(limitInfo({ backTitle: "", passesLeft: 1 })));
+    await sleep(20);
+    assert.strictEqual(b.els.back.textContent, "Back to claude.ai", "no title: the site");
+    assert.strictEqual(b.els.pass.textContent, "1 pass left. Get one in Study Guard, then press \"Try this page again\".");
+    assert.strictEqual(b.els.studiedbox.hidden, true, "no study number: its cell hides");
+    b = blockPage(blockedYT, blockAnswerFor(limitInfo({ passesLeft: 0 })));
+    await sleep(20);
+    assert.strictEqual(b.els.pass.textContent, "No passes left today.");
+    b = blockPage(blockedYT, blockAnswerFor(limitInfo({ backURL: "", passesLeft: undefined })));
+    await sleep(20);
+    assert.strictEqual(b.els.back.textContent, "", "no study page: the page's own 'Back to study' stays");
+    assert.ok(!b.els.pass || b.els.pass.textContent === "", "unknown passes: the page's general words stay untouched");
+    const t = "A focus block title that is much longer than forty characters in all";
+    b = blockPage(blockedYT, blockAnswerFor(limitInfo({ backTitle: t })));
+    await sleep(20);
+    assert.ok(b.els.back.textContent.length <= 49 && b.els.back.textContent.endsWith("…"), b.els.back.textContent);
+  });
+
+  await test("block page: focus shows when it ends; night shows when the lock ends", async () => {
+    const at = new Date(Date.now() + 28.5 * 60000);
+    const h = at.getHours() % 12 || 12, mm = String(at.getMinutes()).padStart(2, "0"), ap = at.getHours() < 12 ? "AM" : "PM";
+    let b = blockPage(blockedYT, blockAnswerFor({ ok: true, reason: "focus", endsText: `until the focus block ends at ${h}:${mm} ${ap}`, backURL: "" }));
+    await sleep(20);
+    assert.strictEqual(b.els.untilk.textContent, `Focus ends at ${h}:${mm} ${ap}`);
+    assert.ok(/^2[78] min left$/.test(b.els.until.textContent), b.els.until.textContent);
+    b = blockPage(blockedYT, blockAnswerFor({ ok: true, reason: "night", endsText: "until the night lock ends at 5:00 AM" }));
+    await sleep(20);
+    assert.deepStrictEqual([b.els.untilk.textContent, b.els.until.textContent], ["Lock ends at", "5:00 AM"]);
+  });
+
+  // popup: the same numbers as the app
+  function popupPage(status) {
+    const els = {};
+    const mk = (id) => (els[id] = els[id] || Object.assign(fakeEl("div", id), { parentNode: fakeEl("div") }));
+    const sent = [];
+    const ctx = {
+      document: { getElementById: mk }, Math, String, setInterval: () => 1,
+      chrome: { runtime: { lastError: undefined, sendMessage: (m, cb) => { sent.push(m); cb(typeof status === "function" ? status(m) : status); } } },
+    };
+    vm.createContext(ctx);
+    vm.runInContext(fs.readFileSync(path.join(EXT, "popup.js"), "utf8"), ctx);
+    return { els, sent };
+  }
+
+  await test("popup shows the app's two numbers, coloured by the same rule", async () => {
+    const w = makeWorld();
+    const a = plain(w.ctx.numbers({ studyMs: 299.9 * 60000, offUsedMs: 24.5 * 60000, limitMin: 30, goalMin: 720, uiPort: 47616 }));
+    const p = popupPage({ ok: true, answer: a, port: 47616, site: { host: "youtube.com", markHost: "www.youtube.com", offTask: true, canMarkStudy: false } });
+    assert.strictEqual(p.els.study.textContent, "4h 59m");
+    assert.strictEqual(p.els.goal.textContent, "of 12h 00m goal");
+    assert.strictEqual(p.els.left.textContent, "6 min left");
+    assert.strictEqual(p.els.left.className, "v amber");
+    assert.strictEqual(p.els.used.textContent, "24 of 30 min used");
+    assert.strictEqual(p.els.offbar.style.width, "80%");
+    assert.strictEqual(p.els.state.textContent, "Connected");
+    assert.ok(/runs out/.test(p.els.detail.textContent));
+    assert.strictEqual(p.els.site.hidden, true, "#11: no marking for a site an off-task rule covers");
+    assert.strictEqual(p.els.open.href, "http://127.0.0.1:47616/");
+  });
+
+  await test("popup: not running, blocked, and marking the current site", async () => {
+    let p = popupPage({ ok: false, answer: null, port: null });
+    assert.strictEqual(p.els.state.textContent, "Not running");
+    assert.strictEqual(p.els.stats.hidden, true);
+    assert.ok(!/can't be reached/.test(p.els.detail.textContent));
+    const w = makeWorld();
+    const a = plain(w.ctx.numbers({ offUsedMs: 31 * 60000, limitMin: 30, blocking: true, blockReason: "limit" }));
+    p = popupPage((m) => (m.type === "status" ? { ok: true, answer: a, site: { host: "games.example", markHost: "games.example", offTask: true, canMarkStudy: true } } : { ok: true, text: "Marked by you." }));
+    assert.strictEqual(p.els.left.textContent, "Over by 1 min");
+    assert.strictEqual(p.els.left.className, "v red");
+    assert.ok(/blocked for the rest of today/.test(p.els.detail.textContent));
+    assert.strictEqual(p.els.site.hidden, false);
+    p.els.markstudy.onclick({ isTrusted: false });
+    assert.ok(!p.sent.some((m) => m.type === "mark"));
+    p.els.markstudy.onclick({ isTrusted: true });
+    assert.deepStrictEqual(plain(p.sent.find((m) => m.type === "mark")), { type: "mark", host: "games.example", study: true });
+    assert.strictEqual(p.els.sitenote.textContent, "Marked by you.");
   });
 
   // block page: shows only web addresses as "try again"

@@ -23,6 +23,9 @@ type Segment struct {
 	Subject string    `json:"sub,omitempty"`
 	Why     string    `json:"w,omitempty"`
 	Self    bool      `json:"self,omitempty"` // self-reported study
+	// Ms is the time counted in this stretch. It can be less than End-Start (seconds asleep or locked
+	// inside a stretch aren't counted). Summed, it equals the day's totals exactly. 0 in older records.
+	Ms int64 `json:"ms,omitempty"`
 }
 
 // ItemKey names one app, site or file in DayState.Items: "bucket|kind|name".
@@ -121,6 +124,8 @@ type Offline struct {
 	NextCheck time.Time `json:"nextCheck"`
 	// CheckShown: the notice for the current check was already sent.
 	CheckShown bool `json:"checkShown,omitempty"`
+	// CountedMs: offline study counted since Started (time paused or waiting for the check not included).
+	CountedMs int64 `json:"countedMs,omitempty"`
 }
 
 // StateVersion is the version of the saved state this build writes. Older states are migrated once on load.

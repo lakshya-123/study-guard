@@ -26,14 +26,24 @@ const Version = "1.1.0"
 type Win struct {
 	Name       string
 	Title      string
+	Stats      []Stat // key numbers, shown large under the title
 	Body       string
 	Buttons    []string
+	Styles     []string // per button: "primary" (one at most), "secondary", "quiet" (a text button), "danger"
+	State      string   // the colour of the window's bar: "block" (red), "focus", "offline", "away", "warn"
+	Esc        string   // the button Esc presses, only where that is the safe choice ("" = none)
 	Edit       bool
 	Emph       string // a line in bold just above the text box (the sentence to type)
 	EnableAt   time.Time
 	ExpireAt   time.Time
 	FullScreen bool
 	OverHwnd   uint64
+}
+
+// Stat is a key number in a window: "Studied today" / "4h 59m".
+type Stat struct {
+	Label, Value string
+	Tone         string // "study", "accent", "warn", "block", "muted" or "" (plain)
 }
 
 // Platform is what the operating system gives the loop.
@@ -306,14 +316,12 @@ func (a *Agent) apply(e *core.Engine, act core.Action, fg core.Window, audio []c
 
 	// Block screen over the off-task program.
 	wins := map[string]bool{}
+	sn := e.Snap(a.P.Mono())
 	if act.BlockFg {
 		if !isOurExe(fg.Exe) {
 			a.P.Minimize(act.FgHwnd)
 		}
-		bi := e.BlockInfo(a.P.Now())
-		a.P.Show(Win{Name: "block", FullScreen: true, OverHwnd: act.FgHwnd, Title: blockTitle(act.BlockReason),
-			Body:    fmt.Sprintf("%s is off-task. Study sites and programs still work.\n%s", labelOf(act), blockHint(act.BlockReason, bi.EndsText)),
-			Buttons: []string{"Back to study", "Open Study Guard"}})
+		a.P.Show(a.blockWin(act, sn, e.BlockInfo(a.P.Now())))
 		wins["block"] = true
 		a.blockHideAt = a.P.Mono() + 2*time.Second
 	} else if a.lastWins["block"] && a.P.Mono() < a.blockHideAt {
@@ -321,27 +329,10 @@ func (a *Agent) apply(e *core.Engine, act core.Action, fg core.Window, audio []c
 	}
 
 	// Offline timer window.
-	sn := e.Snap(a.P.Mono())
 	switch act.Overlay {
 	case "offline", "offline-check":
 		if sn.Offline != nil {
-			o := sn.Offline
-			so := offlineMinutes(sn)
-			title := "Offline study: " + o.Subject
-			body := fmt.Sprintf("%s so far · Next check at %s\nUsing another program pauses the timer.", minWord(so), a.clock(o.NextCheck))
-			if act.Overlay == "offline-check" {
-				title = "Still studying " + o.Subject + "?"
-				body = fmt.Sprintf("%s so far. Answer by %s, or the timer stops.", minWord(so), a.clock(o.NextCheck.Add(core.OfflineGrace)))
-			}
-			if o.Paused {
-				title = "Offline study paused: " + o.Subject
-				body = fmt.Sprintf("%s so far. Resume when you're back with your books.", minWord(so))
-			}
-			btn := []string{"I'm still studying", "Pause", "Stop"}
-			if o.Paused {
-				btn = []string{"Resume", "Stop"}
-			}
-			a.P.Show(Win{Name: "offline", Title: title, Body: body, Buttons: btn})
+			a.P.Show(a.offlineWin(sn, act.Overlay == "offline-check"))
 			wins["offline"] = true
 		}
 	}
@@ -352,9 +343,7 @@ func (a *Agent) apply(e *core.Engine, act core.Action, fg core.Window, audio []c
 			a.lastPrompt = sn.Prompt.ID
 			a.P.Notify("Were you studying?", fmt.Sprintf("Answer in the Study Guard window by %s.", a.clock(sn.Prompt.Until)), false)
 		}
-		a.P.Show(Win{Name: "away", Title: "Were you studying while away?", ExpireAt: sn.Prompt.Until,
-			Body:    fmt.Sprintf("You were away for %d minutes. If you were reading or solving on paper, that time can count as study, marked as your own report.", sn.Prompt.Ms/60000),
-			Buttons: []string{"Yes, I was studying", "No"}})
+		a.P.Show(a.awayWin(sn))
 		wins["away"] = true
 	}
 
@@ -377,6 +366,97 @@ func (a *Agent) apply(e *core.Engine, act core.Action, fg core.Window, audio []c
 
 func (a *Agent) clock(t time.Time) string { return t.In(a.Loc).Format("3:04 PM") }
 
+// ---------- Study Guard's own windows ----------
+//
+// Each window has one primary button (the good choice), a bar coloured by what it is about (red only
+// when something is blocked), and its key number shown large. Button numbers stay as OnButton expects;
+// the window puts the primary on the right.
+
+// blockWin is the full-screen block over an off-task program.
+func (a *Agent) blockWin(act core.Action, sn core.Snapshot, bi core.BlockInfo) Win {
+	r := act.BlockReason
+	left := sn.PassesPerDay - sn.PassesUsed
+	if left < 0 {
+		left = 0
+	}
+	passOK := r != "focus" && r != "night" && sn.PassesPerDay > 0
+	studied := Stat{Label: "Studied today", Value: fmtMin(sn.Ms[core.BStudy]), Tone: "study"}
+	var stats []Stat
+	switch {
+	case r == "focus" && sn.FocusUntil != nil:
+		stats = []Stat{{Label: "Left in this block", Value: clockDur(sn.FocusUntil.Sub(sn.Now)), Tone: "accent"}, studied}
+	case passOK && left > 0:
+		stats = []Stat{studied, {Label: fmt.Sprintf("Passes left · %d min each", sn.Settings.PassMin), Value: fmt.Sprint(left)}}
+	default:
+		stats = []Stat{studied}
+		if at := clockIn(bi.EndsText); at != "" {
+			stats = append(stats, Stat{Label: "Back at", Value: at})
+		}
+	}
+	state := "block"
+	if r == "focus" {
+		state = "focus" // a focus block is chosen and good: indigo, not red
+	}
+	return Win{Name: "block", FullScreen: true, OverHwnd: act.FgHwnd, State: state, Title: blockTitle(r), Stats: stats,
+		Body:    fmt.Sprintf("%s is off-task. %s Study sites and programs still work.", labelOf(act), blockHint(r, bi.EndsText, passOK && left > 0)),
+		Buttons: []string{"Back to study", "Open Study Guard"}, Styles: []string{"primary", "secondary"}, Esc: "Back to study"}
+}
+
+// offlineWin is the offline study timer, its check, or the paused timer.
+func (a *Agent) offlineWin(sn core.Snapshot, check bool) Win {
+	o := sn.Offline
+	so := Stat{Label: "Offline study so far", Value: clockDur(offlineElapsed(sn)), Tone: "study"}
+	w := Win{Name: "offline", State: "offline", Stats: []Stat{so}, Title: "Offline study: " + o.Subject,
+		Body:    fmt.Sprintf("Next check at %s. If you use the laptop, the timer pauses.", a.clock(o.NextCheck)),
+		Buttons: []string{"Still studying", "Pause", "Stop"}, Styles: []string{"primary", "secondary", "quiet"}}
+	if check {
+		w.Title = "Still studying " + o.Subject + "?"
+		by := o.NextCheck.Add(core.OfflineGrace)
+		if sn.OfflineAnswerBy != nil {
+			by = *sn.OfflineAnswerBy
+		}
+		w.Body = fmt.Sprintf("Answer by %s, or the timer stops.", a.clock(by))
+	}
+	if o.Paused {
+		w.Title = "Offline study paused: " + o.Subject
+		w.Stats[0].Tone = "muted"
+		w.Body = "Resume when you're back with your books."
+		w.Buttons, w.Styles = []string{"Resume", "Stop"}, []string{"primary", "quiet"}
+	}
+	return w
+}
+
+// awayWin asks whether time away from the laptop was study.
+func (a *Agent) awayWin(sn core.Snapshot) Win {
+	p := sn.Prompt
+	return Win{Name: "away", State: "away", Title: "Were you studying while away?", ExpireAt: p.Until,
+		Stats: []Stat{{Label: "Away for", Value: minWord(int(p.Ms / 60000))}},
+		Body: "If you were reading or solving on paper, it can count as study, marked as your own report. Breaks don't use your off-task time.\n" +
+			fmt.Sprintf("Answer by %s.", a.clock(p.Until)),
+		Buttons: []string{"Yes, I was studying", "No, I was on a break"}, Styles: []string{"primary", "secondary"}}
+}
+
+// clockDur is a running clock: "35:12", or "1:05:12" from an hour (floored to the second).
+func clockDur(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	s := int64(d / time.Second)
+	if s >= 3600 {
+		return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
+	}
+	return fmt.Sprintf("%d:%02d", s/60, s%60)
+}
+
+// clockIn finds the clock time at the end of an "until ..." text ("until 4:00 AM" -> "4:00 AM").
+func clockIn(ends string) string {
+	f := strings.Fields(ends)
+	if n := len(f); n >= 2 && (f[n-1] == "AM" || f[n-1] == "PM") && strings.Contains(f[n-2], ":") {
+		return f[n-2] + " " + f[n-1]
+	}
+	return ""
+}
+
 func minWord(m int) string {
 	if m == 1 {
 		return "1 min"
@@ -384,24 +464,16 @@ func minWord(m int) string {
 	return fmt.Sprintf("%d min", m)
 }
 
-// offlineMinutes: minutes of offline study counted since the timer started.
-func offlineMinutes(sn core.Snapshot) int {
+// offlineMinutes: minutes of offline study counted since the timer started, floored, from the same
+// number the screens show (Snapshot.OfflineElapsedSec).
+func offlineMinutes(sn core.Snapshot) int { return core.FloorMin(offlineElapsed(sn).Milliseconds()) }
+
+// offlineElapsed: offline study counted since the timer started (pauses left out), as the engine reports it.
+func offlineElapsed(sn core.Snapshot) time.Duration {
 	if sn.Offline == nil {
 		return 0
 	}
-	from := sn.Offline.Started
-	var d time.Duration
-	for _, sg := range sn.Timeline {
-		if !sg.Self || sg.Bucket != core.BStudy || !sg.End.After(from) {
-			continue
-		}
-		st := sg.Start
-		if st.Before(from) {
-			st = from
-		}
-		d += sg.End.Sub(st)
-	}
-	return int(d / time.Minute)
+	return time.Duration(sn.OfflineElapsedSec) * time.Second
 }
 
 // notice turns an engine note into a short, kind Windows notification.
@@ -459,20 +531,21 @@ func blockTitle(r string) string {
 	case "night":
 		return "Night lock is on"
 	}
-	return "Off-task time is used up for today"
+	return "Off-task time is used up"
 }
 
 // blockHint says until when off-task things stay blocked, from the engine's BlockInfo.EndsText
-// ("until 4:00 AM", "until the focus block ends at 3:30 PM", ...).
-func blockHint(r, ends string) string {
+// ("until 4:00 AM", "until the focus block ends at 3:30 PM", ...), and where a pass is when one is left.
+func blockHint(r, ends string, passLeft bool) string {
 	if ends == "" {
 		switch r {
 		case "focus":
-			return "Off-task programs are blocked until the focus block ends. Passes don't work during it."
+			ends = "until the focus block ends"
 		case "night":
-			return "Off-task programs are blocked until the night lock ends."
+			ends = "until the night lock ends"
+		default:
+			ends = "for now"
 		}
-		return "Off-task programs are blocked for now. A pass, if you have one left, is in Study Guard."
 	}
 	switch r {
 	case "focus":
@@ -480,7 +553,10 @@ func blockHint(r, ends string) string {
 	case "night":
 		return "Off-task programs are blocked " + ends + "."
 	}
-	return "Off-task programs are blocked " + ends + ". A pass, if you have one left, is in Study Guard."
+	if passLeft {
+		return "Off-task programs are blocked " + ends + ". Open Study Guard to use a pass."
+	}
+	return "Off-task programs are blocked " + ends + "."
 }
 
 // Tray icon states (the names win's tray tiles use).
@@ -517,13 +593,8 @@ func trayState(act core.Action, sn core.Snapshot) (string, string) {
 	return TrayIdle, tip
 }
 
-func fmtMin(ms int64) string {
-	m := ms / 60000
-	if m < 60 {
-		return fmt.Sprintf("%d min", m)
-	}
-	return fmt.Sprintf("%dh %02dm", m/60, m%60)
-}
+// fmtMin is core.FmtMin: one rounding rule (whole minutes, rounded down) for every number shown.
+func fmtMin(ms int64) string { return core.FmtMin(ms) }
 
 // OnMenu handles the tray menu.
 func (a *Agent) OnMenu(id int) {
@@ -557,6 +628,11 @@ func (a *Agent) openApp(url string) {
 		return
 	}
 	a.P.OpenApp(url)
+	// The engine takes the Chrome window that now opens with our title as Study Guard's own: Essential,
+	// and it never pauses offline study, even before the extension is connected.
+	if e := a.Engine(); e != nil {
+		e.AppOpened(a.P.Mono())
+	}
 }
 
 // Menu item IDs (the same numbers the Windows tray uses).

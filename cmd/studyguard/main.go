@@ -69,7 +69,7 @@ func main() {
 			return "Study Guard: another account is counting"
 		}
 		sn := e.Snap(p.Mono())
-		return fmt.Sprintf("Studied %s · Off-task %d of %d min", hm(sn.Ms[core.BStudy]), sn.OffUsedMs/60000, sn.LimitMin)
+		return fmt.Sprintf("Studied %s · Off-task %d of %d min", hm(sn.Ms[core.BStudy]), core.FloorMin(sn.OffUsedMs), sn.LimitMin)
 	}
 
 	srv := &server.Server{Get: a.Engine, Mono: p.Mono}
@@ -142,7 +142,7 @@ func main() {
 }
 
 func hm(ms int64) string {
-	m := ms / 60000
+	m := core.FloorMin(ms)
 	return fmt.Sprintf("%dh %02dm", m/60, m%60)
 }
 
@@ -253,13 +253,15 @@ func confirmUninstall() int {
 }
 
 // uninstallWindow: the sentence to type stands on its own line in bold, just above the box; the window
-// grows to fit all of it (at any text size).
+// grows to fit all of it (at any text size). "Keep it" is the primary button (right, and what Esc
+// presses); "Remove" is a red outline on the left that counts down ("Remove in 57 s") before it wakes.
 func uninstallWindow(problem string, enableAt time.Time) win.Window {
-	body := "Removing Study Guard stops all tracking and blocking. If this is a weak moment, press Keep it.\nTo remove it, type this sentence in the box, then press Remove:"
+	body := "Removing Study Guard stops all tracking and blocking. If this is a weak moment, keep it.\nTo remove it, type this sentence in the box, then press Remove:"
 	if problem != "" {
 		body = problem
 	}
-	return win.Window{Name: "uninstall", Title: "Remove Study Guard?", Body: body, Emph: UninstallSentence, Buttons: []string{"Remove", "Keep it"}, Edit: true, EnableAt: enableAt}
+	return win.Window{Name: "uninstall", State: win.StateWarn, Title: "Remove Study Guard?", Body: body, Emph: UninstallSentence,
+		Buttons: []string{"Remove", "Keep it"}, Styles: []string{win.StyleDanger, win.StylePrimary}, Esc: "Keep it", Edit: true, EnableAt: enableAt}
 }
 
 func normalize(s string) string {
@@ -299,7 +301,12 @@ func (p *plat) Minimize(h uint64) {
 	}
 }
 func (p *plat) Show(w agent.Win) {
-	p.ui.Show(win.Window{Name: w.Name, Title: w.Title, Body: w.Body, Emph: w.Emph, Buttons: w.Buttons, Edit: w.Edit, EnableAt: w.EnableAt, ExpireAt: w.ExpireAt, FullScreen: w.FullScreen, OverHwnd: uintptr(w.OverHwnd)})
+	var stats []win.Stat
+	for _, s := range w.Stats {
+		stats = append(stats, win.Stat{Label: s.Label, Value: s.Value, Tone: s.Tone})
+	}
+	p.ui.Show(win.Window{Name: w.Name, Title: w.Title, Stats: stats, Body: w.Body, Emph: w.Emph, Buttons: w.Buttons, Styles: w.Styles,
+		State: w.State, Esc: w.Esc, Edit: w.Edit, EnableAt: w.EnableAt, ExpireAt: w.ExpireAt, FullScreen: w.FullScreen, OverHwnd: uintptr(w.OverHwnd)})
 }
 func (p *plat) Hide(name string)                     { p.ui.Hide(name) }
 func (p *plat) Notify(title, text string, warn bool) { p.ui.Notify(title, text, warn) }
