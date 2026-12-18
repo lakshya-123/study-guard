@@ -364,7 +364,8 @@ func (a *Agent) apply(e *core.Engine, act core.Action, fg core.Window, audio []c
 	return sn
 }
 
-func (a *Agent) clock(t time.Time) string { return t.In(a.Loc).Format("3:04 PM") }
+// clock is a time on the 12-hour clock without ":00" for whole hours: "4 AM", "9:27 PM".
+func (a *Agent) clock(t time.Time) string { return core.FmtClock(t, a.Loc) }
 
 // ---------- Study Guard's own windows ----------
 //
@@ -436,22 +437,13 @@ func (a *Agent) awayWin(sn core.Snapshot) Win {
 		Buttons: []string{"Yes, I was studying", "No, I was on a break"}, Styles: []string{"primary", "secondary"}}
 }
 
-// clockDur is a running clock: "35:12", or "1:05:12" from an hour (floored to the second).
-func clockDur(d time.Duration) string {
-	if d < 0 {
-		d = 0
-	}
-	s := int64(d / time.Second)
-	if s >= 3600 {
-		return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
-	}
-	return fmt.Sprintf("%d:%02d", s/60, s%60)
-}
+// clockDur is core.FmtCountdown: "37:15" ("mm:ss") under an hour, "1:05:12" from an hour.
+func clockDur(d time.Duration) string { return core.FmtCountdown(d) }
 
-// clockIn finds the clock time at the end of an "until ..." text ("until 4:00 AM" -> "4:00 AM").
+// clockIn finds the clock time at the end of an "until ..." text ("until 4 AM" -> "4 AM").
 func clockIn(ends string) string {
 	f := strings.Fields(ends)
-	if n := len(f); n >= 2 && (f[n-1] == "AM" || f[n-1] == "PM") && strings.Contains(f[n-2], ":") {
+	if n := len(f); n >= 2 && (f[n-1] == "AM" || f[n-1] == "PM") && strings.Trim(f[n-2], "0123456789:") == "" && f[n-2] != "" {
 		return f[n-2] + " " + f[n-1]
 	}
 	return ""
@@ -519,7 +511,7 @@ func isOurExe(x string) bool {
 
 func labelOf(a core.Action) string {
 	if a.Now.Label != "" {
-		return a.Now.Label
+		return core.DisplayLabel(a.Now.Label)
 	}
 	return "This program"
 }
@@ -535,7 +527,7 @@ func blockTitle(r string) string {
 }
 
 // blockHint says until when off-task things stay blocked, from the engine's BlockInfo.EndsText
-// ("until 4:00 AM", "until the focus block ends at 3:30 PM", ...), and where a pass is when one is left.
+// ("until 4 AM", "until the focus block ends at 3:30 PM", ...), and where a pass is when one is left.
 func blockHint(r, ends string, passLeft bool) string {
 	if ends == "" {
 		switch r {

@@ -505,7 +505,7 @@ func TestBlockInfo(t *testing.T) {
 	}
 	s.app("vlc.exe", "x")
 	s.run(31 * time.Minute)
-	if bi := s.e.BlockInfo(s.wall); bi.Reason != "limit" || bi.EndsText != "until 4:00 AM" {
+	if bi := s.e.BlockInfo(s.wall); bi.Reason != "limit" || bi.EndsText != "until 4 AM" {
 		t.Errorf("limit: %+v", bi)
 	}
 	f := newSim(t, day2, true)

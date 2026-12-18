@@ -133,7 +133,7 @@ func TestOfflineWindowTexts(t *testing.T) {
 	w := f.shown["offline"]
 	// The time so far is the window's big clock (it used to be "7 min so far" in the body).
 	if len(w.Stats) != 1 || !strings.HasSuffix(w.Stats[0].Label, "so far") ||
-		(!strings.HasPrefix(w.Stats[0].Value, "7:") && !strings.HasPrefix(w.Stats[0].Value, "6:")) {
+		(!strings.HasPrefix(w.Stats[0].Value, "07:") && !strings.HasPrefix(w.Stats[0].Value, "06:")) {
 		t.Fatalf("offline stats = %+v, want the time so far as a clock", w.Stats)
 	}
 	if w.State != "offline" || w.Styles[0] != "primary" || w.Buttons[0] != "Still studying" {
@@ -215,7 +215,7 @@ func TestBlockWindowSaysTheTrueEnd(t *testing.T) {
 	if ends == "" || !strings.Contains(w.Body, "blocked "+ends+".") {
 		t.Fatalf("block body %q doesn't say %q", w.Body, ends)
 	}
-	if !strings.Contains(w.Body, "4:00 AM") {
+	if !strings.Contains(w.Body, "until 4 AM") || strings.Contains(w.Body, "4:00") {
 		t.Fatalf("block body %q: the limit ends at the 4 AM day start", w.Body)
 	}
 }

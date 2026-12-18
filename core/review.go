@@ -221,7 +221,7 @@ func (e *Engine) noStudyMark() []string {
 // BlockInfo says why off-task things are blocked and until when, in plain words.
 type BlockInfo struct {
 	Reason   string `json:"reason"`   // limit, focus, night, or other (nothing is blocked right now)
-	EndsText string `json:"endsText"` // "until 4:00 AM", "until the focus block ends at 3:30 PM", ...
+	EndsText string `json:"endsText"` // "until 4 AM", "until the focus block ends at 3:30 PM", ...
 	BackURL  string `json:"backUrl"`  // the last study page seen in Chrome, or ""
 	// CanMarkStudy: offer "This is study" for the blocked site (false for anything an off-task rule
 	// covers, anything already counted as study, or when no site was named).
@@ -264,8 +264,10 @@ func (e *Engine) BlockInfoFor(now time.Time, site string) BlockInfo {
 
 // ReviewRow is one line of "Review your day": an app or site and the time it got in one bucket.
 type ReviewRow struct {
-	Name    string `json:"name"` // host without "www." (site) or program file name (app)
-	Kind    string `json:"kind"` // "site" or "app"
+	Name string `json:"name"` // host without "www." (site) or program file name (app)
+	Kind string `json:"kind"` // "site" or "app"
+	// Display is the name as shown: the friendly program name for an app ("VLC media player"), the host for a site.
+	Display string `json:"display"`
 	Bucket  Bucket `json:"bucket"`
 	Seconds int64  `json:"seconds"`
 	Marked  bool   `json:"marked,omitempty"` // marked "This is study" today
@@ -292,7 +294,11 @@ func (e *Engine) DayReview() []ReviewRow {
 		if kind != ItemSite && kind != ItemApp {
 			continue
 		}
-		rows = append(rows, ReviewRow{Name: name, Kind: kind, Bucket: b, Seconds: ms / 1000, Marked: marked[name], CanMarkStudy: e.canMarkStudy(name)})
+		disp := name
+		if kind == ItemApp {
+			disp = DisplayName(name)
+		}
+		rows = append(rows, ReviewRow{Name: name, Kind: kind, Display: disp, Bucket: b, Seconds: ms / 1000, Marked: marked[name], CanMarkStudy: e.canMarkStudy(name)})
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].Seconds != rows[j].Seconds {

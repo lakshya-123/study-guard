@@ -162,10 +162,8 @@ func listenFirst(ports []int) (net.Listener, error) {
 	return nil, last
 }
 
-func hm(ms int64) string {
-	m := core.FloorMin(ms)
-	return fmt.Sprintf("%dh %02dm", m/60, m%60)
-}
+// hm is the one duration rule: "4h 59m", "45 min", "0 min".
+func hm(ms int64) string { return core.FmtMin(ms) }
 
 // paths picks the shared data folder, falling back to this account's own folder when it can't be written.
 func paths() (string, string) {

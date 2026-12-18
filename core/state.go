@@ -23,6 +23,9 @@ type Segment struct {
 	Subject string    `json:"sub,omitempty"`
 	Why     string    `json:"w,omitempty"`
 	Self    bool      `json:"self,omitempty"` // self-reported study
+	// Display is Label as shown (DisplayLabel: "VLC media player" for "vlc"). Filled only in what the API
+	// hands out (the snapshot's timeline, /api/day); never saved.
+	Display string `json:"display,omitempty"`
 	// Ms is the time counted in this stretch. It can be less than End-Start (seconds asleep or locked
 	// inside a stretch aren't counted). Summed, it equals the day's totals exactly. 0 in older records.
 	Ms int64 `json:"ms,omitempty"`
@@ -63,6 +66,9 @@ type DayState struct {
 	Items map[string]int64 `json:"items,omitempty"`
 	// Marked lists the sites and apps he marked "This is study" today (at most MaxMarksPerDay).
 	Marked []string `json:"marked,omitempty"`
+	// Names gives the shown name of each label in StudyTop and OffTop ("vlc" -> "VLC media player"). Filled
+	// only by PastDay for the API; never saved.
+	Names map[string]string `json:"names,omitempty"`
 }
 
 // NewDay makes an empty day.

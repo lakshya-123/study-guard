@@ -283,6 +283,8 @@ func (e *Engine) CancelPending() {
 type Item struct {
 	Label string `json:"label"`
 	Ms    int64  `json:"ms"`
+	// Display is Label as shown (DisplayLabel), on the study and off-task top lists.
+	Display string `json:"display,omitempty"`
 }
 
 // Snapshot is what the dashboard shows.
@@ -347,7 +349,7 @@ func top(m map[string]int64, n int) []Item {
 	out := make([]Item, 0, len(m))
 	for k, v := range m {
 		if v > 0 {
-			out = append(out, Item{k, v})
+			out = append(out, Item{Label: k, Ms: v})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -362,6 +364,36 @@ func top(m map[string]int64, n int) []Item {
 	return out
 }
 
+// shown fills each item's Display.
+func shown(items []Item) []Item {
+	for i := range items {
+		items[i].Display = DisplayLabel(items[i].Label)
+	}
+	return items
+}
+
+// withDisplay fills Display on segments handed to the API.
+func withDisplay(segs []Segment) []Segment {
+	for i := range segs {
+		if segs[i].Label != "" {
+			segs[i].Display = DisplayLabel(segs[i].Label)
+		}
+	}
+	return segs
+}
+
+// forAPI adds the shown names to a day handed to the API (a copy).
+func forAPI(d DayState) DayState {
+	d.Segments = withDisplay(append([]Segment(nil), d.Segments...))
+	d.Names = map[string]string{}
+	for _, m := range []map[string]int64{d.StudyTop, d.OffTop} {
+		for k := range m {
+			d.Names[k] = DisplayLabel(k)
+		}
+	}
+	return d
+}
+
 func tp(t time.Time) *time.Time { return &t }
 
 // Snap returns the dashboard data. mono is the agent's monotonic clock now.
@@ -374,7 +406,7 @@ func (e *Engine) Snap(mono time.Duration) Snapshot {
 	blocking, why := e.blocking(now)
 	sn := Snapshot{
 		Now: now, Day: d.Day, Ms: map[Bucket]int64{}, OffUsedMs: d.OffUsedMs(), LimitMin: e.effLimitMin(), GoalMin: s.StudyGoalMin,
-		Subjects: top(d.SubjectMs, 0), StudyTop: top(d.StudyTop, 8), OffTop: top(d.OffTop, 8), SelfMs: d.SelfMs,
+		Subjects: top(d.SubjectMs, 0), StudyTop: shown(top(d.StudyTop, 8)), OffTop: shown(top(d.OffTop, 8)), SelfMs: d.SelfMs,
 		PassesUsed: d.PassesUsed, PassesPerDay: s.PassesPerDay, Blocking: blocking, BlockReason: why, WatchOnly: e.watchOnly(),
 		Mode: s.Mode, Current: e.lastAction, Pace: e.pace(now), ExtConnected: e.browser != nil && mono-e.browserAt <= extStale,
 		ExtEverSeen: e.everBrowser, Prompt: e.prompt, Titles: append([]TitleLog(nil), d.Titles...), ClockChanges: d.ClockChanges,
@@ -419,7 +451,10 @@ func (e *Engine) Snap(mono time.Duration) Snapshot {
 		}
 		tl = append(tl, sg)
 	}
-	sn.Timeline = tl
+	sn.Timeline = withDisplay(tl)
+	if sn.Current.Now.Label != "" {
+		sn.Current.Now.Display = DisplayLabel(sn.Current.Now.Label)
+	}
 	ev := d.Events
 	if len(ev) > 50 {
 		ev = ev[len(ev)-50:]
@@ -498,7 +533,7 @@ func (e *Engine) PastDay(day string) (DayState, error) {
 		d := e.S.Day.Clone()
 		d.Segments = e.recordSegments()
 		e.mu.Unlock()
-		return d, nil
+		return forAPI(d), nil
 	}
 	arch := e.Arch
 	e.mu.Unlock()
@@ -510,7 +545,7 @@ func (e *Engine) PastDay(day string) (DayState, error) {
 		return DayState{}, ErrNoDay
 	}
 	d.Fix()
-	return d, nil
+	return forAPI(d), nil
 }
 
 // StateCopy returns a deep-enough copy of the state for saving, with the recent ring folded in.

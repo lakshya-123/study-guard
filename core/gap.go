@@ -99,29 +99,38 @@ func (e *Engine) handleGap(from, to time.Time) {
 	var charged, fault time.Duration
 	for _, r := range runs {
 		if r.cls == gapFault {
-			f := e.bookFault(r.day, final, r.start, r.end, "Study Guard stopped")
+			f := e.bookFault(r.day, final, r.start, r.end)
 			fault += f
 			charged += r.end.Sub(r.start) - f
 			continue
 		}
 		e.bookTo(r.day, final, rec{Start: r.start, End: r.end, Ms: r.end.Sub(r.start).Milliseconds(), Bucket: BUntracked,
-			Label: "Study Guard was not running", Why: "untracked counts as off-task"})
+			Label: LabelNotTracked, Why: "Study Guard wasn't running while the laptop was in use, so this counts as off-task"})
 		charged += r.end.Sub(r.start)
 	}
 	if charged > 0 {
-		e.event("Study Guard was not running for %s while the laptop was on", FmtDur(charged))
+		e.event("Not tracked for %s: Study Guard couldn't see while the laptop was on. Counted as off-task.", FmtDur(charged))
 	}
 	if fault > 0 {
-		e.event("Study Guard stopped working for %s: not counted (its own fault)", FmtDur(fault))
+		e.event("Study Guard was off for %s by its own fault. Not charged.", FmtDur(fault))
 	}
 	if charged+fault > 0 {
 		e.saveNow = true
 	}
 }
 
-// bookFault books Study Guard's own lost time on `day`: not counted up to the day's FaultAllowance,
-// untracked beyond it. It returns the part that wasn't counted.
-func (e *Engine) bookFault(day, final string, start, end time.Time, label string) time.Duration {
+// The two kinds of gap have one name each, everywhere (round-3 rule):
+//   - LabelWasOff: Study Guard's own fault (it stopped or stalled). Not charged, up to FaultAllowance a day.
+//   - LabelNotTracked: Study Guard couldn't see what was on the screen (not running by the person's doing,
+//     or its own fault past the allowance). Charged against the off-task limit.
+const (
+	LabelWasOff     = "Study Guard was off"
+	LabelNotTracked = "Not tracked: Study Guard couldn't see"
+)
+
+// bookFault books Study Guard's own lost time on `day`: not charged up to the day's FaultAllowance,
+// not tracked (charged) beyond it. It returns the part that wasn't charged.
+func (e *Engine) bookFault(day, final string, start, end time.Time) time.Duration {
 	total := end.Sub(start)
 	if total <= 0 {
 		return 0
@@ -135,12 +144,12 @@ func (e *Engine) bookFault(day, final string, start, end time.Time, label string
 		f = left
 	}
 	if f > 0 {
-		e.bookTo(day, final, rec{Start: start, End: start.Add(f), Ms: f.Milliseconds(), Bucket: BOff, Fault: true, Label: label,
-			Why: "Study Guard's own fault: not counted (up to 15 minutes a day)"})
+		e.bookTo(day, final, rec{Start: start, End: start.Add(f), Ms: f.Milliseconds(), Bucket: BOff, Fault: true, Label: LabelWasOff,
+			Why: "Study Guard's own fault: not charged (up to 15 minutes a day)"})
 	}
 	if rest := total - f; rest > 0 {
-		e.bookTo(day, final, rec{Start: start.Add(f), End: end, Ms: rest.Milliseconds(), Bucket: BUntracked, Label: label,
-			Why: "past the 15 minutes a day Study Guard may lose without counting it"})
+		e.bookTo(day, final, rec{Start: start.Add(f), End: end, Ms: rest.Milliseconds(), Bucket: BUntracked, Label: LabelNotTracked,
+			Why: "Study Guard was off past the 15 minutes a day it may lose without charging it"})
 	}
 	return f
 }

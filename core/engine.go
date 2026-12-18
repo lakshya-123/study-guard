@@ -392,7 +392,7 @@ func (e *Engine) Tick(o Obs) Action {
 		e.handleGap(prev, now)
 	}
 	if stall > 0 && !o.Locked {
-		e.bookFault(e.S.Day.Day, e.S.Day.Day, now.Add(-stall), now, "Study Guard paused")
+		e.bookFault(e.S.Day.Day, e.S.Day.Day, now.Add(-stall), now)
 	}
 	e.rollDay(now)
 	if fresh {
@@ -525,7 +525,7 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 			if (fgV.Cat == CatStudy || fgV.Cat == CatEssential) && !d.Flags["offtask-sound"] {
 				d.Flags["offtask-sound"] = true
 				a.Notes = append(a.Notes, Note{Key: "offtask-sound", Title: "Sound counts as off-task",
-					Text: fmt.Sprintf("Sound from %s counts as off-task, even with study in front. Pause it to keep your off-task minutes.", strings.TrimPrefix(mv.Label, "Playing: "))})
+					Text: fmt.Sprintf("Sound from %s counts as off-task, even with study in front. Pause it to keep your off-task minutes.", DisplayLabel(strings.TrimPrefix(mv.Label, "Playing: ")))})
 			}
 		case o.IdleFor >= time.Duration(s.IdleMin)*time.Minute && !studyMedia:
 			b, v = BAway, Verdict{Label: "Away", Why: e.awayWhy()}
@@ -536,7 +536,7 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 				b = BStudy
 				if fgV.CapMin > 0 && fgV.RuleID != "" && d.RuleMs[fgV.RuleID] >= int64(fgV.CapMin)*60000 {
 					b = BOffTask
-					v.Why = fmt.Sprintf("past the %d-minute limit for %s", fgV.CapMin, labelOr(fgV.Subject, fgV.Label))
+					v.Why = fmt.Sprintf("past the %d-minute limit for %s", fgV.CapMin, labelOr(fgV.Subject, DisplayLabel(fgV.Label)))
 					v.Cat = CatOffTask
 				}
 				studyVideo = b == BStudy && studyMedia
@@ -879,7 +879,7 @@ func (e *Engine) Browser(rep BrowserReport, mono time.Duration) []TabDecision {
 			d.Cat = CatOffTask
 			reason := v.Why
 			if e.overCap(v) {
-				reason = fmt.Sprintf("past the %d-minute limit for %s", v.CapMin, labelOr(v.Subject, v.Label))
+				reason = fmt.Sprintf("past the %d-minute limit for %s", v.CapMin, labelOr(v.Subject, DisplayLabel(v.Label)))
 			}
 			d.Reason = reason
 			switch {
@@ -888,7 +888,7 @@ func (e *Engine) Browser(rep BrowserReport, mono time.Duration) []TabDecision {
 			case e.watchOnly():
 				d.Do, d.Text = "strip", fmt.Sprintf("Off-task (watch-only today). %s used of %d min", fmtMin(e.S.Day.OffUsedMs()), e.effLimitMin())
 			case e.passActive(now):
-				d.Do, d.Text = "strip", fmt.Sprintf("Pass: %s left, ends %s", FmtMin(e.S.PassUntil.Sub(now).Milliseconds()), clockAt(e.S.PassUntil, e.zone()))
+				d.Do, d.Text = "strip", fmt.Sprintf("Pass: %s left, ends %s", FmtCountdown(e.S.PassUntil.Sub(now)), clockAt(e.S.PassUntil, e.zone()))
 			case s.Mode == ModeRemind && left <= 0:
 				d.Do, d.Text = "strip", fmt.Sprintf("Past your off-task limit: %s used", fmtMin(e.S.Day.OffUsedMs()))
 			default:

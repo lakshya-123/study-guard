@@ -18,6 +18,8 @@ type Verdict struct {
 	Why      string   `json:"why,omitempty"`
 	Kind     string   `json:"kind,omitempty"` // "site", "app" or "file": what Name is
 	Name     string   `json:"name,omitempty"` // host without www., program file name, or file name
+	// Display is Label as shown ("VLC media player"); filled in the snapshot's current action.
+	Display string `json:"display,omitempty"`
 }
 
 // What a Verdict's Name is.

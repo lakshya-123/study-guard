@@ -170,23 +170,11 @@ func clockStr(min int) string {
 	return fmt.Sprintf("%d:%02d %s", h12, m, ap)
 }
 
-// clockStrFull always shows the minutes: "4:00 AM".
-func clockStrFull(min int) string {
-	min = ((min % (24 * 60)) + 24*60) % (24 * 60)
-	h, m := min/60, min%60
-	ap := "AM"
-	if h >= 12 {
-		ap = "PM"
-	}
-	h12 := h % 12
-	if h12 == 0 {
-		h12 = 12
-	}
-	return fmt.Sprintf("%d:%02d %s", h12, m, ap)
-}
+// clockStrFull is FmtClockMin (the name stays for its callers): "4 AM", "3:30 PM".
+func clockStrFull(min int) string { return FmtClockMin(min) }
 
-// clockAt is a moment as a clock time in loc: "3:30 PM".
-func clockAt(t time.Time, loc *time.Location) string { return clockStrFull(MinuteOfDay(t, loc)) }
+// clockAt is a moment as a clock time in loc: "3:30 PM", "4 AM".
+func clockAt(t time.Time, loc *time.Location) string { return FmtClock(t, loc) }
 
 // Pace is the study pace for today.
 type Pace struct {

@@ -76,7 +76,6 @@ func OpenApp(url string, seen func(time.Time) bool, log func(string, ...any)) st
 	return l.Open(url)
 }
 
-
 func startChrome(c string, args ...string) error {
 	cmd := exec.Command(c, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: false}
