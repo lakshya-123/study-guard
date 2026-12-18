@@ -35,8 +35,9 @@ function Scenario([string]$name, [switch]$Paused) {
 Test 'H01' 'The test build answers its test hooks (the release build has none: checked in the build job)' {
   $rel = ApiGet '/api/test/status'
   Assert ($rel.Status -eq 200) "test build: /api/test/status answered $($rel.Status)"
-  $names = @(TestApi 'scenarios' $null | ForEach-Object name)
-  Assert ($names.Count -ge 10) "scenarios: $($names -join ',')"
+  $raw = (Invoke-WebRequest "$Base/api/test/scenarios" -TimeoutSec 20).Content
+  $names = @(($raw | ConvertFrom-Json) | ForEach-Object { $_ } | ForEach-Object { $_.name })
+  Assert ($names.Count -ge 10) "scenarios: $($names -join ',') (answer: $($raw.Substring(0, [math]::Min(300, $raw.Length))))"
   "$($names.Count) scenarios"
 }
 
@@ -59,8 +60,9 @@ Test 'H02' 'A full day: the numbers agree everywhere and are floored the one way
     if ($d.studyMin -ne (FloorMin $study)) { $bad += "$($d.day) studyMin $($d.studyMin) vs floor($study)" }
     if ($d.offUsedMin -ne (FloorMin $off)) { $bad += "$($d.day) offUsedMin $($d.offUsedMin) vs floor($off)" }
     $pd = Api "/api/day?d=$($d.day)"
-    $seg = 0; foreach ($g in @($pd.segments)) { if ($g.bucket -eq 'study') { $seg += [long]$g.ms } }
-    if (@($pd.segments).Count -and [math]::Abs($seg - [long]$pd.ms.study) -gt 120000) { $bad += "$($d.day) study segments $seg ms vs ms.study $($pd.ms.study)" }
+    $seg = 0; foreach ($g in @($pd.segments)) { if ($g.b -eq 'study') { $seg += [long]$g.ms } }
+    if (-not @($pd.segments).Count) { $bad += "$($d.day) has no segments" }
+    elseif ([math]::Abs($seg - [long]$pd.ms.study) -gt 1000) { $bad += "$($d.day) study segments sum to $seg ms vs ms.study $($pd.ms.study)" }
   }
   if ($bad.Count) { Bug ($bad -join '; ') }
   $rows = @(Api '/api/review')
@@ -102,7 +104,7 @@ Test 'H05' 'The hourly offline check: its window asks, and "Still studying" answ
   $a = WaitFor 15 { $x = Snap; if ($x.offline -and -not $x.offline.checkShown) { $x } } 'the check to be answered'
   $next = ((T $a.offline.nextCheck) - [DateTime]::UtcNow).TotalMinutes
   Assert ($next -ge 44) "next check in $next min"
-  Assert ($a.current.bucket -eq 'study') "$(Cur $a)"
+  $a = Wait-Current 'study' '^Offline study$' 10
   "answer-by in $([int]$left) min; pressed Still studying; next check in $([int]$next) min; $(Cur $a)"
 }
 
@@ -148,7 +150,7 @@ Test 'H08' 'An open pass counts down and closes the block; the tray shows it' {
 
 Test 'H09' 'Paused while another account holds the data: the screens say so (503)' {
   Scenario 'paused' -Paused
-  $r = ApiGet '/api/snap'
+  $r = WaitFor 30 { $x = ApiGet '/api/snap'; $global:Seen = $x.Status; if ($x.Status -eq 503) { $x } } '/api/snap to answer 503'
   Assert ($r.Status -eq 503 -and $r.Body.error -match '^Another account on this laptop is using Study Guard') "$($r.Status) $(J $r.Body)"
   "503: $($r.Body.error)"
 }

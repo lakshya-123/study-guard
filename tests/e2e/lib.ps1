@@ -74,15 +74,17 @@ function Finish {
 
 # WaitFor polls $cond (every $every ms) until it returns something truthy, for at most $sec seconds.
 # What the condition puts in $global:Seen goes into the timeout message (what was there instead).
-function WaitFor([double]$sec, [scriptblock]$cond, [string]$what, [int]$every = 500) {
-  $deadline = (Get-Date).AddSeconds($sec)
-  $last = $null
+# The names inside WaitFor start with __ because the condition block runs in WaitFor's scope
+# (PowerShell scoping is dynamic): a block that uses $cond or $sec would otherwise see WaitFor's own.
+function WaitFor([double]$__sec, [scriptblock]$__cond, [string]$__what, [int]$__every = 500) {
+  $__deadline = (Get-Date).AddSeconds($__sec)
+  $__last = $null
   $global:Seen = ''
   while ($true) {
-    try { $last = & $cond } catch { $last = $null; $global:Seen = "error: $($_.Exception.Message)" }
-    if ($last) { return $last }
-    if ((Get-Date) -gt $deadline) { throw "timed out after $sec s waiting for $what$(if ($global:Seen) { " (seen: $global:Seen)" })" }
-    Start-Sleep -Milliseconds $every
+    try { $__last = & $__cond } catch { $__last = $null; $global:Seen = "error: $($_.Exception.Message)" }
+    if ($__last) { return $__last }
+    if ((Get-Date) -gt $__deadline) { throw "timed out after $__sec s waiting for $__what$(if ($global:Seen) { " (seen: $global:Seen)" })" }
+    Start-Sleep -Milliseconds $__every
   }
 }
 
@@ -96,7 +98,7 @@ function FindBase {
 }
 function Api([string]$path) { Invoke-RestMethod "$global:Base$path" -TimeoutSec 15 }
 function Snap { Invoke-RestMethod "$global:Base/api/snap" -TimeoutSec 15 }
-function Week([int]$n = 7) { @(Invoke-RestMethod "$global:Base/api/week?n=$n" -TimeoutSec 15) }
+function Week([int]$n = 7) { @((Invoke-RestMethod "$global:Base/api/week?n=$n" -TimeoutSec 15) | ForEach-Object { $_ }) }
 # ApiGet returns @{Status; Body} without throwing on an error status.
 function ApiGet([string]$path) {
   $r = Invoke-WebRequest "$global:Base$path" -SkipHttpErrorCheck -TimeoutSec 15

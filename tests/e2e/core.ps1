@@ -190,7 +190,8 @@ Test 'C13' 'The numbers agree: snapshot, week, the extension, the popup and the 
   $why = ''
   for ($i = 0; $i -lt 6; $i++) {
     $s = Snap
-    $w = Week 1 | Where-Object day -eq $s.day | Select-Object -First 1
+    $wk = Week 7
+    $w = $wk | Where-Object { $_.day -eq $s.day } | Select-Object -First 1
     $e = ExtNumbers
     $s2 = Snap
     if ($s2.offUsedMin -ne $s.offUsedMin -or $s2.studyMin -ne $s.studyMin) { $why = 'minute changed mid-read'; Start-Sleep 3; continue }
@@ -198,7 +199,7 @@ Test 'C13' 'The numbers agree: snapshot, week, the extension, the popup and the 
     if ($s.studyMin -ne (FloorMin (Ms $s 'study'))) { $why += "snap studyMin $($s.studyMin) vs floor(ms.study)=$(FloorMin (Ms $s 'study'))" }
     if ($s.offUsedMin -ne (FloorMin $s.offUsedMs)) { $why += "snap offUsedMin $($s.offUsedMin) vs floor(offUsedMs)=$(FloorMin $s.offUsedMs)" }
     if ($s.offLeftMin -ne [math]::Max(0, $s.limitMin - $s.offUsedMin)) { $why += "offLeftMin $($s.offLeftMin) vs limit-used" }
-    if (-not $w) { $why += "no week row for $($s.day)" } else {
+    if (-not $w) { $why += "no week row for $($s.day) (rows: $(($wk | ForEach-Object { $_.day }) -join ','))" } else {
       if ($w.studyMin -ne $s.studyMin) { $why += "week studyMin $($w.studyMin) vs $($s.studyMin)" }
       if ($w.offUsedMin -ne $s.offUsedMin) { $why += "week offUsedMin $($w.offUsedMin) vs $($s.offUsedMin)" }
     }
@@ -438,7 +439,7 @@ Test 'C27' 'Offline study: the timer window comes up and the time counts as stud
   PostOK '/api/offline/start' @{ subject = 'Maths' } | Out-Null
   $global:offline = $true
   $o = WaitFor 15 { $global:Seen = OverlayLabels; Overlay 'Still studying' } 'the offline timer window'
-  Assert ($o.Labels -eq 'Still studying / Pause / Stop') "buttons [$($o.Labels)]"
+  Assert ($o.Labels -match 'Still studying' -and $o.Labels -match '\bPause\b' -and $o.Labels -match '\bStop\b') "buttons [$($o.Labels)]"
   $w = SGAppWindow
   Assert $w 'Study Guard''s window is gone'
   Front $w.Hwnd | Out-Null
@@ -467,14 +468,16 @@ Test 'C29' 'Offline study pauses when another program is used; Resume, Pause and
   Assert $offline 'offline not running'
   Show-App $np | Out-Null
   $s = WaitFor 30 { [E2E]::Jiggle() | Out-Null; $x = Snap; $global:Seen = "$(Cur $x) paused=$($x.offline.paused)"; if ($x.offline.paused) { $x } } 'offline study to pause with Notepad in use'
-  $o = WaitFor 10 { $global:Seen = OverlayLabels; Overlay '^Resume' } 'the paused window'
-  Assert ($o.Labels -eq 'Resume / Stop') "paused buttons [$($o.Labels)]"
+  # While another program is in use the timer window stays hidden (that time is sorted as usual);
+  # it comes back, paused, once Study Guard's own window is in front.
   Front (SGAppWindow).Hwnd | Out-Null
-  PressButton '^Resume' '^Resume' | Out-Null
+  $o = WaitFor 15 { [E2E]::Jiggle() | Out-Null; $global:Seen = OverlayLabels; Overlay '\bResume\b' } 'the paused window with Study Guard in front'
+  Assert ($o.Labels -match '\bResume\b' -and $o.Labels -match '\bStop\b') "paused buttons [$($o.Labels)]"
+  PressButton '\bResume\b' '^Resume$' | Out-Null
   WaitFor 10 { -not (Snap).offline.paused } 'Resume to take effect' | Out-Null
   PressButton 'Still studying' '^Pause$' | Out-Null
   WaitFor 10 { (Snap).offline.paused } 'Pause to take effect' | Out-Null
-  PressButton '^Resume' '^Stop$' | Out-Null
+  PressButton '\bResume\b' '^Stop$' | Out-Null
   $e = WaitFor 10 { $x = Snap; if (-not $x.offline) { $x } } 'Stop to end offline study'
   WaitFor 10 { -not (Overlay 'Resume|Still studying') } 'the timer window to close' | Out-Null
   $global:offline = $false

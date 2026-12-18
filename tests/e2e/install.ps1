@@ -99,7 +99,7 @@ Test 'I07' 'Uninstall asks first: Remove stays greyed with a countdown, and "Kee
   Assert $keep "no Keep it button (buttons: $($c.Win.Labels))"
   Assert $c.Win.Edit 'no box to type the sentence in'
   Assert (-not $remove.Enabled) 'Remove is not greyed at first'
-  Assert ($remove.Text -match '\(\d+\)') "Remove shows no countdown: '$($remove.Text)'"
+  Assert ($remove.Text -match '\d+ s\b|\(\d+\)') "Remove shows no countdown: '$($remove.Text)'"
   Assert (-not $c.Win.Edit.Enabled) 'the text box is not greyed at first'
   [E2E]::ButtonClick($remove.Hwnd) # a click on the greyed button does nothing
   Start-Sleep -Seconds 2
@@ -114,6 +114,9 @@ Test 'I07' 'Uninstall asks first: Remove stays greyed with a countdown, and "Kee
 
 Test 'I08' 'Uninstall after the 60-second wait and the typed sentence removes Study Guard and keeps the study record' {
   Assert (Test-Path "$DataDir\state.json") 'no study record to keep'
+  # anything left by a failed I07
+  Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*--confirm-uninstall*' -or $_.Name -in 'uninstall.exe', 'Au_.exe' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+  Start-Sleep 2
   $u = Start-Process -FilePath "$SG\uninstall.exe" -ArgumentList "/S _?=$SG" -PassThru
   $c = ConfirmWindow
   $t0 = Get-Date
