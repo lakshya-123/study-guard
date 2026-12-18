@@ -340,15 +340,20 @@ function Pause-Input { Set-Content $global:NoJiggle 'stop' }
 function Resume-Input { Remove-Item $global:NoJiggle -ErrorAction SilentlyContinue; [E2E]::Jiggle() | Out-Null }
 
 # ---------- time zones ----------
-# Pick-Zone: a Windows time zone (no daylight saving preferred) whose local time now is in [fromH, toH) hours.
-function Pick-Zone([double]$fromH, [double]$toH) {
+# Pick-Zone: a Windows time zone whose local time now is in [fromH, toH) hours, preferring zones without
+# daylight saving; with -Latest, the one whose local time is latest (the shortest wait for what comes next).
+function Pick-Zone([double]$fromH, [double]$toH, [switch]$Latest) {
   $utc = [DateTime]::UtcNow
+  $best = $null; $bestH = -1
   foreach ($z in [TimeZoneInfo]::GetSystemTimeZones() | Sort-Object { [int]$_.SupportsDaylightSavingTime }, { $_.BaseUtcOffset }) {
     $h = ($utc + $z.GetUtcOffset($utc)).TimeOfDay.TotalHours
-    if ($h -ge $fromH -and $h -lt $toH) { return $z }
+    if ($h -lt $fromH -or $h -ge $toH) { continue }
+    if (-not $Latest) { return $z }
+    if ($h -gt $bestH + 0.001) { $best = $z; $bestH = $h }
   }
-  return $null
+  return $best
 }
+
 function Set-Zone($z) {
   & tzutil /s $z.Id
   if ($LASTEXITCODE -ne 0) { throw "tzutil /s '$($z.Id)' failed" }
