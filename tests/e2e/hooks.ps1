@@ -65,7 +65,7 @@ Test 'H02' 'A full day: the numbers agree everywhere and are floored the one way
     elseif ([math]::Abs($seg - [long]$pd.ms.study) -gt 1000) { $bad += "$($d.day) study segments sum to $seg ms vs ms.study $($pd.ms.study)" }
   }
   if ($bad.Count) { Bug ($bad -join '; ') }
-  $rows = @(Api '/api/review')
+  $rows = ApiList '/api/review'
   Assert ($rows.Count -ge 5) "review has $($rows.Count) rows"
   "today study $($s.studyMin) min, off-task $($s.offUsedMin) of $($s.limitMin) (untracked $([int]((Ms $s 'untracked')/60000)) min); week of $($w.Count) days agrees; review $($rows.Count) rows"
 }

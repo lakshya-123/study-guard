@@ -51,7 +51,7 @@ Test 'U02' "Installing $want over it keeps the day and its counts" {
   "version $($i.version); day $($new.day); offtask $([int]((Ms $old 'offtask')/1000)) -> $([int]((Ms $new 'offtask')/1000)) s; data files kept"
 }
 
-Test 'U03' 'The upgrade keeps his settings and merges the new default rules' {
+Test 'U03' 'The upgrade keeps the chosen settings and merges the new default rules' {
   Assert $new 'upgrade failed'
   $st = $new.settings
   if ($new.pending) { $st = $new.pending }

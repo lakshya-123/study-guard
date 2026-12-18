@@ -111,7 +111,7 @@ Test 'C06' 'Watch-only day: "This is study" from the pill counts as study at onc
 }
 
 Test 'C07' '/api/review lists what was used today with its bucket' {
-  $rows = @(Api '/api/review')
+  $rows = ApiList '/api/review'
   $names = ($rows | ForEach-Object { "$($_.name)=$($_.bucket)" }) -join ', '
   Assert ($rows | Where-Object { $_.name -match 'youtube' -and $_.bucket -eq 'offtask' -and $_.canMarkStudy -eq $false }) "no youtube row ($names)"
   Assert ($rows | Where-Object { $_.name -match 'vlc' -and $_.bucket -eq 'offtask' }) "no vlc row ($names)"
@@ -371,12 +371,13 @@ Test 'C23' '"This is study" from the pill: not counted today, study from tomorro
   Wait-Pill $id { param($p) $p.study } 'the Study button during the pass' | Out-Null
   Cdp click $id 'pill:Study' | Out-Null
   $p = Wait-Pill $id { param($p) $p.note -match 'tomorrow|study' } 'the mark message' 15
-  Assert ($p.note -match "^wikipedia\.org won't count against you for the rest of today, and counts as study from tomorrow \(4 AM\)\. 2 marks left today\.$") "message '$($p.note)'"
+  Assert ($p.note -match "^((en\.)?wikipedia\.org) won't count against you for the rest of today, and counts as study from tomorrow \(4 AM\)\. 2 marks left today\.$") "message '$($p.note)'"
+  $name = $Matches[1]
   $s = Wait-Current 'essential' 'wikipedia'
-  Assert (@($s.marked) -contains 'wikipedia.org' -and $s.marksLeft -eq 2) "marked $(@($s.marked) -join ',') left $($s.marksLeft)"
-  $ra = RuleOf $s.settings 'site' 'wikipedia.org/*'
+  Assert (@($s.marked) -contains $name -and $s.marksLeft -eq 2) "marked $(@($s.marked) -join ',') left $($s.marksLeft)"
+  $ra = RuleOf $s.settings 'site' "$name/*"
   Assert ($ra -and $ra.cat -eq 'essential') "today's rule: $(J $ra)"
-  $rp = RuleOf $s.pending 'site' 'wikipedia.org/*'
+  $rp = RuleOf $s.pending 'site' "$name/*"
   Assert ($rp -and $rp.cat -eq 'study' -and $rp.enabled) "tomorrow's rule: $(J $rp)"
   "'$($p.note)'; now $(Cur $s)"
 }
@@ -515,6 +516,17 @@ Test 'C31' 'During a focus block study still counts and an off-task program gets
   $o = WaitFor 15 { Overlay 'Back to study' } 'the block window over vlc' 200
   Show-App $np | Out-Null
   "ncert study during focus; block window [$($o.Labels)] over vlc"
+}
+
+Test 'C32' '"Report a problem" saves the report with what was counted at the time, and lists it' {
+  $e = Post '/api/problem' @{ text = '   ' }
+  Assert ($e.Status -ne 200 -and $e.Body.error -eq 'Write what went wrong first.') "empty report: $($e.Status) $(J $e.Body)"
+  $text = "e2e report $(Get-Random)"
+  PostOK '/api/problem' @{ text = $text } | Out-Null
+  $p = ApiList '/api/problems'
+  Assert ($p.Count -ge 1 -and $p[0].text -eq $text) "newest report: $(J $p[0])"
+  Assert ($p[0].now -match '^[a-z]+: ' -and $p[0].time -match '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$') "report fields: $(J $p[0])"
+  "saved and listed: $(J $p[0])"
 }
 
 Save-Logs
