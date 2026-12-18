@@ -1,0 +1,156 @@
+name: End-to-end
+
+# Every user-facing feature, tested on a real Windows runner with the real installer, real windows, real
+# idle time, the real clock crossing 4 AM and real Chrome tabs with the installed extension (tests/e2e/).
+# Each test prints PASS or FAIL with a reason; the run fails on any FAIL. The results (and logs) are also
+# pushed to the branch e2e-results, for machines that can't download artifacts: tools/fetch_e2e.sh.
+
+on:
+  push:
+    branches: [r2-e2e]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install NSIS
+        run: sudo apt-get update && sudo apt-get install -y nsis
+      - name: Build and test (the release build)
+        run: bash build.sh
+      - name: Test build of the program (test hooks on, counts in any session)
+        run: |
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags sgtest -trimpath \
+            -ldflags "-H windowsgui -X main.testAnySession=1" -o dist/StudyGuard-sgtest.exe ./cmd/studyguard
+      - name: The release program has no test hooks; the test build has them
+        run: |
+          if grep -a -q '/api/test/' dist/files/StudyGuard.exe; then echo 'the release StudyGuard.exe contains the test hooks' >&2; exit 1; fi
+          grep -a -q '/api/test/' dist/StudyGuard-sgtest.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e2e-build
+          path: dist/
+          retention-days: 2
+
+  # The last release, built from its own commit, for the upgrade test.
+  build-previous:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fb3972937181c3d6139e28ad46d6f712de609ed2 # Study Guard 1.0.0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install NSIS
+        run: sudo apt-get update && sudo apt-get install -y nsis
+      - name: Build 1.0.0
+        run: bash build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e2e-previous
+          path: dist/StudyGuard-Setup-*.exe
+          retention-days: 2
+
+  e2e:
+    needs: [build, build-previous]
+    runs-on: windows-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [install, core, rollover, upgrade, hooks]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: e2e-build
+          path: dist
+      - uses: actions/download-artifact@v4
+        if: matrix.suite == 'upgrade'
+        with:
+          name: e2e-previous
+          path: previous
+      - name: Run tests/e2e/${{ matrix.suite }}.ps1
+        shell: pwsh
+        run: |
+          $env:E2E_OUT = Join-Path $env:RUNNER_TEMP 'e2e-out'
+          New-Item -ItemType Directory -Force $env:E2E_OUT | Out-Null
+          $setup = (Resolve-Path dist\StudyGuard-Setup-*.exe).Path
+          Write-Host "session $((Get-Process -Id $PID).SessionId); $(Get-Date -Format o); node $(node --version)"
+          switch ('${{ matrix.suite }}') {
+            'upgrade' { & tests/e2e/upgrade.ps1 -Previous (Resolve-Path previous\StudyGuard-Setup-1.0.0.exe).Path -Setup $setup }
+            'hooks'   { & tests/e2e/hooks.ps1 -Setup $setup -TestExe (Resolve-Path dist\StudyGuard-sgtest.exe).Path }
+            default   { & "tests/e2e/${{ matrix.suite }}.ps1" -Setup $setup }
+          }
+          exit $LASTEXITCODE
+      - name: Results
+        if: always()
+        shell: pwsh
+        run: |
+          $o = Join-Path $env:RUNNER_TEMP 'e2e-out'
+          New-Item -ItemType Directory -Force $o | Out-Null
+          $f = Join-Path $o 'results-${{ matrix.suite }}.txt'
+          if (-not (Test-Path $f) -or -not (Get-Content $f)) { Set-Content $f 'FAIL ${{ matrix.suite }}/RUN The test script ran to the end :: it stopped before writing results (see the job log)' }
+          elseif (-not (Select-String -Path $f -Pattern '^# ' -Quiet)) { Add-Content $f 'FAIL ${{ matrix.suite }}/RUN The test script ran to the end :: it stopped part way (see the job log)' }
+          Get-Content $f
+          Get-Content "$env:ProgramData\StudyGuard\data\*.log" -Tail 60 -ErrorAction SilentlyContinue | Set-Content (Join-Path $o '${{ matrix.suite }}-agent-tail.txt')
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-out-${{ matrix.suite }}
+          path: ${{ runner.temp }}/e2e-out/
+          retention-days: 7
+
+  # The results as text on the branch e2e-results (only the newest run is kept there).
+  publish:
+    needs: e2e
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: e2e-out-*
+          path: out
+      - name: Summary, and push it to e2e-results
+        env:
+          RUN_ID: ${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p pub/logs
+          for s in install core rollover upgrade hooks; do
+            f="out/e2e-out-$s/results-$s.txt"
+            if [ -f "$f" ]; then cat "$f"; else echo "FAIL $s/RUN The job produced results :: no results file (the job did not run or its upload failed)"; fi
+          done | sed 's/\r$//' > pub/results.txt
+          { echo "End-to-end run $RUN_ID (commit $SHA)"; echo "PASS: $(grep -c '^PASS' pub/results.txt || true)  FAIL: $(grep -c '^FAIL' pub/results.txt || true)"; echo; cat pub/results.txt; } > pub/latest.txt
+          cp -r out/. pub/logs/ 2>/dev/null || true
+          printf '%s\n' "$RUN_ID" > pub/run.txt
+          cat pub/latest.txt
+          { echo '```'; cat pub/latest.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          cd pub
+          git init -q -b e2e-results
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "End-to-end results of run $RUN_ID ($SHA)"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${REPO}.git" e2e-results:e2e-results
+          if grep -q '^FAIL' results.txt; then echo "some end-to-end tests failed" >&2; exit 1; fi
