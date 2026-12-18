@@ -627,12 +627,13 @@ func (a *Agent) openApp(url string) {
 	if recent {
 		return
 	}
-	a.P.OpenApp(url)
 	// The engine takes the Chrome window that now opens with our title as Study Guard's own: Essential,
-	// and it never pauses offline study, even before the extension is connected.
+	// and it never pauses offline study, even before the extension is connected. Told first: OpenApp waits
+	// (a few seconds) until the page has loaded, and the window shows meanwhile.
 	if e := a.Engine(); e != nil {
 		e.AppOpened(a.P.Mono())
 	}
+	a.P.OpenApp(url)
 }
 
 // Menu item IDs (the same numbers the Windows tray uses).

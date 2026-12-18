@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -38,36 +39,95 @@ func ChromePath() string {
 	return ""
 }
 
-// OpenApp opens a page of Study Guard in its own Chrome window, or the default browser when Chrome isn't found.
+// OpenApp opens a page of Study Guard in its own Chrome window, checks that the page loaded and falls back to
+// a normal tab, then the default browser, when it didn't (see AppLauncher). seen reports whether the page
+// asked the server for its script since a time (nil: only the window title is watched); log gets each step.
 //
-// Blank window (#9): when chrome.exe starts with the page as the very first navigation of a new browser
-// process, Chrome can show the app window before its first tab is ready and never commit that navigation:
-// the window stays white and keeps the made-up app name ("127.0.0.1_/") as its title. A URL handed to a
-// Chrome that is already running always loads. So when no Chrome is running yet, start the browser first
-// with no window, wait (at most a few seconds) until it is up, and then hand it the app window.
-func OpenApp(url string) {
+// When no Chrome is running yet, the browser is started first with no window, because the very first
+// navigation of a new Chrome process is the one seen staying blank; an address handed to a Chrome that is
+// already running loads at once.
+func OpenApp(url string, seen func(time.Time) bool, log func(string, ...any)) string {
 	c := ChromePath()
-	if c == "" {
-		Open(url)
-		return
-	}
-	if !chromeUp(c) {
-		pre := exec.Command(c, "--no-startup-window")
-		if pre.Start() == nil {
+	l := &AppLauncher{
+		Chrome:  c,
+		Running: func() bool { return chromeUp(c) },
+		PreStart: func() bool {
+			pre := exec.Command(c, "--no-startup-window")
+			if pre.Start() != nil {
+				return false
+			}
 			go pre.Wait()
 			for deadline := time.Now().Add(6 * time.Second); time.Now().Before(deadline) && !chromeUp(c); {
 				time.Sleep(100 * time.Millisecond)
 			}
 			time.Sleep(300 * time.Millisecond) // let it finish starting before it takes the hand-off
+			return chromeUp(c)
+		},
+		StartApp: func(u string) error { return startChrome(c, "--app="+u, "--window-size=1180,760") },
+		StartTab: func(u string) error { return startChrome(c, u) },
+		Default:  Open,
+		Windows:  func() []ChromeWin { return chromeWindows(c) },
+		Close:    func(h uintptr) { call(pPostMessageW, h, wmClose, 0, 0) },
+		PageSeen: seen,
+		Now:      time.Now,
+		Sleep:    time.Sleep,
+		Log:      log,
+	}
+	return l.Open(url)
+}
+
+
+func startChrome(c string, args ...string) error {
+	cmd := exec.Command(c, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: false}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait()
+	return nil
+}
+
+var (
+	pEnumWindows = user32.NewProc("EnumWindows")
+	topMu        sync.Mutex
+	topList      []uintptr
+	// one callback for the life of the program (Windows callbacks are never freed)
+	topCb = syscall.NewCallback(func(h, _ uintptr) uintptr {
+		if len(topList) < 4096 {
+			topList = append(topList, h)
+		}
+		return 1
+	})
+)
+
+// chromeWindows: the visible top-level browser windows (class Chrome_WidgetWin_1, with a title) of this chrome.exe.
+func chromeWindows(chromePath string) []ChromeWin {
+	topMu.Lock()
+	topList = topList[:0]
+	call(pEnumWindows, topCb, 0)
+	hs := append([]uintptr(nil), topList...)
+	topMu.Unlock()
+	var out []ChromeWin
+	pids := map[uint32]bool{}
+	for _, h := range hs {
+		if call(pIsWindowVisible, h) == 0 || className(h) != "Chrome_WidgetWin_1" {
+			continue
+		}
+		t := windowText(h)
+		if t == "" {
+			continue
+		}
+		pid := windowPid(h)
+		ok, known := pids[pid]
+		if !known {
+			ok = strings.EqualFold(filepath.Clean(ImagePath(pid)), filepath.Clean(chromePath))
+			pids[pid] = ok
+		}
+		if ok {
+			out = append(out, ChromeWin{Hwnd: h, Title: t})
 		}
 	}
-	cmd := exec.Command(c, "--app="+url, "--window-size=1180,760")
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: false}
-	if cmd.Start() == nil {
-		go cmd.Wait()
-		return
-	}
-	Open(url)
+	return out
 }
 
 var pFindWindowExW = user32.NewProc("FindWindowExW")

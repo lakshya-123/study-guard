@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -92,13 +94,19 @@ func main() {
 			}
 		},
 	}
-	if err := srv.Listen(); err != nil {
+	p.seen = &agent.PageSeen{}
+	p.log = lg
+	if ln, err := listenFirst(server.Ports); err != nil {
 		lg.Printf("couldn't open the local page: %v", err)
 		p.ui.Notify("Study Guard can't open its window", "Another program is using its ports. Counting still works. Restart the laptop to fix the window.", true)
 	} else {
+		srv.ListenOn(ln)
 		a.Srv = srv
+		// The same server as srv.Serve, with PageSeen around it so the app window's launcher can tell a page
+		// that loaded from a window that stayed blank (N1).
+		hs := &http.Server{Handler: p.seen.Wrap(srv.Handler()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
 		go func() {
-			if err := srv.Serve(); err != nil {
+			if err := hs.Serve(ln); err != nil {
 				lg.Printf("local page stopped: %v", err)
 			}
 		}()
@@ -139,6 +147,19 @@ func main() {
 	<-done
 	p.ui.RemoveTray()
 	time.Sleep(200 * time.Millisecond) // let the window thread remove the icon
+}
+
+// listenFirst takes the first free port on 127.0.0.1 (as server.Listen does).
+func listenFirst(ports []int) (net.Listener, error) {
+	var last error
+	for _, port := range ports {
+		ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if err == nil {
+			return ln, nil
+		}
+		last = err
+	}
+	return nil, last
 }
 
 func hm(ms int64) string {
@@ -220,7 +241,7 @@ func openRunning(sid uint32) {
 		return info, nil
 	}
 	if u := agent.FindRunning(sid, []int{47615, 47616, 47617}, get, 10, 500*time.Millisecond, time.Sleep); u != "" {
-		win.OpenApp(u)
+		win.OpenApp(u, nil, func(f string, a ...any) {})
 		return
 	}
 	win.MessageBox("Study Guard", "Study Guard is running, but its window couldn't be found. Use the tray icon near the clock.", 0x40)
@@ -275,6 +296,8 @@ type plat struct {
 	audio   *win.Audio
 	data    *win.Mutex
 	resumed atomic.Bool
+	seen    *agent.PageSeen
+	log     *log.Logger
 }
 
 func (p *plat) Mono() time.Duration { return time.Duration(win.TickMs()-p.start) * time.Millisecond }
@@ -316,7 +339,17 @@ func (p *plat) SetMute(key string, mute bool) {
 		p.audio.SetMute(key, mute)
 	}
 }
-func (p *plat) OpenApp(url string) { win.OpenApp(url) }
+func (p *plat) OpenApp(url string) {
+	var seen func(time.Time) bool
+	if p.seen != nil {
+		seen = p.seen.Since
+	}
+	logf := func(string, ...any) {}
+	if p.log != nil {
+		logf = p.log.Printf
+	}
+	win.OpenApp(url, seen, logf)
+}
 func (p *plat) Boot() (string, time.Duration) {
 	return win.BootID(), win.SinceBoot()
 }
