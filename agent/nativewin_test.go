@@ -63,7 +63,7 @@ func TestLimitBlockWindow(t *testing.T) {
 	if left := sn.PassesPerDay - sn.PassesUsed; left > 0 && !strings.Contains(w.Body, "use a pass ("+strconv.Itoa(left)) {
 		t.Fatalf("body %q should say a pass is left", w.Body)
 	}
-	if !strings.Contains(w.Body, "WordPad is off-task") {
+	if !strings.HasPrefix(w.Body, "WordPad is blocked until 4 AM.") {
 		t.Fatalf("body %q: friendly program name", w.Body)
 	}
 	if strings.Contains(w.Body, "if you have one left") {
@@ -138,7 +138,7 @@ func TestPausedOfflineWindow(t *testing.T) {
 	a.OnButton(WinOffline, 0, "") // Pause
 	run(a, f, 2*time.Minute)
 	w := f.shown[WinOfflinePaused]
-	if w.Buttons[0] != "Resume" || w.Styles[0] != "primary" || w.Styles[1] != "quiet" || w.Stats[0].Tone != "muted" {
+	if w.Buttons[0] != "Resume" || w.Styles[0] != "primary" || w.Styles[1] != "secondary" || w.Stats[0].Tone != "muted" {
 		t.Fatalf("paused window %+v", w)
 	}
 	if w.Stats[0].Value < clock || !strings.HasPrefix(w.Stats[0].Value, "3:") {

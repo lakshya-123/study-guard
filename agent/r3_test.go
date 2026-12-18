@@ -84,11 +84,11 @@ func TestR3OfflineCheckYes(t *testing.T) {
 	}
 }
 
-// Tray icons follow the round-3 colour rule; the tooltip leads with what's left.
+// Tray icons follow the round-3 colour rule; the tooltip says the state and the day's numbers.
 func TestR3TrayStates(t *testing.T) {
 	now := start
 	tp := func(d time.Duration) *time.Time { x := now.Add(d); return &x }
-	base := core.Snapshot{Now: now, LimitMin: 30, OffLeftMin: 18, PassesPerDay: 3, PassesUsed: 1, Ms: map[core.Bucket]int64{core.BStudy: 3 * 3600_000}}
+	base := core.Snapshot{Now: now, LimitMin: 30, OffUsedMin: 12, OffLeftMin: 18, PassesPerDay: 3, PassesUsed: 1, Ms: map[core.Bucket]int64{core.BStudy: 3 * 3600_000}}
 	off := &core.Offline{Active: true, Subject: "Quant"}
 	cases := []struct {
 		name string
@@ -97,15 +97,15 @@ func TestR3TrayStates(t *testing.T) {
 		want string
 		tip  string
 	}{
-		{"study", core.BStudy, nil, TrayStudy, "18 min off-task left"},
-		{"off-task", core.BOffTask, nil, TrayOffTask, "18 min off-task left"},
-		{"near", core.BOffTask, func(s *core.Snapshot) { s.OffLeftMin = 9 }, TrayNear, "9 min off-task left"},
+		{"study", core.BStudy, nil, TrayStudy, "Studied 3h 00m · Off-task 12 of 30 min used"},
+		{"off-task", core.BOffTask, nil, TrayOffTask, "Off-task 12 of 30 min used"},
+		{"near", core.BOffTask, func(s *core.Snapshot) { s.OffUsedMin, s.OffLeftMin = 21, 9 }, TrayNear, "Off-task 21 of 30 min used"},
 		{"away", core.BAway, nil, TrayAway, ""},
-		{"blocked", core.BOffTask, func(s *core.Snapshot) { s.Blocking, s.BlockReason, s.OffLeftMin = true, "limit", 0 }, TrayBlock, "0 min off-task left"},
+		{"blocked", core.BOffTask, func(s *core.Snapshot) { s.Blocking, s.BlockReason, s.OffUsedMin, s.OffLeftMin = true, "limit", 30, 0 }, TrayBlock, "Off-task blocked until 4 AM"},
 		{"focus", core.BOffTask, func(s *core.Snapshot) {
 			s.Blocking, s.BlockReason, s.FocusUntil = true, "focus", tp(37*time.Minute+15*time.Second)
 		}, TrayFocus, "37:15 left"},
-		{"pass", core.BOffTask, func(s *core.Snapshot) { s.PassUntil, s.PassLeftSec = tp(204*time.Second), 204 }, TrayPass, "Pass 03:24 left · 2 passes left"},
+		{"pass", core.BOffTask, func(s *core.Snapshot) { s.PassUntil, s.PassLeftSec = tp(204*time.Second), 204 }, TrayPass, "Pass 3:24 left · 2 passes left"},
 		{"offline", core.BStudy, func(s *core.Snapshot) { s.Offline, s.OfflineElapsedSec = off, 2700 }, TrayOffline, "45:00 so far"},
 		{"check", core.BAway, func(s *core.Snapshot) { s.Offline, s.OfflineAnswerBy = off, tp(15*time.Minute) }, TrayCheck, "Still studying Quant?"},
 	}
@@ -114,7 +114,7 @@ func TestR3TrayStates(t *testing.T) {
 		if c.mod != nil {
 			c.mod(&sn)
 		}
-		icon, tip := trayState(core.Action{Bucket: c.act}, sn, ist)
+		icon, tip := trayState(core.Action{Bucket: c.act}, sn, core.BlockInfo{Reason: sn.BlockReason, EndsText: "until 4 AM"}, ist)
 		if icon != c.want || !strings.Contains(tip, c.tip) {
 			t.Errorf("%s: %s %q, want %s with %q", c.name, icon, tip, c.want, c.tip)
 		}
@@ -127,9 +127,9 @@ func TestR3BackToPage(t *testing.T) {
 		bi   core.BlockInfo
 		want string
 	}{
-		{core.BlockInfo{BackURL: "https://www.khanacademy.org/math/x", BackTitle: "Profit and loss"}, "Back to Profit and loss"},
+		{core.BlockInfo{BackURL: "https://www.khanacademy.org/math/x", BackTitle: "Profit and loss"}, "Back to khanacademy.org"},
 		{core.BlockInfo{BackURL: "https://www.khanacademy.org/math/x"}, "Back to khanacademy.org"},
-		{core.BlockInfo{BackURL: "https://claude.ai/artifact/1", BackTitle: "A very long page title that goes on and on and on"}, "Back to A very long page title that goe…"},
+		{core.BlockInfo{BackURL: "https://claude.ai/artifact/1", BackTitle: "A very long page title that goes on and on and on"}, "Back to claude.ai"},
 		{core.BlockInfo{}, "Back to study"},
 		{core.BlockInfo{BackURL: "file:///C:/x.pdf", BackTitle: "x"}, "Back to study"},
 		{core.BlockInfo{BackURL: "javascript:alert(1)", BackTitle: "x"}, "Back to study"},
@@ -154,7 +154,7 @@ func TestR3BackToPage(t *testing.T) {
 	if !ok {
 		t.Fatal("no block")
 	}
-	if w.Buttons[0] != "Back to Profit and loss" || w.Styles[0] != "primary" {
+	if w.Buttons[0] != "Back to khanacademy.org" || w.Styles[0] != "primary" || w.Note != "Profit and loss" {
 		t.Fatalf("block buttons %v %v", w.Buttons, w.Styles)
 	}
 	a.OnButton("block", 0, "")

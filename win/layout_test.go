@@ -27,18 +27,20 @@ func sampleWindows() map[string]Content {
 	return map[string]Content{
 		"block": {FullScreen: true, State: StateBlock, Title: "Off-task time is used up for today",
 			Stats:   []Stat{{"Studied today", "4h 59m", ToneStudy}, {"Back at", "4 AM", ""}},
-			Body:    "VLC media player is off-task. Off-task programs are blocked until 4 AM. Open Study Guard to use a pass (2 passes left). Study sites and programs still work.",
-			Buttons: []string{"Back to Profit and loss", "Open Study Guard"}, Styles: []string{StylePrimary, StyleSecondary}},
+			Body:    "VLC media player is blocked until 4 AM. Open Study Guard to use a pass (2 left).",
+			Note:    "Profit and loss: 40 practice questions with answers and worked solutions, part 2 of the arithmetic set",
+			Buttons: []string{"Back to claude.ai", "Open Study Guard"}, Styles: []string{StylePrimary, StyleSecondary}},
 		"focus": {FullScreen: true, State: StateFocus, Title: "A focus block is on",
 			Stats:   []Stat{{"Left in this block", "28:14", ToneAccent}, {"Studied today", "4h 59m", ToneStudy}},
-			Body:    "VLC media player is off-task. Off-task programs are blocked until the focus block ends at 9:40 PM. Passes don't work during it.",
-			Buttons: []string{"Back to study", "Open Study Guard"}, Styles: []string{StylePrimary, StyleSecondary}},
+			Body:    "VLC media player is blocked until the focus block ends at 9:40 PM. Passes don't work during it.",
+			Note:    "Profit and loss: 40 practice questions",
+			Buttons: []string{"Back to a-very-long-study-site…", "Open Study Guard"}, Styles: []string{StylePrimary, StyleSecondary}},
 		"offline": {State: StateOffline, Title: "Offline study: Quant",
-			Stats:   []Stat{{"Offline study so far", "35:12", ToneStudy}},
+			Stats:   []Stat{{"So far", "35:12", ToneStudy}},
 			Body:    "Next check at about 9:27 PM. If you use the laptop, the timer pauses.",
-			Buttons: []string{"Pause", "Stop"}, Styles: []string{StyleSecondary, StyleQuiet}},
+			Buttons: []string{"Pause", "Stop"}, Styles: []string{StyleSecondary, StyleSecondary}},
 		"offline-check": {State: StateCheck, Title: "Still studying Quant?",
-			Stats:   []Stat{{"Offline study so far", "1:05:12", ToneWarn}},
+			Stats:   []Stat{{"So far", "1:05:12", ToneWarn}},
 			Body:    "The timer waits for your answer. Answer by 9:13 PM, or it stops.\nIf you stopped, the 65 min counted so far stays.",
 			Buttons: []string{"Yes, still studying", "No, I stopped"}, Styles: []string{StylePrimary, StyleSecondary}},
 		"away": {State: StateAway, Title: "Were you studying while away?",
@@ -206,7 +208,7 @@ func TestButtonOrder(t *testing.T) {
 	w := sampleWindows()
 	for name, want := range map[string][]int{
 		"block":     {1, 0}, // Open Study Guard, Back to study (primary, right)
-		"offline":   {1, 0}, // Stop (text button, left), Pause
+		"offline":   {0, 1}, // [Pause] [Stop], both secondary, right-aligned
 		"away":      {1, 0}, // No, I was on a break; Yes, I was studying (primary)
 		"uninstall": {0, 1}, // Remove (danger, left); Keep it (primary, right)
 	} {
@@ -352,7 +354,7 @@ func TestButtonLooks(t *testing.T) {
 	if Lighten(Hex(0x808080), 0) != Hex(0x808080) || Lighten(ColAccent, 0) != ColAccent {
 		t.Error("HSL round trip")
 	}
-	if CountdownLabel("Remove", 57) != "Remove in 57 s" || CountdownLabel("Remove", 0) != "Remove in 1 s" {
+	if CountdownLabel("Remove", 57) != "Remove in 0:57" || CountdownLabel("Remove", 0) != "Remove in 0:01" || CountdownLabel("Remove", 88) != "Remove in 1:28" {
 		t.Error("countdown label")
 	}
 }

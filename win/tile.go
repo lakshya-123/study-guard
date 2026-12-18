@@ -6,11 +6,14 @@ import (
 	"bytes"
 	"encoding/binary"
 	"math"
+	"strings"
 )
 
-// Tray icon states. The fill colour follows the one colour rule (round 3): red only when blocked, indigo
-// for a focus block, amber for a pass, being away, the offline check and the last 10 minutes; green for
-// study and offline study; grey otherwise. A small white mark tells states of one colour apart.
+// Tray icon states. The fill colour follows the one colour rule (round 3): red only when blocked or over
+// the limit, indigo for a focus block, amber for a pass, being away, a question waiting and the last 10
+// minutes; green for study and offline study; grey otherwise. A small white mark tells states of one
+// colour apart. A state may carry a corner dot ("study+near"): amber when 10 minutes or less of off-task
+// time are left, red when the limit is passed in remind mode, whatever is in front.
 const (
 	TileIdle    = "app"     // grey with two pause bars: not counting here (starting, another account)
 	TileStudy   = "study"   // green with a check mark
@@ -22,10 +25,37 @@ const (
 	TileAway    = "away"    // amber with three dots: away from the laptop
 	TileFocus   = "focus"   // indigo with a ring and a dot: a focus block
 	TileBlock   = "block"   // red with a bar: off-task things are blocked
+	TileAsk     = "ask"     // amber with "?": "Were you studying?" waits for an answer
+	TileOver    = "over"    // red with "!": off-task past the limit in remind mode (nothing is blocked)
 )
 
-// TileNames lists every tray icon state.
-var TileNames = []string{TileIdle, TileStudy, TileOffline, TileCheck, TileOffTask, TileNear, TilePass, TileAway, TileFocus, TileBlock}
+// Corner dots, added to a state's name.
+const (
+	DotNear = "+near" // amber corner dot: 10 minutes or less of off-task time left
+	DotOver = "+over" // red corner dot: past the limit in remind mode
+)
+
+// TileNames lists every tray icon state (without dots).
+var TileNames = []string{TileIdle, TileStudy, TileOffline, TileCheck, TileOffTask, TileNear, TilePass, TileAway, TileFocus, TileBlock, TileAsk, TileOver}
+
+// TileAll lists every icon the tray may show: each state, and each with either corner dot.
+var TileAll = func() []string {
+	out := append([]string(nil), TileNames...)
+	for _, st := range TileNames {
+		out = append(out, st+DotNear, st+DotOver)
+	}
+	return out
+}()
+
+// splitDot cuts a corner dot off a state's name: "study+near" -> "study", "+near".
+func splitDot(state string) (base, dot string) {
+	for _, d := range []string{DotNear, DotOver} {
+		if b, ok := strings.CutSuffix(state, d); ok {
+			return b, d
+		}
+	}
+	return state, ""
+}
 
 type rgbColor struct{ R, G, B uint8 }
 
@@ -36,7 +66,12 @@ var (
 	tileIndigo = rgbColor{0x2F, 0x5B, 0xEA} // accent (light), as the web's focus colour
 	tileRed    = rgbColor{0xD9, 0x30, 0x25}
 	tileWhite  = rgbColor{0xFF, 0xFF, 0xFF}
+	dotAmber   = rgbColor{0xF5, 0xA5, 0x24} // warn bar #F5A524
 )
+
+// The corner dot: its centre and radius, and the see-through gap around it, in units of the tile size
+// (6 px across at 16 px).
+const dotX, dotY, dotR, dotGap = 0.80, 0.20, 0.19, 0.06
 
 // TileFill is the fill colour of a state (exported for tests and docs).
 func TileFill(state string) (r, g, b uint8) {
@@ -45,18 +80,41 @@ func TileFill(state string) (r, g, b uint8) {
 }
 
 func tileFill(state string) rgbColor {
+	state, _ = splitDot(state)
 	switch state {
 	case TileStudy, TileOffline:
 		return tileGreen
-	case TileNear, TilePass, TileAway, TileCheck:
+	case TileNear, TilePass, TileAway, TileCheck, TileAsk:
 		return tileAmber
 	case TileFocus:
 		return tileIndigo
-	case TileBlock:
+	case TileBlock, TileOver:
 		return tileRed
 	}
 	return tileGrey
 }
+
+// DotColor is the corner dot's colour of a state, and whether it has one (exported for tests).
+func DotColor(state string) (r, g, b uint8, ok bool) {
+	switch _, d := splitDot(state); d {
+	case DotNear:
+		return dotAmber.R, dotAmber.G, dotAmber.B, true
+	case DotOver:
+		return tileRed.R, tileRed.G, tileRed.B, true
+	}
+	return 0, 0, 0, false
+}
+
+// questionMark: the "?" of TileAsk, as a polyline (an arc and its stem) plus a dot below.
+var questionMark = func() [][2]float64 {
+	var pts [][2]float64
+	const cx, cy, r = 0.5, 0.38, 0.15
+	for i := 0; i <= 16; i++ {
+		a := (165 - float64(i)*215/16) * math.Pi / 180 // from the left, over the top, to the lower right
+		pts = append(pts, [2]float64{cx + r*math.Cos(a), cy - r*math.Sin(a)})
+	}
+	return append(pts, [2]float64{0.5, 0.6})
+}()
 
 // distance from p to the segment a-b, all in units of the tile size
 func segDist(px, py, ax, ay, bx, by float64) float64 {
@@ -69,6 +127,7 @@ func segDist(px, py, ax, ay, bx, by float64) float64 {
 
 // mark returns the colour of the state's white mark at (x, y) in 0..1, or ok=false.
 func mark(state string, x, y float64) (rgbColor, bool) {
+	state, _ = splitDot(state)
 	const w = 0.075 // half the stroke width
 	ring := func(r float64) bool { d := math.Hypot(x-0.5, y-0.5); return d > r && d < r+2*w }
 	switch state {
@@ -94,8 +153,18 @@ func mark(state string, x, y float64) (rgbColor, bool) {
 		if math.Hypot(x-0.5, y-0.5) < 0.17 {
 			return tileWhite, true
 		}
-	case TileNear:
+	case TileNear, TileOver:
 		if segDist(x, y, 0.5, 0.24, 0.5, 0.56) < w || math.Hypot(x-0.5, y-0.76) < w*1.15 {
+			return tileWhite, true
+		}
+	case TileAsk:
+		for i := 1; i < len(questionMark); i++ {
+			a, b := questionMark[i-1], questionMark[i]
+			if segDist(x, y, a[0], a[1], b[0], b[1]) < w*0.9 {
+				return tileWhite, true
+			}
+		}
+		if math.Hypot(x-0.5, y-0.79) < w*1.15 {
 			return tileWhite, true
 		}
 	case TilePass: // an hourglass: top and bottom bars joined by an X
@@ -127,6 +196,8 @@ func inTile(x, y float64) bool {
 func TilePixels(state string, size int) []byte {
 	const ss = 4 // 4×4 samples per pixel
 	fill := tileFill(state)
+	dr, dg, db, hasDot := DotColor(state)
+	dot := rgbColor{dr, dg, db}
 	out := make([]byte, size*size*4)
 	for py := 0; py < size; py++ {
 		for px := 0; px < size; px++ {
@@ -135,6 +206,15 @@ func TilePixels(state string, size int) []byte {
 				for sx := 0; sx < ss; sx++ {
 					x := (float64(px) + (float64(sx)+0.5)/ss) / float64(size)
 					y := (float64(py) + (float64(sy)+0.5)/ss) / float64(size)
+					if hasDot {
+						// The dot sits over the corner, with a see-through gap that sets it off the tile.
+						if d := math.Hypot(x-dotX, y-dotY); d < dotR {
+							r, g, b, n = r+float64(dot.R), g+float64(dot.G), b+float64(dot.B), n+1
+							continue
+						} else if d < dotR+dotGap {
+							continue
+						}
+					}
 					if !inTile(x, y) {
 						continue
 					}

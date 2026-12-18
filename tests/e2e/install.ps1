@@ -99,8 +99,10 @@ Test 'I07' 'Uninstall asks first: Remove stays greyed with a countdown, and "Kee
   Assert $keep "no Keep it button (buttons: $($c.Win.Labels))"
   Assert $c.Win.Edit 'no box to type the sentence in'
   Assert (-not $remove.Enabled) 'Remove is not greyed at first'
-  Assert ($remove.Text -match '\d+ s\b|\(\d+\)') "Remove shows no countdown: '$($remove.Text)'"
-  Assert (-not $c.Win.Edit.Enabled) 'the text box is not greyed at first'
+  Assert ($remove.Text -match '\bin \d:\d\d$') "Remove shows no 'in 0:57' countdown: '$($remove.Text)'"
+  Assert ($remove.Text -notmatch '\b0\d:') "countdown with a leading zero: '$($remove.Text)'"
+  # The box takes typing at once (it has the keyboard and the hint "Type the sentence above").
+  Assert $c.Win.Edit.Enabled 'the text box is greyed; it should take typing from the start'
   [E2E]::ButtonClick($remove.Hwnd) # a click on the greyed button does nothing
   Start-Sleep -Seconds 2
   Assert (Get-Process -Id $c.Pid -ErrorAction SilentlyContinue) 'the greyed Remove button closed the window'
@@ -112,7 +114,7 @@ Test 'I07' 'Uninstall asks first: Remove stays greyed with a countdown, and "Kee
   "greyed: '$($remove.Text)'; Keep it -> uninstaller exit $($u.ExitCode), all kept"
 }
 
-Test 'I08' 'Uninstall after the 60-second wait and the typed sentence removes Study Guard and keeps the study record' {
+Test 'I08' 'Uninstall after the 60-second wait and the typed sentence removes Study Guard and keeps the study record; Remove stays greyed until the sentence matches' {
   Assert (Test-Path "$DataDir\state.json") 'no study record to keep'
   # anything left by a failed I07
   Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*--confirm-uninstall*' -or $_.Name -in 'uninstall.exe', 'Au_.exe' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
@@ -120,17 +122,26 @@ Test 'I08' 'Uninstall after the 60-second wait and the typed sentence removes St
   $u = Start-Process -FilePath "$SG\uninstall.exe" -ArgumentList "/S _?=$SG" -PassThru
   $c = ConfirmWindow
   $t0 = Get-Date
-  $remove = WaitFor 75 { $o = Overlay 'Remove' $c.Pid; $b = Button $o '^Remove'; if ($b -and $b.Enabled) { $b } } 'Remove to turn on' 1000
+  # The countdown ends ("Remove" without "in 0:57"), but with the box empty Remove stays greyed.
+  $remove = WaitFor 75 { $o = Overlay 'Remove' $c.Pid; $b = Button $o '^Remove$'; if ($b) { $b } } 'the countdown to end' 1000
   $waited = [int]((Get-Date) - $t0).TotalSeconds
-  Assert ($waited -ge 45) "Remove turned on after only $waited s"
+  Assert ($waited -ge 45) "the countdown ended after only $waited s"
+  Start-Sleep -Seconds 1
   $o = Overlay 'Remove' $c.Pid
+  Assert (-not (Button $o '^Remove$').Enabled) 'Remove is on with the box empty'
+  # A wrong sentence: still greyed, and a click does nothing.
   [E2E]::SetText($o.Edit.Hwnd, 'remove it')
-  Assert ([E2E]::Press($remove.Hwnd)) 'could not press Remove'
-  Start-Sleep -Seconds 3
+  Start-Sleep -Seconds 1
+  $o = Overlay 'Remove' $c.Pid
+  $b = Button $o '^Remove$'
+  Assert (-not $b.Enabled) 'Remove turned on for a wrong sentence'
+  [E2E]::ButtonClick($b.Hwnd)
+  Start-Sleep -Seconds 2
   Assert (Get-Process -Id $c.Pid -ErrorAction SilentlyContinue) 'a wrong sentence was accepted'
-  $o = WaitFor 10 { Overlay 'Remove' $c.Pid } 'the window after a wrong sentence'
+  # The sentence: Remove turns on.
   [E2E]::SetText($o.Edit.Hwnd, $Sentence)
-  Assert ([E2E]::Press((Button $o '^Remove').Hwnd)) 'could not press Remove'
+  $remove = WaitFor 10 { $o = Overlay 'Remove' $c.Pid; $b = Button $o '^Remove$'; if ($b -and $b.Enabled) { $b } } 'Remove to turn on for the sentence' 500
+  Assert ([E2E]::Press($remove.Hwnd)) 'could not press Remove'
   Assert ($u.WaitForExit(120000)) 'the uninstaller did not finish'
   Assert ($u.ExitCode -eq 0) "uninstaller exit code $($u.ExitCode)"
   WaitFor 20 { -not (Get-Service StudyGuardWatch -ErrorAction SilentlyContinue) } 'the service to go' | Out-Null
@@ -140,7 +151,7 @@ Test 'I08' 'Uninstall after the 60-second wait and the typed sentence removes St
   Assert (-not ($pol -and $null -ne $pol.IncognitoModeAvailability)) 'Chrome rules still set'
   Assert (-not (Get-Process StudyGuard -ErrorAction SilentlyContinue)) 'StudyGuard.exe still running'
   Assert (Test-Path "$DataDir\state.json") 'the study record was removed'
-  "Remove on after $waited s; wrong sentence refused; removed (exit 0); record kept"
+  "countdown over after $waited s; greyed while empty and for a wrong sentence; on for the sentence; removed (exit 0); record kept"
 }
 
 Get-Content "$env:ProgramData\StudyGuard\service.log" -ErrorAction SilentlyContinue | Set-Content (Join-Path $Out 'install-service-log.txt')

@@ -63,15 +63,9 @@ const (
 	wakeMsg     = wmApp + 2
 )
 
-// Menu item IDs.
-const (
-	MenuOpen = 100 + iota
-	MenuFocus
-	MenuOffline
-	MenuCheck
-	MenuSettings
-	MenuHelp
-)
+// MenuOpen is the menu item a click on the tray icon sends (the agent's MenuOpen too). The other items
+// come from MenuItems.
+const MenuOpen = 100
 
 // IconApp is the grey tray tile, used until the first state arrives. The tray icons are drawn in tile.go.
 const IconApp = TileIdle
@@ -172,7 +166,7 @@ func (u *UI) run(iconFiles map[string][]byte) {
 	if small <= 0 {
 		small = 16
 	}
-	for _, st := range TileNames {
+	for _, st := range TileAll {
 		if h := iconFromICO(TileICO(st, small), small); h != 0 {
 			u.icons[st] = h
 		}
@@ -381,8 +375,10 @@ func (u *UI) RemoveTray() {
 // NoTray starts the window thread without a tray icon (for the uninstall check).
 var NoTray bool
 
-// MenuStatus is shown as the first, greyed line of the tray menu.
-var MenuStatus = func() string { return "Study Guard" }
+// MenuItems gives the tray menu as it is now (the program fills it in; the agent decides the items).
+var MenuItems = func() []MenuItem {
+	return []MenuItem{{Text: "Study Guard", Grayed: true}, {Sep: true}, {ID: MenuOpen, Text: "Open Study Guard", Default: true}}
+}
 
 func (u *UI) showMenu() {
 	m := call(pCreatePopupMenu)
@@ -391,15 +387,27 @@ func (u *UI) showMenu() {
 	}
 	defer call(pDestroyMenu, m)
 	const mfString, mfGrayed, mfSep = 0x0, 0x1, 0x800
-	call(pAppendMenuW, m, mfString|mfGrayed, 0, uintptr(unsafe.Pointer(u16(MenuStatus()))))
-	call(pAppendMenuW, m, mfSep, 0, 0)
-	call(pAppendMenuW, m, mfString, MenuOpen, uintptr(unsafe.Pointer(u16("Open Study Guard"))))
-	call(pAppendMenuW, m, mfString, MenuFocus, uintptr(unsafe.Pointer(u16("Start a focus block"))))
-	call(pAppendMenuW, m, mfString, MenuOffline, uintptr(unsafe.Pointer(u16("Offline study…"))))
-	call(pAppendMenuW, m, mfSep, 0, 0)
-	call(pAppendMenuW, m, mfString, MenuCheck, uintptr(unsafe.Pointer(u16("Check the record"))))
-	call(pAppendMenuW, m, mfString, MenuSettings, uintptr(unsafe.Pointer(u16("Settings"))))
-	call(pAppendMenuW, m, mfString, MenuHelp, uintptr(unsafe.Pointer(u16("Setup and help"))))
+	var items []MenuItem
+	func() {
+		defer func() { recover() }()
+		items = MenuItems()
+	}()
+	if len(items) == 0 {
+		items = []MenuItem{{ID: MenuOpen, Text: "Open Study Guard", Default: true}}
+	}
+	for _, it := range items {
+		switch {
+		case it.Sep:
+			call(pAppendMenuW, m, mfSep, 0, 0)
+		case it.Grayed || it.ID == 0:
+			call(pAppendMenuW, m, mfString|mfGrayed, 0, uintptr(unsafe.Pointer(u16(it.Text))))
+		default:
+			call(pAppendMenuW, m, mfString, uintptr(it.ID), uintptr(unsafe.Pointer(u16(it.Text))))
+			if it.Default {
+				call(pSetMenuDefaultItem, m, uintptr(it.ID), 0) // bold: what a click on the icon does
+			}
+		}
+	}
 	var pt point
 	call(pGetCursorPos, uintptr(unsafe.Pointer(&pt)))
 	call(pSetForegroundWindow, u.hwnd)

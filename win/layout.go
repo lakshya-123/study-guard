@@ -8,6 +8,7 @@ package win
 // hasn't happened yet (bug #10: the full-screen block was once captured with no text).
 
 import (
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -50,6 +51,8 @@ type Content struct {
 	Styles     []string // one per button; missing ones are secondary
 	State      string
 	FullScreen bool
+	// Note is one 12px text-3 line under the numbers (the page "Back to ..." opens), cut with "…" to fit.
+	Note string
 }
 
 // TextRun is one line of text to draw.
@@ -90,13 +93,46 @@ type Layout struct {
 	Dividers []rect
 }
 
-// CountdownLabel is the label of a button that wakes up later: "Remove in 57 s" (the button is greyed
-// and says why, instead of a bare greyed label).
+// CountdownLabel is the label of a button that wakes up later: "Remove in 0:57" (the button is greyed and
+// says why, instead of a bare greyed label). The countdown is m:ss with no leading zero, as every
+// countdown in Study Guard.
 func CountdownLabel(label string, secs int) string {
 	if secs < 1 {
 		secs = 1
 	}
-	return label + " in " + strconv.Itoa(secs) + " s"
+	return label + " in " + strconv.Itoa(secs/60) + ":" + fmt.Sprintf("%02d", secs%60)
+}
+
+// SentenceMatches: has the person typed the sentence (case, spaces and a full stop at the end don't matter)?
+func SentenceMatches(typed, want string) bool {
+	norm := func(s string) string {
+		return strings.Join(strings.Fields(strings.ToLower(strings.Trim(strings.TrimSpace(s), ".!"))), " ")
+	}
+	return want != "" && norm(typed) == norm(want)
+}
+
+// FirstButtonOn: may a window's first button be pressed? Not while it counts down, and, when the window
+// asks for a sentence (match), not until the text box holds it.
+func FirstButtonOn(waiting bool, match, typed string) bool {
+	if waiting {
+		return false
+	}
+	return match == "" || SentenceMatches(typed, match)
+}
+
+// FitText cuts s with "…" so it is no wider than w (s as it is when it fits).
+func FitText(m Measurer, f FontRole, s string, w int32) string {
+	if m.Width(f, s) <= w {
+		return s
+	}
+	r := []rune(s)
+	for n := len(r) - 1; n > 0; n-- {
+		t := strings.TrimRight(string(r[:n]), " ") + "…"
+		if m.Width(f, t) <= w {
+			return t
+		}
+	}
+	return ""
 }
 
 // ButtonStyle is the style of button i (secondary when not given).
@@ -244,6 +280,19 @@ func Lay(c Content, m Measurer, dpi int, screen rect) Layout {
 		}
 	}
 
+	// The note: one small text-3 line under the numbers.
+	note := func() {
+		t := strings.Join(strings.Fields(c.Note), " ")
+		if t == "" {
+			return
+		}
+		y += px(spNoteGap)
+		if t = FitText(m, FontSmall, t, cw); t != "" {
+			L.Texts = append(L.Texts, TextRun{Font: FontSmall, Color: ColText3, Text: t, R: rect{x0, y, x0 + cw, y + line(FontSmall)}})
+		}
+		y += line(FontSmall)
+	}
+
 	if c.FullScreen {
 		body()
 		// The numbers in boxes, side by side when they fit, else one under another.
@@ -284,6 +333,7 @@ func Lay(c Content, m Measurer, dpi int, screen rect) Layout {
 			}
 			y += boxH
 		}
+		note()
 	} else {
 		// The key numbers, large, side by side when they fit, else one under another.
 		if len(c.Stats) > 0 {
@@ -315,6 +365,7 @@ func Lay(c Content, m Measurer, dpi int, screen rect) Layout {
 				y += n*rowH + (n-1)*px(spPara)
 			}
 		}
+		note()
 		body()
 	}
 

@@ -71,7 +71,7 @@ func (f *fake) Notify(title, text string, warn bool) {
 	f.notes = append(f.notes, title)
 	f.texts = append(f.texts, text)
 }
-func (f *fake) SetTray(icon, tip string) { f.tray = icon }
+func (f *fake) SetTray(icon, tip string) { f.tray = icon; f.tips = append(f.tips, tip) }
 func (f *fake) SetMute(k string, m bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

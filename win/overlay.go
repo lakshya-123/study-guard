@@ -13,17 +13,21 @@ import (
 
 // Window is what an overlay or prompt shows.
 type Window struct {
-	Name       string // "block", "away", "offline", "uninstall" ...
-	Title      string
-	Stats      []Stat // key numbers shown large, side by side
-	Body       string
-	Emph       string    // a line in bold just above the text box (the sentence to type)
-	Buttons    []string  // by number (OnButton gets the number); none is a default button
-	Styles     []string  // one per button: StylePrimary, StyleSecondary, StyleQuiet, StyleDanger
-	State      string    // StateBlock, StateFocus, ...: the colour of the bar at the top
-	Esc        string    // the button Esc presses ("" = Esc does nothing); only a safe choice
-	Edit       bool      // a text box under the body; Enter in it presses the first button
-	EnableAt   time.Time // the first button and the text box stay greyed until then (the button counts down)
+	Name     string // "block", "away", "offline", "uninstall" ...
+	Title    string
+	Stats    []Stat // key numbers shown large, side by side
+	Body     string
+	Emph     string    // a line in bold just above the text box (the sentence to type)
+	Buttons  []string  // by number (OnButton gets the number); none is a default button
+	Styles   []string  // one per button: StylePrimary, StyleSecondary, StyleQuiet, StyleDanger
+	State    string    // StateBlock, StateFocus, ...: the colour of the bar at the top
+	Esc      string    // the button Esc presses ("" = Esc does nothing); only a safe choice
+	Edit     bool      // a text box under the body; Enter in it presses the first button
+	EnableAt time.Time // the first button stays greyed until then (it counts down); the text box takes typing at once
+	// Match: with a text box, the first button also stays greyed until the box holds this sentence
+	// (SentenceMatches), so "Remove" never looks ready while the box is empty.
+	Match      string
+	Note       string    // a small text-3 line under the numbers (Content.Note)
 	ExpireAt   time.Time // closes by itself then, reported as ButtonTimeout
 	FullScreen bool      // covers the monitor of OverHwnd
 	OverHwnd   uintptr
@@ -90,9 +94,9 @@ func (u *UI) Show(w Window) {
 	u.Do(func() {
 		if o := u.byName[w.Name]; o != nil {
 			if sameStrings(o.w.Buttons, w.Buttons) && sameStrings(o.w.Styles, w.Styles) && o.w.Edit == w.Edit && o.w.FullScreen == w.FullScreen {
-				changed := o.w.Title != w.Title || o.w.Body != w.Body || o.w.Emph != w.Emph || o.w.State != w.State || !sameStats(o.w.Stats, w.Stats)
-				enableMoved := !o.w.EnableAt.Equal(w.EnableAt)
-				o.w.Title, o.w.Body, o.w.Emph, o.w.State, o.w.Stats, o.w.Esc = w.Title, w.Body, w.Emph, w.State, w.Stats, w.Esc
+				changed := o.w.Title != w.Title || o.w.Body != w.Body || o.w.Emph != w.Emph || o.w.State != w.State || o.w.Note != w.Note || !sameStats(o.w.Stats, w.Stats)
+				enableMoved := !o.w.EnableAt.Equal(w.EnableAt) || o.w.Match != w.Match
+				o.w.Title, o.w.Body, o.w.Emph, o.w.State, o.w.Stats, o.w.Esc, o.w.Note, o.w.Match = w.Title, w.Body, w.Emph, w.State, w.Stats, w.Esc, w.Note, w.Match
 				o.w.ExpireAt, o.w.EnableAt, o.w.OverHwnd = w.ExpireAt, w.EnableAt, w.OverHwnd
 				if enableMoved {
 					u.refreshButtons(o)
@@ -137,9 +141,9 @@ func (u *UI) Visible(name string) bool {
 }
 
 func (o *overlay) content() Content {
-	c := Content{Title: o.w.Title, Stats: o.w.Stats, Body: o.w.Body, Emph: o.w.Emph, Edit: o.w.Edit,
+	c := Content{Title: o.w.Title, Stats: o.w.Stats, Body: o.w.Body, Emph: o.w.Emph, Edit: o.w.Edit, Note: o.w.Note,
 		Buttons: append([]string(nil), o.w.Buttons...), Styles: o.w.Styles, State: o.w.State, FullScreen: o.w.FullScreen}
-	// A button that counts down is laid out at its widest ("Remove in 88 s"), so it doesn't move each second.
+	// A button that counts down is laid out at its widest ("Remove in 1:28"), so it doesn't move each second.
 	if !o.w.EnableAt.IsZero() && len(c.Buttons) > 0 {
 		c.Buttons[0] = CountdownLabel(c.Buttons[0], 88)
 	}
@@ -302,14 +306,17 @@ func (u *UI) moveControls(o *overlay, L Layout) {
 }
 
 func (u *UI) refreshButtons(o *overlay) {
-	on := o.w.EnableAt.IsZero() || !time.Now().Before(o.w.EnableAt)
+	waiting := !o.w.EnableAt.IsZero() && time.Now().Before(o.w.EnableAt)
+	on := FirstButtonOn(waiting, o.w.Match, u.editText(o))
 	o.enabled = on
 	for i, b := range o.buttons {
 		label := o.w.Buttons[i]
 		e := uintptr(1)
 		if !on && i == 0 {
 			e = 0
-			label = CountdownLabel(label, int(time.Until(o.w.EnableAt).Seconds())+1)
+			if waiting {
+				label = CountdownLabel(label, int(time.Until(o.w.EnableAt).Seconds())+1)
+			}
 		}
 		if o.labels[i] != label {
 			o.labels[i] = label
@@ -317,13 +324,6 @@ func (u *UI) refreshButtons(o *overlay) {
 		}
 		call(pEnableWindow, b, e)
 		call(pInvalidateRect, b, 0, 0)
-	}
-	if o.edit != 0 {
-		e := uintptr(0)
-		if on {
-			e = 1
-		}
-		call(pEnableWindow, o.edit, e)
 	}
 }
 
@@ -348,6 +348,9 @@ func (u *UI) pressed(o *overlay, i int) {
 		return
 	}
 	text := u.editText(o)
+	if i == 0 && o.w.Match != "" && !SentenceMatches(text, o.w.Match) {
+		return // never the first button for a sentence that doesn't match, whatever its look
+	}
 	name := o.w.Name
 	if u.OnButton != nil {
 		go u.OnButton(name, i, text)
@@ -649,11 +652,7 @@ func (u *UI) overlayProc(o *overlay, h uintptr, m uint32, wp, lp uintptr) (uintp
 		return 1, true
 	case wmCtlColorEdit, wmCtlColorStatic:
 		if lp != 0 && lp == o.edit {
-			col := ColText
-			if !o.enabled {
-				col = ColText3
-			}
-			call(pSetTextColor, wp, colorref(col))
+			call(pSetTextColor, wp, colorref(ColText))
 			call(pSetBkColor, wp, colorref(ColSurface2))
 			return u.brush(ColSurface2), true
 		}
@@ -668,6 +667,10 @@ func (u *UI) overlayProc(o *overlay, h uintptr, m uint32, wp, lp uintptr) (uintp
 			case 0x200: // EN_KILLFOCUS
 				o.editFocus = false
 				call(pInvalidateRect, h, 0, 0)
+			case 0x300: // EN_CHANGE: the first button wakes only once the sentence matches
+				if o.w.Match != "" {
+					u.refreshButtons(o)
+				}
 			}
 			return 0, true
 		}
@@ -691,7 +694,7 @@ func (u *UI) overlayProc(o *overlay, h uintptr, m uint32, wp, lp uintptr) (uintp
 			return 0, true
 		}
 		was := o.enabled
-		if !o.enabled { // counting down
+		if !o.enabled || o.w.Match != "" { // counting down, or waiting for the sentence
 			u.refreshButtons(o)
 		}
 		if was != o.enabled {

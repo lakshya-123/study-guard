@@ -65,13 +65,12 @@ func main() {
 	a.MutedFile = filepath.Join(dataDir, "muted-"+safe(os.Getenv("USERNAME"))+".json")
 	p.audio = win.StartAudio()
 	p.ui = win.StartUI(win.Icons(), a.OnMenu, func(bool) { p.resumed.Store(true) }, a.OnButton)
-	win.MenuStatus = func() string {
-		e := a.Engine()
-		if e == nil {
-			return "Study Guard: another account is counting"
+	win.MenuItems = func() []win.MenuItem {
+		var out []win.MenuItem
+		for _, m := range a.Menu() {
+			out = append(out, win.MenuItem{ID: m.ID, Text: m.Text, Default: m.Default, Grayed: m.Grayed, Sep: m.Sep})
 		}
-		sn := e.Snap(p.Mono())
-		return fmt.Sprintf("Studied %s · Off-task %d of %d min", hm(sn.Ms[core.BStudy]), core.FloorMin(sn.OffUsedMs), sn.LimitMin)
+		return out
 	}
 
 	srv := &server.Server{Get: a.Engine, Mono: p.Mono}
@@ -163,7 +162,6 @@ func listenFirst(ports []int) (net.Listener, error) {
 }
 
 // hm is the one duration rule: "4h 59m", "45 min", "0 min".
-func hm(ms int64) string { return core.FmtMin(ms) }
 
 // paths picks the shared data folder, falling back to this account's own folder when it can't be written.
 func paths() (string, string) {
@@ -252,7 +250,7 @@ func confirmUninstall() int {
 	var u *win.UI
 	u = win.StartUI(win.Icons(), nil, nil, func(name string, i int, text string) {
 		if i == 0 {
-			if normalize(text) != normalize(UninstallSentence) {
+			if !win.SentenceMatches(text, UninstallSentence) {
 				u.Show(uninstallWindow("That doesn't match. Type the sentence exactly, then press Remove.", time.Time{}))
 				return
 			}
@@ -272,19 +270,18 @@ func confirmUninstall() int {
 }
 
 // uninstallWindow: the sentence to type stands on its own line in bold, just above the box; the window
-// grows to fit all of it (at any text size). "Keep it" is the primary button (right, and what Esc
-// presses); "Remove" is a red outline on the left that counts down ("Remove in 57 s") before it wakes.
+// grows to fit all of it (at any text size). The box has the keyboard from the start, with the hint "Type
+// the sentence above". "Keep it" is the primary button (right, and what Esc presses); "Remove" is a red
+// outline on the left that counts down ("Remove in 0:57") and then stays greyed until the box holds the
+// sentence.
 func uninstallWindow(problem string, enableAt time.Time) win.Window {
 	body := "Removing Study Guard stops all tracking and blocking. If this is a weak moment, keep it.\nTo remove it, type this sentence in the box, then press Remove:"
 	if problem != "" {
 		body = problem
 	}
 	return win.Window{Name: "uninstall", State: win.StateWarn, Title: "Remove Study Guard?", Body: body, Emph: UninstallSentence,
-		Buttons: []string{"Remove", "Keep it"}, Styles: []string{win.StyleDanger, win.StylePrimary}, Esc: "Keep it", Edit: true, EnableAt: enableAt}
-}
-
-func normalize(s string) string {
-	return strings.Join(strings.Fields(strings.ToLower(strings.Trim(strings.TrimSpace(s), ".!"))), " ")
+		Buttons: []string{"Remove", "Keep it"}, Styles: []string{win.StyleDanger, win.StylePrimary}, Esc: "Keep it", Edit: true, EnableAt: enableAt,
+		Match: UninstallSentence}
 }
 
 // plat is the Windows side of agent.Platform.
@@ -327,7 +324,8 @@ func (p *plat) Show(w agent.Win) {
 		stats = append(stats, win.Stat{Label: s.Label, Value: s.Value, Tone: s.Tone})
 	}
 	p.ui.Show(win.Window{Name: w.Name, Title: w.Title, Stats: stats, Body: w.Body, Emph: w.Emph, Buttons: w.Buttons, Styles: w.Styles,
-		State: w.State, Esc: w.Esc, Edit: w.Edit, EnableAt: w.EnableAt, ExpireAt: w.ExpireAt, FullScreen: w.FullScreen, OverHwnd: uintptr(w.OverHwnd)})
+		State: w.State, Esc: w.Esc, Edit: w.Edit, EnableAt: w.EnableAt, ExpireAt: w.ExpireAt, FullScreen: w.FullScreen, OverHwnd: uintptr(w.OverHwnd),
+		Note: w.Note})
 }
 func (p *plat) Hide(name string)                     { p.ui.Hide(name) }
 func (p *plat) Notify(title, text string, warn bool) { p.ui.Notify(title, text, warn) }

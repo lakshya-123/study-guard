@@ -109,6 +109,7 @@ const (
 	FontBrand                     // the full-screen card's "Study Guard": Text Semibold 14, text-2
 	FontStatBox                   // a number in a boxed stat (the block): Display Semibold 28, tabular digits
 	FontMono                      // the sentence to type, in its chip: Cascadia Mono 14
+	FontSmall                     // a small text-3 line (the page a block's button goes back to): 12
 	fontRoles
 )
 
@@ -134,6 +135,7 @@ var Fonts = [fontRoles]FontSpec{
 	FontBrand:     {Size: 14, Weight: 600, Line: 20},
 	FontStatBox:   {Size: 28, Weight: 600, Line: 34, Display: true, Tabular: true},
 	FontMono:      {Size: 14, Weight: 400, Line: 20, Mono: true},
+	FontSmall:     {Size: 12, Weight: 400, Line: 16},
 }
 
 // FaceChoice is a face name and the weight to ask GDI for.
@@ -206,6 +208,7 @@ const (
 	spChipPadX   = 10 // the sentence chip's padding
 	spChipPadY   = 6
 	spRadiusChip = 6
+	spNoteGap    = 8 // above the note line under the numbers
 )
 
 // Lighten moves a colour's HSL lightness by d (0.08 = 8 percentage points; negative darkens). Hover is
@@ -317,7 +320,7 @@ func ButtonLook(style string, st BtnState, bg Color) BtnLook {
 	}
 	switch {
 	case st.Disabled:
-		// A greyed button says why in its label ("Remove in 57 s"); it keeps its shape so it reads as the
+		// A greyed button says why in its label ("Remove in 0:57"); it keeps its shape so it reads as the
 		// same button that will wake up.
 		k.Text = ColText3
 		if style == StylePrimary {
