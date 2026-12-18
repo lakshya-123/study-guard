@@ -1,7 +1,9 @@
-/* Study Guard block page: the dark set of the one design system (ui-round1-visual.md, "Design direction"). */
+/* Study Guard block page: the dark set of the one design system (ui-round1-visual.md, "Design direction").
+   One layout with the native block window: state bar, title, boxed stats, body, right-aligned footer with the
+   primary button on the right. */
 :root{
   color-scheme:dark;
-  --bg:#0F1215;--surface:#171B1F;--surface-2:#1E2327;--border:#272D33;
+  --bg:#0F1215;--surface:#171B1F;--surface-2:#1E2327;--border:#272D33;--border-2:#3A424A;
   --text:#E8EAED;--text-2:#A6AEB6;--text-3:#78818A;
   --accent:#7C9BFF;--accent-soft:#1B2340;--study:#4ADE80;--study-bar:#2FB36E;
   --off:#F2564B;--off-text:#FF8A80;--warn:#F5A524;
@@ -21,38 +23,40 @@ body.clear{--state:var(--study-bar)}
 .brand{display:flex;align-items:center;gap:8px;margin:0 0 20px;font:600 14px/20px var(--font);color:var(--text-2)}
 .sh{width:20px;height:20px;color:var(--study-bar);flex:none}
 h1{font:600 28px/34px var(--display);margin:0;letter-spacing:-.01em}
-.host{margin:12px 0 0}
-code{font:13px/18px ui-monospace,"Cascadia Mono",Consolas,monospace;background:var(--surface-2);color:var(--text-2);
-  border-radius:6px;padding:2px 8px;word-break:break-all}
-code:empty{display:none}
-.ends{margin:16px 0 0;color:var(--text-2)}
-.nums{display:grid;grid-template-columns:1fr 1fr;margin:24px 0 0;border:1px solid var(--border);border-radius:12px}
+/* Boxed stats: one box, cells split by 1px lines (the grid's gap shows the border colour through). */
+.nums{display:grid;grid-template-columns:1fr 1fr;gap:1px;margin:24px 0 0;background:var(--border);border:1px solid var(--border);border-radius:12px;overflow:hidden}
 .nums[hidden]{display:none}
-.num{display:flex;flex-direction:column;gap:4px;padding:16px 20px;min-width:0}
-.num + .num{border-left:1px solid var(--border)}
+.num{display:flex;flex-direction:column;gap:4px;padding:16px 20px;min-width:0;background:var(--surface)}
 .num[hidden]{display:none}
 .nums.one{grid-template-columns:1fr}
+.nums.lead #untilbox{order:-1}
 .k{font:13px/18px var(--font);color:var(--text-3)}
 .v{font:600 28px/34px var(--display);font-variant-numeric:tabular-nums}
 .v.study{color:var(--study)}
-.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:24px}
-button,.btn{font:600 14px/20px var(--font);height:40px;display:inline-flex;align-items:center;padding:0 16px;border-radius:8px;
-  border:1px solid var(--border);background:var(--surface-2);color:var(--text);cursor:pointer;text-decoration:none;max-width:100%}
-button:hover,.btn:hover{border-color:#3A424A;background:#232930}
+.v.accent{color:var(--accent)}
+.body{margin:20px 0 0;color:var(--text-2)}
+code{font:13px/18px ui-monospace,"Cascadia Mono",Consolas,monospace;background:var(--surface-2);color:var(--text);
+  border-radius:6px;padding:2px 8px;word-break:break-all}
+code:empty{display:none}
+#what[hidden]{display:none}
+.meta{font:13px/18px var(--font);color:var(--text-2);margin:12px 0 0}
+.meta:empty{display:none}
+.foot{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:24px}
+.grow{flex:1}
+button,.btn{font:600 14px/20px var(--font);height:40px;display:inline-flex;align-items:center;justify-content:center;padding:0 16px;border-radius:8px;
+  border:1px solid var(--border-2);background:var(--surface-2);color:var(--text);cursor:pointer;text-decoration:none;max-width:100%}
+button:hover,.btn:hover{border-color:#4A535C;background:#232930}
 button:focus-visible,.btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .primary{background:var(--accent);border-color:var(--accent);color:#0F1215}
 .primary:hover{background:#94AEFF;border-color:#94AEFF}
-#back{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;line-height:38px}
-.quiet{background:transparent;border-color:transparent;color:var(--accent);padding:0 8px}
+#back{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;line-height:38px;max-width:300px}
+.quiet{background:transparent;border-color:transparent;color:var(--accent);padding:0 8px;margin-left:-8px}
 .quiet:hover{background:var(--accent-soft);border-color:transparent}
 button:disabled{opacity:.55;cursor:default}
-.meta{font:13px/18px var(--font);color:var(--text-2);margin:16px 0 0}
-.meta b{color:var(--text);font-weight:600}
 .mark{margin-top:24px;padding-top:20px;border-top:1px solid var(--border)}
-.mark p:first-child{margin:0 0 12px;font:600 14px/20px var(--font)}
-.seg{display:inline-flex;padding:3px;gap:2px;background:var(--surface-2);border-radius:8px}
-.seg button{height:32px;border:0;background:transparent;border-radius:6px;padding:0 14px;color:var(--text-2)}
-.seg button:hover{background:var(--surface);color:var(--text)}
-#marknote:empty{display:none}
-@media (max-width:520px){.card{padding:24px}h1{font-size:24px;line-height:30px}.nums{grid-template-columns:1fr}.num + .num{border-left:0;border-top:1px solid var(--border)}}
+.mark p:first-child{margin:0 0 12px;font:600 14px/20px var(--font);color:var(--text)}
+/* Two plain secondary buttons: they look as pressable as they are. */
+.pair{display:flex;gap:8px;flex-wrap:wrap}
+.pair button{height:32px;padding:0 14px;font:600 13px/18px var(--font)}
+@media (max-width:520px){.card{padding:24px}h1{font-size:24px;line-height:30px}.nums{grid-template-columns:1fr}.grow{display:none}.foot{justify-content:flex-end}}
 @media (prefers-reduced-motion:no-preference){.card{animation:in .18s ease-out}@keyframes in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}}

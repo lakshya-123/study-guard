@@ -19,7 +19,7 @@
     <div class="track" aria-hidden="true"><div class="fill study" id="studybar"></div></div>
   </div>
   <div class="stat">
-    <span class="k">Off-task</span>
+    <span class="k" id="leftk">Off-task left</span>
     <span class="v" id="left"></span>
     <span class="s" id="used"></span>
     <div class="track" aria-hidden="true"><div class="fill" id="offbar"></div></div>
@@ -28,13 +28,16 @@
 <p class="line" id="detail" role="status"></p>
 <section class="site" id="site" hidden>
   <p id="siteq"></p>
-  <div class="seg" role="group" aria-labelledby="siteq">
+  <div class="pair" role="group" aria-labelledby="siteq">
     <button id="markstudy" type="button">This is study</button>
     <button id="marknot" type="button">Not study</button>
   </div>
   <p class="line" id="sitenote" role="status"></p>
 </section>
-<a id="open" class="btn primary" target="_blank" rel="noopener">Open Study Guard</a>
+<div class="foot">
+  <a id="focus" class="btn" target="_blank" rel="noopener" hidden>Start 50-min focus</a>
+  <a id="open" class="btn primary" target="_blank" rel="noopener">Open Study Guard</a>
+</div>
 <script src="popup.js"></script>
 </body>
 </html>
