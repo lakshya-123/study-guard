@@ -105,11 +105,11 @@ func (e *Engine) handleGap(from, to time.Time) {
 			continue
 		}
 		e.bookTo(r.day, final, rec{Start: r.start, End: r.end, Ms: r.end.Sub(r.start).Milliseconds(), Bucket: BUntracked,
-			Label: LabelNotTracked, Why: "Study Guard wasn't running while the laptop was in use, so this counts as off-task"})
+			Label: LabelNotTracked, Why: NotTrackedWhy + " while the laptop was in use, so this counts as off-task"})
 		charged += r.end.Sub(r.start)
 	}
 	if charged > 0 {
-		e.event("Not tracked for %s: Study Guard couldn't see while the laptop was on. Counted as off-task.", FmtDur(charged))
+		e.event("Not tracked for %s: Study Guard wasn't running while the laptop was in use. Counted as off-task.", FmtDur(charged))
 	}
 	if fault > 0 {
 		e.event("Study Guard was off for %s by its own fault. Not charged.", FmtDur(fault))
@@ -121,11 +121,17 @@ func (e *Engine) handleGap(from, to time.Time) {
 
 // The two kinds of gap have one name each, everywhere (round-3 rule):
 //   - LabelWasOff: Study Guard's own fault (it stopped or stalled). Not charged, up to FaultAllowance a day.
-//   - LabelNotTracked: Study Guard couldn't see what was on the screen (not running by the person's doing,
-//     or its own fault past the allowance). Charged against the off-task limit.
+//   - LabelNotTracked: Study Guard wasn't running (by the person's doing, or by its own fault past the
+//     allowance). Charged against the off-task limit. One reason everywhere: "Study Guard wasn't running".
+//
+// legacyNotTracked is LabelNotTracked as records saved before round 4 have it.
+const legacyNotTracked = "Not tracked: Study Guard couldn't see"
+
 const (
 	LabelWasOff     = "Study Guard was off"
-	LabelNotTracked = "Not tracked: Study Guard couldn't see"
+	LabelNotTracked = "Not tracked: Study Guard wasn't running"
+	// NotTrackedWhy is the one reason given for Not tracked time, in every Go text.
+	NotTrackedWhy = "Study Guard wasn't running"
 )
 
 // bookFault books Study Guard's own lost time on `day`: not charged up to the day's FaultAllowance,
@@ -149,7 +155,7 @@ func (e *Engine) bookFault(day, final string, start, end time.Time) time.Duratio
 	}
 	if rest := total - f; rest > 0 {
 		e.bookTo(day, final, rec{Start: start.Add(f), End: end, Ms: rest.Milliseconds(), Bucket: BUntracked, Label: LabelNotTracked,
-			Why: "Study Guard was off past the 15 minutes a day it may lose without charging it"})
+			Why: NotTrackedWhy + " past the 15 minutes a day it may lose without charging, so this counts as off-task"})
 	}
 	return f
 }

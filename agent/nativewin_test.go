@@ -141,7 +141,7 @@ func TestPausedOfflineWindow(t *testing.T) {
 	if w.Buttons[0] != "Resume" || w.Styles[0] != "primary" || w.Styles[1] != "quiet" || w.Stats[0].Tone != "muted" {
 		t.Fatalf("paused window %+v", w)
 	}
-	if w.Stats[0].Value < clock || !strings.HasPrefix(w.Stats[0].Value, "03:") {
+	if w.Stats[0].Value < clock || !strings.HasPrefix(w.Stats[0].Value, "3:") {
 		t.Fatalf("paused clock %q (was %q): it must stand still while paused", w.Stats[0].Value, clock)
 	}
 	if w.Esc != "" {
@@ -150,8 +150,8 @@ func TestPausedOfflineWindow(t *testing.T) {
 }
 
 func TestClockTexts(t *testing.T) {
-	for d, want := range map[time.Duration]string{0: "00:00", 59 * time.Second: "00:59", 3*time.Minute + 24*time.Second: "03:24", 35*time.Minute + 12*time.Second + 900*time.Millisecond: "35:12",
-		time.Hour + 5*time.Minute + 2*time.Second: "1:05:02", -time.Second: "00:00"} {
+	for d, want := range map[time.Duration]string{0: "0:00", 59 * time.Second: "0:59", 3*time.Minute + 24*time.Second: "3:24", 35*time.Minute + 12*time.Second + 900*time.Millisecond: "35:12",
+		time.Hour + 5*time.Minute + 2*time.Second: "1:05:02", -time.Second: "0:00"} {
 		if got := clockDur(d); got != want {
 			t.Errorf("clockDur(%v) = %q, want %q", d, got, want)
 		}

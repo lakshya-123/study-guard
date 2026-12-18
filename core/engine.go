@@ -138,6 +138,9 @@ type rec struct {
 	Fault      bool      `json:"f"` // Study Guard's own lost time (BOff, counted in FaultMs)
 	Kind       string    `json:"k"` // site, app or file, for the day review
 	Name       string    `json:"n"`
+	// Title: the page or window title this study time is logged under (Day.Titles), for rules that log
+	// titles. Booking the record books the title too, so time later moved to Away leaves the title as well.
+	Title string `json:"t,omitempty"`
 }
 
 const (
@@ -593,10 +596,10 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 		if b == BStudy || b == BEssential || b == BOffTask {
 			r.Kind, r.Name = v.Kind, v.Name
 		}
-		e.addRec(r)
 		if v.LogTitle && b == BStudy {
-			e.logTitle(v.Label, o, ms)
+			r.Title = e.titleOf(o)
 		}
+		e.addRec(r)
 	}
 	if b == BStudy && fgIsChrome && e.browser != nil {
 		if t := e.focusedTab(); t != nil && !media {
@@ -719,7 +722,7 @@ func (e *Engine) classifyFg(o Obs, now time.Time) (Verdict, bool) {
 	exe := strings.ToLower(o.Fg.Exe)
 	if exe == ChromeExe && e.fgOurs {
 		e.unknownOn, e.mismatchOn = false, false
-		return Verdict{Cat: CatEssential, Label: "Study Guard", Why: WhyOurs}, true
+		return Verdict{Cat: CatEssential, Label: "Study Guard", Why: WhyOurs, Kind: ItemChrome, Name: OursItem}, true
 	}
 	if exe == ChromeExe {
 		e.unknownOn = false
@@ -734,10 +737,10 @@ func (e *Engine) classifyFg(o Obs, now time.Time) (Verdict, bool) {
 			}
 			if o.Mono-from < ChromeGrace && (!e.staleCharged || o.Mono-e.staleChargedAt >= chromeGraceAgain) {
 				e.extGrace = true
-				return Verdict{Cat: CatEssential, Label: "Chrome", Why: "waiting for the Study Guard extension (a few seconds)"}, true
+				return Verdict{Cat: CatEssential, Label: "Chrome", Why: "waiting for the Study Guard extension (a few seconds)", Kind: ItemChrome, Name: ChromeItem}, true
 			}
 			e.staleCharged, e.staleChargedAt = true, o.Mono
-			return Verdict{Cat: CatOffTask, Label: "Chrome", Why: "the Study Guard extension is not connected"}, true
+			return Verdict{Cat: CatOffTask, Label: "Chrome", Why: "the Study Guard extension is not connected", Kind: ItemChrome, Name: ChromeItem}, true
 		}
 		t := e.focusedTab()
 		matches := t != nil && !t.Incognito && ChromeTitleMatches(o.Fg.Title, t.Title)
@@ -746,10 +749,10 @@ func (e *Engine) classifyFg(o Obs, now time.Time) (Verdict, bool) {
 				e.mismatchOn, e.mismatchSince = true, o.Mono
 			}
 			if o.Mono-e.mismatchSince >= mismatchGrace || (t != nil && t.Incognito) {
-				return Verdict{Cat: CatOffTask, Label: "Chrome", Why: "a Chrome window the extension can't see (Incognito or another profile)"}, true
+				return Verdict{Cat: CatOffTask, Label: "Chrome", Why: "a Chrome window the extension can't see (Incognito or another profile)", Kind: ItemChrome, Name: ChromeItem}, true
 			}
 			if t == nil {
-				return Verdict{Cat: CatEssential, Label: "Chrome", Why: "checking which Chrome tab is in front (a few seconds)"}, true
+				return Verdict{Cat: CatEssential, Label: "Chrome", Why: "checking which Chrome tab is in front (a few seconds)", Kind: ItemChrome, Name: ChromeItem}, true
 			}
 		} else {
 			e.mismatchOn = false
@@ -830,23 +833,31 @@ func (e *Engine) studyMediaPlaying(o Obs, fgIsChrome bool) bool {
 	return e.cls.ClassifyURL(t.URL, t.Title).Cat == CatStudy
 }
 
-func (e *Engine) logTitle(label string, o Obs, ms int64) {
+// titleOf is the title study time is logged under: the focused tab's, else the window's.
+func (e *Engine) titleOf(o Obs) string {
 	title := o.Fg.Title
 	if t := e.focusedTab(); t != nil {
 		title = t.Title
 	}
-	title = strings.TrimSpace(title)
-	if title == "" {
+	return strings.TrimSpace(title)
+}
+
+// bookTitle adds ms (negative to take it back) to a page title in the day's title log. A title whose time
+// falls to zero leaves the log, so titles never add up to more than their site.
+func bookTitle(d *DayState, label, title string, ms int64) {
+	if title == "" || ms == 0 {
 		return
 	}
-	for i := range e.S.Day.Titles {
-		if e.S.Day.Titles[i].Title == title && e.S.Day.Titles[i].Label == label {
-			e.S.Day.Titles[i].Ms += ms
+	for i := range d.Titles {
+		if d.Titles[i].Title == title && d.Titles[i].Label == label {
+			if d.Titles[i].Ms += ms; d.Titles[i].Ms <= 0 {
+				d.Titles = append(d.Titles[:i], d.Titles[i+1:]...)
+			}
 			return
 		}
 	}
-	if len(e.S.Day.Titles) < 300 {
-		e.S.Day.Titles = append(e.S.Day.Titles, TitleLog{Label: label, Title: title, Ms: ms})
+	if ms > 0 && len(d.Titles) < 300 {
+		d.Titles = append(d.Titles, TitleLog{Label: label, Title: title, Ms: ms})
 	}
 }
 

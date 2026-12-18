@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Errors shown to the person as they are.
@@ -206,10 +207,64 @@ func (e *Engine) StopOffline() error {
 	return nil
 }
 
+// MaxSubjectLen: the most characters a subject typed in by hand may have.
+const MaxSubjectLen = 40
+
+// ErrSubjectLong: a typed subject is too long (shown as it is).
+var ErrSubjectLong = fmt.Errorf("Keep the subject to %d characters or fewer.", MaxSubjectLen)
+
+// knownSubjects: the subjects the screens offer (the keyword subjects and "General").
+func (e *Engine) knownSubjects() []string {
+	out := []string{"General"}
+	for k := range e.set().Keywords {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// cleanSubject checks a subject sent with "Yes, I was studying": one of the known subjects (in its own
+// spelling, whatever the case sent), or free text of at most MaxSubjectLen characters with no control
+// characters. "" stays "" (no subject chosen).
+func cleanSubject(s string, known []string) (string, error) {
+	s = strings.Join(strings.Fields(s), " ")
+	if s == "" {
+		return "", nil
+	}
+	for _, k := range known {
+		if strings.EqualFold(k, s) {
+			return k, nil
+		}
+	}
+	for _, c := range s {
+		if unicode.IsControl(c) || c == utf8.RuneError {
+			return "", errors.New("The subject has a character Study Guard can't keep.")
+		}
+	}
+	if utf8.RuneCountInString(s) > MaxSubjectLen {
+		return "", ErrSubjectLong
+	}
+	return s, nil
+}
+
 // AnswerAway answers "were you studying?". A yes counts that time as self-reported study.
-func (e *Engine) AnswerAway(id int64, yes bool) error {
+func (e *Engine) AnswerAway(id int64, yes bool) error { return e.AnswerAwaySubject(id, yes, "") }
+
+// AnswerAwaySubject is AnswerAway with the subject studied (with a yes; ignored with a no). The time is
+// recorded under that subject, as offline study's is; without one it is "Offline (self-reported)".
+func (e *Engine) AnswerAwaySubject(id int64, yes bool, subject string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	sub := SelfSubject
+	if yes {
+		s, err := cleanSubject(subject, e.knownSubjects())
+		if err != nil {
+			return err
+		}
+		if s != "" {
+			sub = s
+		}
+	}
 	p := e.prompt
 	if p == nil || p.ID != id || e.trusted.After(p.Until) || p.day != e.S.Day.Day {
 		return ErrPromptGone
@@ -243,13 +298,18 @@ func (e *Engine) AnswerAway(id int64, yes bool) error {
 			out = append(out, rest)
 			r.Ms = take
 		}
-		r.Bucket, r.Label, r.Subject, r.Self, r.Why = BStudy, SelfSubject, SelfSubject, true, "you said you were studying while away"
+		r.Bucket, r.Label, r.Subject, r.Self, r.Why = BStudy, SelfSubject, sub, true, "you said you were studying while away"
+		r.Kind, r.Name, r.Title = "", "", ""
 		e.book(r, 1)
 		out = append(out, r)
 		left -= take
 	}
 	e.Recent = out
-	e.event("away time counted as offline study (your report): %s", FmtDur(time.Duration(p.Ms-left)*time.Millisecond))
+	if sub != SelfSubject {
+		e.event("away time counted as offline study (your report, %s): %s", sub, FmtDur(time.Duration(p.Ms-left)*time.Millisecond))
+	} else {
+		e.event("away time counted as offline study (your report): %s", FmtDur(time.Duration(p.Ms-left)*time.Millisecond))
+	}
 	return nil
 }
 

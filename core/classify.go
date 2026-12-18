@@ -27,6 +27,16 @@ const (
 	ItemSite = "site"
 	ItemApp  = "app"
 	ItemFile = "file"
+	// ItemChrome is Chrome time Study Guard couldn't tie to a site: Chrome before the extension connects (or
+	// a window it can't see), and Study Guard's own window. Name is "Chrome" or "Study Guard". It is listed
+	// in Review your day so the rows add up, and it can never be marked.
+	ItemChrome = "chrome"
+)
+
+// The names of ItemChrome rows.
+const (
+	ChromeItem = "Chrome"
+	OursItem   = "Study Guard"
 )
 
 // Our own pieces, never counted and never blocked.

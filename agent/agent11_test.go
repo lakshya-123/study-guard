@@ -133,7 +133,7 @@ func TestOfflineWindowTexts(t *testing.T) {
 	w := f.shown["offline"]
 	// The time so far is the window's big clock (it used to be "7 min so far" in the body).
 	if len(w.Stats) != 1 || !strings.HasSuffix(w.Stats[0].Label, "so far") ||
-		(!strings.HasPrefix(w.Stats[0].Value, "07:") && !strings.HasPrefix(w.Stats[0].Value, "06:")) {
+		(!strings.HasPrefix(w.Stats[0].Value, "7:") && !strings.HasPrefix(w.Stats[0].Value, "6:")) {
 		t.Fatalf("offline stats = %+v, want the time so far as a clock", w.Stats)
 	}
 	// No check is due: no "Still studying" and no primary button, just Pause and Stop (N2).

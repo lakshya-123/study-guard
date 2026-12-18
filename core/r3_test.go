@@ -89,8 +89,8 @@ func TestR3ClockAndCountdown(t *testing.T) {
 	if got := FmtClock(time.Date(2026, 12, 18, 4, 0, 0, 0, ist), ist); got != "4 AM" {
 		t.Errorf("FmtClock = %q", got)
 	}
-	for d, want := range map[time.Duration]string{0: "00:00", 3*time.Minute + 24*time.Second: "03:24", 37*time.Minute + 15*time.Second + 999*time.Millisecond: "37:15",
-		59*time.Minute + 59*time.Second: "59:59", time.Hour: "1:00:00", time.Hour + 5*time.Minute + 12*time.Second: "1:05:12", -time.Minute: "00:00"} {
+	for d, want := range map[time.Duration]string{0: "0:00", 3*time.Minute + 24*time.Second: "3:24", 37*time.Minute + 15*time.Second + 999*time.Millisecond: "37:15",
+		59*time.Minute + 59*time.Second: "59:59", time.Hour: "1:00:00", time.Hour + 5*time.Minute + 12*time.Second: "1:05:12", -time.Minute: "0:00", 3*time.Minute + time.Second: "3:01"} {
 		if got := FmtCountdown(d); got != want {
 			t.Errorf("FmtCountdown(%v) = %q, want %q", d, got, want)
 		}

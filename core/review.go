@@ -180,6 +180,9 @@ func (e *Engine) countsAsStudy(kind, name string) bool {
 // anything that can't be marked at all. The marks left today aren't looked at (MarkSite says so itself).
 func (e *Engine) canMarkStudy(target string) bool {
 	kind, name, ok := markTarget(target)
+	if ok && kind == KindApp && isOurs(name) {
+		return false // Study Guard's own programs are never study or off-task
+	}
 	return ok && !e.offTaskCovers(kind, name) && !e.countsAsStudy(kind, name)
 }
 
@@ -277,8 +280,22 @@ type ReviewRow struct {
 	CanMarkStudy bool `json:"canMarkStudy"`
 }
 
+// chromeRowName names a Chrome row (ItemChrome) as the Record does: "Chrome (other pages)" for off-task
+// Chrome time before the extension connects, "Chrome (essential pages)" for the few seconds it is waited
+// for, and Study Guard's own window by its name.
+func chromeRowName(name string, b Bucket) string {
+	if name != ChromeItem {
+		return name
+	}
+	if b == BEssential {
+		return "Chrome (essential pages)"
+	}
+	return "Chrome (other pages)"
+}
+
 // DayReview lists today's top 15 apps and sites by time, study, essential and off-task alike, so each can
-// be corrected with MarkSite.
+// be corrected with MarkSite. Chrome time that isn't tied to a site (the extension not connected yet) has
+// its own row that can't be marked, so the rows add up to the day's totals.
 func (e *Engine) DayReview() []ReviewRow {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -293,14 +310,19 @@ func (e *Engine) DayReview() []ReviewRow {
 			continue
 		}
 		b, kind, name := Bucket(parts[0]), parts[1], parts[2]
-		if kind != ItemSite && kind != ItemApp {
+		if kind != ItemSite && kind != ItemApp && kind != ItemChrome {
 			continue
 		}
-		disp := name
-		if kind == ItemApp {
-			disp = DisplayName(name)
+		disp, can := name, false
+		switch kind {
+		case ItemApp:
+			disp, can = DisplayName(name), e.canMarkStudy(name)
+		case ItemSite:
+			can = e.canMarkStudy(name)
+		case ItemChrome:
+			disp = chromeRowName(name, b)
 		}
-		rows = append(rows, ReviewRow{Name: name, Kind: kind, Display: disp, Bucket: b, Seconds: ms / 1000, Marked: marked[name], CanMarkStudy: e.canMarkStudy(name)})
+		rows = append(rows, ReviewRow{Name: name, Kind: kind, Display: disp, Bucket: b, Seconds: ms / 1000, Marked: marked[name], CanMarkStudy: can})
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].Seconds != rows[j].Seconds {

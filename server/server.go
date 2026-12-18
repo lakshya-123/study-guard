@@ -324,14 +324,17 @@ func (s *Server) Handler() http.Handler {
 	})
 	api("/api/offline/stop", http.MethodPost, func(r *http.Request) (any, error) { return okMsg, s.engine().StopOffline() })
 	api("/api/away", http.MethodPost, func(r *http.Request) (any, error) {
+		// subject (optional, with yes): one of the subjects the screens offer, or free text of up to 40
+		// characters; recorded as offline study's subject is.
 		var b struct {
-			ID  int64
-			Yes bool
+			ID      int64
+			Yes     bool
+			Subject string
 		}
 		if err := readBody(r, &b, maxAPIBody); err != nil {
 			return nil, err
 		}
-		return okMsg, s.engine().AnswerAway(b.ID, b.Yes)
+		return okMsg, s.engine().AnswerAwaySubject(b.ID, b.Yes, b.Subject)
 	})
 	api("/api/enforce-now", http.MethodPost, func(r *http.Request) (any, error) { s.engine().EnforceNow(); return okMsg, nil })
 	api("/api/problem", http.MethodPost, func(r *http.Request) (any, error) {
