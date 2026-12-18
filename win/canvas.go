@@ -16,7 +16,9 @@ type Canvas struct {
 // NewCanvas makes a canvas with its own pixels (tests; Windows wraps a DIB section's pixels instead).
 func NewCanvas(w, h int) *Canvas { return &Canvas{W: w, H: h, Pix: make([]uint32, w*h)} }
 
-func pack(c Color) uint32 { return uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B) }
+// pack makes an opaque pixel. The alpha byte is set so the window's 1px edge, where its frame is extended
+// into the client area for the drop shadow, shows the painted colour instead of the glass behind it.
+func pack(c Color) uint32 { return 0xFF000000 | uint32(c.R)<<16 | uint32(c.G)<<8 | uint32(c.B) }
 
 // At reads a pixel as a Color.
 func (cv *Canvas) At(x, y int) Color {
@@ -146,7 +148,7 @@ func blend(p uint32, c Color, a float64) uint32 {
 	mix := func(from uint32, to uint8) uint32 {
 		return uint32(float64(from)*(1-a) + float64(to)*a + 0.5)
 	}
-	return mix(p>>16&0xFF, c.R)<<16 | mix(p>>8&0xFF, c.G)<<8 | mix(p&0xFF, c.B)
+	return 0xFF000000 | mix(p>>16&0xFF, c.R)<<16 | mix(p>>8&0xFF, c.G)<<8 | mix(p&0xFF, c.B)
 }
 
 func (r rect) empty() bool { return r.Right <= r.Left || r.Bottom <= r.Top }
@@ -215,4 +217,91 @@ func (cv *Canvas) PaintField(f rect, radius, line int32, focused bool) {
 	cv.RoundRect(f, radius, bc, f.Top, f.Bottom)
 	in := f.inset(w)
 	cv.RoundRect(in, max(radius-w, 0), ColSurface2, in.Top, in.Bottom)
+}
+
+// shieldPoly is Study Guard's shield (the web's brand mark) in a 20×20 box: a polygon from its outline.
+var shieldPoly = func() [][2]float64 {
+	cubic := func(p0, p1, p2, p3 [2]float64, n int) [][2]float64 {
+		var out [][2]float64
+		for i := 1; i <= n; i++ {
+			t := float64(i) / float64(n)
+			u := 1 - t
+			out = append(out, [2]float64{
+				u*u*u*p0[0] + 3*u*u*t*p1[0] + 3*u*t*t*p2[0] + t*t*t*p3[0],
+				u*u*u*p0[1] + 3*u*u*t*p1[1] + 3*u*t*t*p2[1] + t*t*t*p3[1]})
+		}
+		return out
+	}
+	pts := [][2]float64{{10, 1.5}, {3, 4.2}, {3, 9.3}}
+	pts = append(pts, cubic([2]float64{3, 9.3}, [2]float64{3, 13.6}, [2]float64{5.9, 17.2}, [2]float64{10, 18.5}, 12)...)
+	pts = append(pts, cubic([2]float64{10, 18.5}, [2]float64{14.1, 17.2}, [2]float64{17, 13.6}, [2]float64{17, 9.3}, 12)...)
+	return append(pts, [2]float64{17, 4.2})
+}()
+
+func inPoly(poly [][2]float64, x, y float64) bool {
+	in := false
+	for i, j := 0, len(poly)-1; i < len(poly); j, i = i, i+1 {
+		a, b := poly[i], poly[j]
+		if (a[1] > y) != (b[1] > y) && x < (b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0] {
+			in = !in
+		}
+	}
+	return in
+}
+
+// PaintShield draws the shield (study green with a white check) filling r, anti-aliased, over what is there.
+func (cv *Canvas) PaintShield(r rect) {
+	box := r.clip(cv.W, cv.H)
+	sx := 20 / float64(r.Right-r.Left)
+	sy := 20 / float64(r.Bottom-r.Top)
+	const ss = 4
+	for y := box.Top; y < box.Bottom; y++ {
+		for x := box.Left; x < box.Right; x++ {
+			var shield, check float64
+			for j := 0; j < ss; j++ {
+				for i := 0; i < ss; i++ {
+					u := (float64(x-r.Left) + (float64(i)+0.5)/ss) * sx
+					v := (float64(y-r.Top) + (float64(j)+0.5)/ss) * sy
+					if !inPoly(shieldPoly, u, v) {
+						continue
+					}
+					shield++
+					if segDist(u, v, 6.8, 10, 9, 12.2) < 0.95 || segDist(u, v, 9, 12.2, 13.2, 7.8) < 0.95 {
+						check++
+					}
+				}
+			}
+			if shield == 0 {
+				continue
+			}
+			p := &cv.Pix[int(y)*cv.W+int(x)]
+			*p = blend(*p, ColStudyBar, shield/(ss*ss))
+			if check > 0 {
+				*p = blend(*p, Hex(0xFFFFFF), check/(ss*ss))
+			}
+		}
+	}
+}
+
+// Line draws an anti-aliased line of width w (pixels) from (x0, y0) to (x1, y1).
+func (cv *Canvas) Line(x0, y0, x1, y1, w float64, c Color) {
+	r := rect{int32(math.Floor(math.Min(x0, x1) - w)), int32(math.Floor(math.Min(y0, y1) - w)),
+		int32(math.Ceil(math.Max(x0, x1) + w)), int32(math.Ceil(math.Max(y0, y1) + w))}.clip(cv.W, cv.H)
+	const ss = 4
+	for y := r.Top; y < r.Bottom; y++ {
+		for x := r.Left; x < r.Right; x++ {
+			n := 0.0
+			for j := 0; j < ss; j++ {
+				for i := 0; i < ss; i++ {
+					if segDist(float64(x)+(float64(i)+0.5)/ss, float64(y)+(float64(j)+0.5)/ss, x0, y0, x1, y1) <= w/2 {
+						n++
+					}
+				}
+			}
+			if n > 0 {
+				p := &cv.Pix[int(y)*cv.W+int(x)]
+				*p = blend(*p, c, n/(ss*ss))
+			}
+		}
+	}
 }

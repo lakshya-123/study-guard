@@ -98,13 +98,17 @@ type FontRole int
 
 const (
 	FontTitle     FontRole = iota // window title: Segoe UI Variable Display Semibold 24
-	FontTitleFull                 // full-screen title: Display Semibold 36
+	FontTitleFull                 // full-screen title: Display Semibold 28 (the extension block page's h1)
 	FontStat                      // a key number: Display Semibold 40 (stat token), tabular digits
 	FontMeta                      // a number's label: 13 (meta token)
 	FontBody                      // body: 15 (body token)
 	FontEmph                      // the sentence to type: 15 semibold
-	FontButton                    // button: 14 semibold (label token)
+	FontButton                    // button: Segoe UI Variable Text Semibold 14 (label token)
 	FontEdit                      // the text box: 15
+	FontCaption                   // the caption's "Study Guard": 13, text-2
+	FontBrand                     // the full-screen card's "Study Guard": Text Semibold 14, text-2
+	FontStatBox                   // a number in a boxed stat (the block): Display Semibold 28, tabular digits
+	FontMono                      // the sentence to type, in its chip: Cascadia Mono 14
 	fontRoles
 )
 
@@ -113,18 +117,53 @@ type FontSpec struct {
 	Size, Weight, Line int32 // pixels at 96 DPI; Line is the line height
 	Display            bool  // Segoe UI Variable Display (titles, numbers) instead of ...Text
 	Tabular            bool  // digits drawn in equal-width cells so a running clock doesn't jiggle
+	Mono               bool  // a monospaced face (Cascadia Mono, else Consolas)
 }
 
 // Fonts are the font roles' specs.
 var Fonts = [fontRoles]FontSpec{
 	FontTitle:     {Size: 24, Weight: 600, Line: 30, Display: true},
-	FontTitleFull: {Size: 36, Weight: 600, Line: 44, Display: true},
+	FontTitleFull: {Size: 28, Weight: 600, Line: 34, Display: true},
 	FontStat:      {Size: 40, Weight: 600, Line: 44, Display: true, Tabular: true},
 	FontMeta:      {Size: 13, Weight: 400, Line: 18},
 	FontBody:      {Size: 15, Weight: 400, Line: 22},
 	FontEmph:      {Size: 15, Weight: 600, Line: 22},
 	FontButton:    {Size: 14, Weight: 600, Line: 20},
 	FontEdit:      {Size: 15, Weight: 400, Line: 22},
+	FontCaption:   {Size: 13, Weight: 400, Line: 18},
+	FontBrand:     {Size: 14, Weight: 600, Line: 20},
+	FontStatBox:   {Size: 28, Weight: 600, Line: 34, Display: true, Tabular: true},
+	FontMono:      {Size: 14, Weight: 400, Line: 20, Mono: true},
+}
+
+// FaceChoice is a face name and the weight to ask GDI for.
+type FaceChoice struct {
+	Face   string
+	Weight int32
+}
+
+// FaceChoices are the faces to try for a font role, best first. GDI lists each named instance of the
+// variable Segoe UI Variable as its own family (family names cut at 31 characters), and asking the plain
+// family for weight 600 gives Regular or a smeared synthetic bold (round 2: the title rendered Regular, the
+// buttons looked letter-spaced). So semibold asks for the Semibold family at normal weight; then Segoe UI
+// Semibold (Windows 7+); then Segoe UI at 600. The Windows side takes the first face GDI really gives.
+func FaceChoices(role FontRole) []FaceChoice {
+	spec := Fonts[role]
+	if spec.Mono {
+		return []FaceChoice{{"Cascadia Mono", 400}, {"Consolas", 400}, {FaceFallback, 400}}
+	}
+	face := FaceText
+	if spec.Display {
+		face = FaceDisplay
+	}
+	if spec.Weight < 600 {
+		return []FaceChoice{{face, 400}, {FaceFallback, 400}}
+	}
+	semi := face + " Semibold"
+	if len(semi) > 31 {
+		semi = semi[:31] // "Segoe UI Variable Display Semib"
+	}
+	return []FaceChoice{{semi, 400}, {FaceFallback + " Semibold", 400}, {FaceFallback, spec.Weight}}
 }
 
 // Face names, best first. CreateFont falls back silently to another face, so the Windows side checks the
@@ -155,6 +194,18 @@ const (
 	spDialogW    = 520 // a dialog's client width
 	spCardW      = 560 // the full-screen card's width
 	spScreenEdge = 24  // least room between a card and the screen edge
+	spCaption    = 40  // a dialog's own caption (shield, "Study Guard", ×)
+	spShield     = 16  // the caption's shield
+	spAfterCap   = 4   // between the caption and the title
+	spPadFull    = 32  // the full-screen card's padding (as the extension's block page)
+	spBrand      = 20  // the full-screen card's shield; the brand line's height
+	spBrandGap   = 20  // under the brand line
+	spBoxPadX    = 20  // a boxed stat's padding
+	spBoxPadY    = 16
+	spRadiusBox  = 12 // the stat boxes' corners
+	spChipPadX   = 10 // the sentence chip's padding
+	spChipPadY   = 6
+	spRadiusChip = 6
 )
 
 // Lighten moves a colour's HSL lightness by d (0.08 = 8 percentage points; negative darkens). Hover is

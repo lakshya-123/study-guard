@@ -475,7 +475,7 @@ func (a *Agent) awayWin(sn core.Snapshot) Win {
 	p := sn.Prompt
 	return Win{Name: "away", State: "away", Title: "Were you studying while away?", ExpireAt: p.Until,
 		Stats: []Stat{{Label: "Away for", Value: minWord(int(p.Ms / 60000))}},
-		Body: "If you were reading or solving on paper, it can count as study, marked as your own report. Breaks don't use your off-task time.\n" +
+		Body: "Books and paper count as Offline study, marked as your own report. Breaks don't use your off-task time.\n" +
 			fmt.Sprintf("Answer by %s.", a.clock(p.Until)),
 		Buttons: []string{"Yes, I was studying", "No, I was on a break"}, Styles: []string{"primary", "secondary"}}
 }

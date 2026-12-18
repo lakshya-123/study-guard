@@ -43,11 +43,14 @@ type overlay struct {
 	kbNav     bool   // the keyboard moved the focus (Tab): show the focus ring, let Enter press it
 	editFocus bool
 	buf       paintBuf
+	closeBtn  uintptr // the caption's × (dialogs only)
+	hotClose  bool
 }
 
 const (
 	btnBase   = 1000
 	editID    = 900
+	closeID   = 990
 	timerTick = 1
 )
 
@@ -165,6 +168,8 @@ func (u *UI) open(w Window) {
 	darkFrame(h, w.FullScreen)
 	if w.Edit {
 		o.edit = call(pCreateWindowExW, 0, uintptr(unsafe.Pointer(u16("EDIT"))), 0, wsChild|wsVisible|wsTabStop|esAutoHScroll, 0, 0, 10, 10, h, editID, u.inst, 0)
+		// A grey hint in the empty box, shown even while it has the keyboard (EM_SETCUEBANNER, show on focus).
+		call(pSendMessageW, o.edit, 0x1501, 1, uintptr(unsafe.Pointer(u16("Type the sentence above"))))
 	}
 	// Buttons are made left to right as they are shown, so Tab goes the same way. None is a default
 	// button: Enter never presses one by itself.
@@ -173,6 +178,15 @@ func (u *UI) open(w Window) {
 	for _, i := range ButtonOrder(o.content()) {
 		bs := uintptr(wsChild | wsVisible | wsTabStop | bsOwnerDraw)
 		o.buttons[i] = call(pCreateWindowExW, 0, uintptr(unsafe.Pointer(u16("BUTTON"))), uintptr(unsafe.Pointer(u16(w.Buttons[i]))), bs, 0, 0, 10, 10, h, uintptr(btnBase+i), u.inst, 0)
+	}
+	if !w.FullScreen {
+		// The caption's ×, made last so it is last in the Tab order. It closes the window as Alt+F4 does.
+		o.closeBtn = call(pCreateWindowExW, 0, uintptr(unsafe.Pointer(u16("BUTTON"))), uintptr(unsafe.Pointer(u16("Close"))),
+			uintptr(wsChild|wsVisible|wsTabStop|bsOwnerDraw), 0, 0, 10, 10, h, closeID, u.inst, 0)
+		// Windows' own caption goes (WM_NCCALCSIZE makes the whole window client area) but the frame stays for
+		// DWM: the drop shadow, and on Windows 11 the rounded corners and the border colour.
+		extendFrame(h)
+		call(pSetWindowPos, h, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate|swpNoZOrder|swpFrameChanged)
 	}
 	u.refreshButtons(o)
 	u.place(o)
@@ -232,13 +246,8 @@ func (u *UI) place(o *overlay) {
 	if o.w.FullScreen {
 		x, y, w, h = mi.Monitor.Left, mi.Monitor.Top, L.ClientW, L.ClientH
 	} else {
-		style, ex := o.style()
-		wr := rect{0, 0, L.ClientW, L.ClientH}
-		if call(pAdjustWindowRectExForDpi, uintptr(unsafe.Pointer(&wr)), style, 0, ex, uintptr(o.dpi)) == 0 {
-			wr = rect{0, 0, L.ClientW, L.ClientH}
-			call(pAdjustWindowRectEx, uintptr(unsafe.Pointer(&wr)), style, 0, ex)
-		}
-		w, h = wr.Right-wr.Left, wr.Bottom-wr.Top
+		// The whole window is client area (WM_NCCALCSIZE), so its size is the layout's.
+		w, h = L.ClientW, L.ClientH
 		workW, workH := mi.Work.Right-mi.Work.Left, mi.Work.Bottom-mi.Work.Top
 		if h > workH {
 			h = workH
@@ -256,7 +265,7 @@ func (u *UI) place(o *overlay) {
 
 // moveControls puts the buttons and the text box where the layout says, when anything moved.
 func (u *UI) moveControls(o *overlay, L Layout) {
-	same := o.lay.DPI == L.DPI && o.lay.Edit == L.Edit && len(o.lay.Buttons) == len(L.Buttons)
+	same := o.lay.DPI == L.DPI && o.lay.Edit == L.Edit && o.lay.Close == L.Close && len(o.lay.Buttons) == len(L.Buttons)
 	if same {
 		for i := range L.Buttons {
 			if o.lay.Buttons[i] != L.Buttons[i] {
@@ -276,6 +285,11 @@ func (u *UI) moveControls(o *overlay, L Layout) {
 			call(pSetWindowPos, b, 0, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), noZ|swpNoActivate)
 			call(pInvalidateRect, b, 0, 0)
 		}
+	}
+	if o.closeBtn != 0 {
+		r := L.Close
+		call(pSetWindowPos, o.closeBtn, 0, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), noZ|swpNoActivate)
+		call(pInvalidateRect, o.closeBtn, 0, 0)
 	}
 	if o.edit != 0 {
 		r := L.Edit
@@ -397,6 +411,22 @@ func (u *UI) key(o *overlay, m *msg) bool {
 
 // mouse tracks hover and clicks on our buttons (from the message loop).
 func (u *UI) mouse(o *overlay, m *msg) {
+	if o.closeBtn != 0 && m.Hwnd == o.closeBtn {
+		switch m.Message {
+		case wmMouseMove:
+			if !o.hotClose {
+				o.hotClose = true
+				tme := trackMouseEvent{Flags: 2 /*TME_LEAVE*/, Hwnd: m.Hwnd}
+				tme.Size = uint32(unsafe.Sizeof(tme))
+				call(pTrackMouseEvent, uintptr(unsafe.Pointer(&tme)))
+				call(pInvalidateRect, m.Hwnd, 0, 0)
+			}
+		case wmMouseLeave:
+			o.hotClose = false
+			call(pInvalidateRect, m.Hwnd, 0, 0)
+		}
+		return
+	}
 	i := o.buttonIndex(m.Hwnd)
 	switch m.Message {
 	case wmMouseMove:
@@ -496,6 +526,10 @@ func (u *UI) paint(o *overlay, h uintptr) {
 
 // drawItem paints an owner-drawn button: rounded, by style, with hover, pressed, focus and greyed states.
 func (u *UI) drawItem(o *overlay, d *drawItemStruct) {
+	if d.CtlID == closeID {
+		u.drawClose(o, d)
+		return
+	}
 	i := int(d.CtlID) - btnBase
 	if i < 0 || i >= len(o.buttons) {
 		return
@@ -525,6 +559,28 @@ func (u *UI) drawItem(o *overlay, d *drawItemStruct) {
 	call(pSetTextColor, mdc, colorref(look.Text))
 	call(pDrawTextW, mdc, uintptr(unsafe.Pointer(u16(o.labels[i]))), ^uintptr(0), uintptr(unsafe.Pointer(&inner)), dtCenter|dtVCenter|dtSingleLine|dtNoPrefix|dtEndEllips)
 	call(pSelectObject, mdc, old)
+	call(pBitBlt, d.Hdc, uintptr(d.RcItem.Left), uintptr(d.RcItem.Top), uintptr(w), uintptr(h), mdc, 0, 0, srcCopy)
+}
+
+// drawClose paints the caption's ×: text-2 on the caption, text on surface-2 when hovered or focused.
+func (u *UI) drawClose(o *overlay, d *drawItemStruct) {
+	w, h := int(d.RcItem.Right-d.RcItem.Left), int(d.RcItem.Bottom-d.RcItem.Top)
+	var b paintBuf
+	defer b.free()
+	cv, mdc := b.get(d.Hdc, w, h)
+	if cv == nil {
+		return
+	}
+	dpi := o.dpi
+	if dpi == 0 {
+		dpi = 96
+	}
+	bg, fg := ColSurface, ColText2
+	if o.hotClose || d.ItemState&odsSelected != 0 || (d.ItemState&odsFocus != 0 && o.kbNav) {
+		bg, fg = ColSurface2, ColText
+	}
+	PaintCloseGlyph(cv, dpi, bg, fg)
+	call(pGdiFlush)
 	call(pBitBlt, d.Hdc, uintptr(d.RcItem.Left), uintptr(d.RcItem.Top), uintptr(w), uintptr(h), mdc, 0, 0, srcCopy)
 }
 
@@ -559,6 +615,29 @@ func (u *UI) drawTexts(dc uintptr, L Layout) {
 
 func (u *UI) overlayProc(o *overlay, h uintptr, m uint32, wp, lp uintptr) (uintptr, bool) {
 	switch m {
+	case wmNcCalcSize:
+		if wp != 0 && !o.w.FullScreen {
+			return 0, true // the whole window is client area: our own caption replaces Windows'
+		}
+		return 0, false
+	case wmNcHitTest:
+		if o.w.FullScreen {
+			return 0, false
+		}
+		// Our caption drags the window, as Windows' did; the rest is client area (no resizing).
+		var wr rect
+		call(pGetWindowRect, h, uintptr(unsafe.Pointer(&wr)))
+		x, y := int32(int16(lp&0xFFFF))-wr.Left, int32(int16((lp>>16)&0xFFFF))-wr.Top
+		if c := o.lay.Caption; x >= c.Left && x < c.Right && y >= 0 && y < c.Bottom && !(x >= o.lay.Close.Left && y >= o.lay.Close.Top) {
+			return 2 /*HTCAPTION*/, true
+		}
+		return 1 /*HTCLIENT*/, true
+	case 0x0086: // WM_NCACTIVATE: let Windows track activation without painting its caption over ours
+		if o.w.FullScreen {
+			return 0, false
+		}
+		r, _, _ := pDefWindowProcW.Call(h, uintptr(m), wp, ^uintptr(0))
+		return r, true
 	case wmEraseBkgnd:
 		return 1, true // WM_PAINT paints everything from the back buffer
 	case wmPaint:
@@ -594,6 +673,9 @@ func (u *UI) overlayProc(o *overlay, h uintptr, m uint32, wp, lp uintptr) (uintp
 		}
 		if id >= btnBase && id < btnBase+len(o.buttons) && (wp>>16)&0xFFFF == 0 /*BN_CLICKED*/ {
 			u.pressed(o, id-btnBase)
+		}
+		if id == closeID && (wp>>16)&0xFFFF == 0 {
+			return u.overlayProc(o, h, wmClose, 0, 0)
 		}
 		return 0, true
 	case wmDpiChanged:
@@ -718,14 +800,16 @@ func (u *UI) font(dpi int, role FontRole) uintptr {
 		return f
 	}
 	spec := Fonts[role]
-	face := FaceText
-	if spec.Display {
-		face = FaceDisplay
-	}
-	f := mkFont(Scale(spec.Size, dpi), int(spec.Weight), face)
-	if got := u.faceOf(f); !strings.HasPrefix(strings.ToLower(got), "segoe ui variable") {
-		call(pDeleteObject, f)
-		f = mkFont(Scale(spec.Size, dpi), int(spec.Weight), FaceFallback)
+	var f uintptr
+	for _, ch := range FaceChoices(role) {
+		f = mkFont(Scale(spec.Size, dpi), int(ch.Weight), ch.Face)
+		// CreateFont silently gives another face when the one asked for isn't there: check what we got.
+		if strings.EqualFold(u.faceOf(f), ch.Face) {
+			break
+		}
+		if ch.Face != FaceFallback {
+			call(pDeleteObject, f)
+		}
 	}
 	u.fonts[k] = f
 	return f
@@ -836,6 +920,18 @@ func darkFrame(h uintptr, fullScreen bool) {
 	dwmSet(h, 34 /*DWMWA_BORDER_COLOR*/, uint32(colorref(ColBorder)))
 	dwmSet(h, 35 /*DWMWA_CAPTION_COLOR*/, uint32(colorref(ColSurface)))
 	dwmSet(h, 36 /*DWMWA_TEXT_COLOR*/, uint32(colorref(ColText2)))
+}
+
+var pDwmExtendFrameIntoClientArea = dwmapi.NewProc("DwmExtendFrameIntoClientArea")
+
+// extendFrame keeps DWM's drop shadow on a window without Windows' caption: a 1px frame margin is enough.
+// The painted pixels are opaque (Canvas sets alpha), so that 1px edge shows the window's border colour.
+func extendFrame(h uintptr) {
+	if pDwmExtendFrameIntoClientArea.Find() != nil {
+		return
+	}
+	m := [4]int32{1, 1, 1, 1}
+	pDwmExtendFrameIntoClientArea.Call(h, uintptr(unsafe.Pointer(&m[0])))
 }
 
 // cloak hides a shown window from the screen while it paints its first frame (Windows 8+).

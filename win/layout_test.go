@@ -25,22 +25,22 @@ var dpis = []int{96, 120, 144, 192}
 // The windows as the agent shows them (texts from agent/agent.go and cmd/studyguard).
 func sampleWindows() map[string]Content {
 	return map[string]Content{
-		"block": {FullScreen: true, State: StateBlock, Title: "Off-task time is used up",
-			Stats:   []Stat{{"Studied today", "4h 59m", ToneStudy}, {"Passes left · 5 min each", "2", ""}},
-			Body:    "vlc is off-task. Off-task programs are blocked until 4:00 AM. Study sites and programs still work.",
-			Buttons: []string{"Back to study", "Open Study Guard"}, Styles: []string{StylePrimary, StyleSecondary}},
-		"focus": {FullScreen: true, State: StateFocus, Title: "You're in a focus block",
+		"block": {FullScreen: true, State: StateBlock, Title: "Off-task time is used up for today",
+			Stats:   []Stat{{"Studied today", "4h 59m", ToneStudy}, {"Back at", "4 AM", ""}},
+			Body:    "VLC media player is off-task. Off-task programs are blocked until 4 AM. Open Study Guard to use a pass (2 passes left). Study sites and programs still work.",
+			Buttons: []string{"Back to Profit and loss", "Open Study Guard"}, Styles: []string{StylePrimary, StyleSecondary}},
+		"focus": {FullScreen: true, State: StateFocus, Title: "A focus block is on",
 			Stats:   []Stat{{"Left in this block", "28:14", ToneAccent}, {"Studied today", "4h 59m", ToneStudy}},
-			Body:    "vlc is off-task. Off-task programs are blocked until the focus block ends at 9:40 PM. Passes don't work during it.",
+			Body:    "VLC media player is off-task. Off-task programs are blocked until the focus block ends at 9:40 PM. Passes don't work during it.",
 			Buttons: []string{"Back to study", "Open Study Guard"}, Styles: []string{StylePrimary, StyleSecondary}},
 		"offline": {State: StateOffline, Title: "Offline study: Quant",
 			Stats:   []Stat{{"Offline study so far", "35:12", ToneStudy}},
-			Body:    "Next check at 9:27 PM. If you use the laptop, the timer pauses.",
-			Buttons: []string{"Still studying", "Pause", "Stop"}, Styles: []string{StylePrimary, StyleSecondary, StyleQuiet}},
-		"offline-check": {State: StateOffline, Title: "Still studying Quant?",
-			Stats:   []Stat{{"Offline study so far", "1:05:12", ToneStudy}},
-			Body:    "Answer by 9:13 PM, or the timer stops.",
-			Buttons: []string{"Still studying", "Pause", "Stop"}, Styles: []string{StylePrimary, StyleSecondary, StyleQuiet}},
+			Body:    "Next check at about 9:27 PM. If you use the laptop, the timer pauses.",
+			Buttons: []string{"Pause", "Stop"}, Styles: []string{StyleSecondary, StyleQuiet}},
+		"offline-check": {State: StateCheck, Title: "Still studying Quant?",
+			Stats:   []Stat{{"Offline study so far", "1:05:12", ToneWarn}},
+			Body:    "The timer waits for your answer. Answer by 9:13 PM, or it stops.\nIf you stopped, the 65 min counted so far stays.",
+			Buttons: []string{"Yes, still studying", "No, I stopped"}, Styles: []string{StylePrimary, StyleSecondary}},
 		"away": {State: StateAway, Title: "Were you studying while away?",
 			Stats:   []Stat{{"Away for", "13 min", ""}},
 			Body:    "If you were reading or solving on paper, it can count as study, marked as your own report. Breaks don't use your off-task time.\nAnswer by 9:13 PM.",
@@ -79,13 +79,25 @@ func TestLayoutFitsAtEveryDPI(t *testing.T) {
 			m := fakeMeasure{dpi}
 			L := Lay(c, m, dpi, screenFor(dpi))
 			where := fmt.Sprintf("%s @%d", name, dpi)
-			content := L.Card.inset(Scale(spPad, dpi) - 1)
-			if len(L.Texts) == 0 || L.Texts[0].Text == "" {
+			content := L.Card.inset(L.Pad - 1)
+			if !c.FullScreen {
+				content.Top = L.Caption.Bottom
+			}
+			if len(L.Texts) < 2 || L.Texts[1].Text == "" {
 				t.Fatalf("%s: no title", where)
 			}
 			for _, tr := range L.Texts {
 				if w := m.Width(tr.Font, tr.Text); w > tr.R.Right-tr.R.Left {
 					t.Errorf("%s: %q is %d px in a %d px line", where, tr.Text, w, tr.R.Right-tr.R.Left)
+				}
+				if tr.Font == FontCaption {
+					if !inside(tr.R, L.Caption) || overlaps(tr.R, L.Close) || overlaps(tr.R, L.Shield) {
+						t.Errorf("%s: caption text %v vs caption %v, close %v, shield %v", where, tr.R, L.Caption, L.Close, L.Shield)
+					}
+					continue
+				}
+				if overlaps(tr.R, L.Shield) {
+					t.Errorf("%s: %q overlaps the shield", where, tr.Text)
 				}
 				if !inside(tr.R, content) {
 					t.Errorf("%s: %q at %v outside the card's content %v", where, tr.Text, tr.R, content)
@@ -194,7 +206,7 @@ func TestButtonOrder(t *testing.T) {
 	w := sampleWindows()
 	for name, want := range map[string][]int{
 		"block":     {1, 0}, // Open Study Guard, Back to study (primary, right)
-		"offline":   {2, 1, 0},
+		"offline":   {1, 0}, // Stop (text button, left), Pause
 		"away":      {1, 0}, // No, I was on a break; Yes, I was studying (primary)
 		"uninstall": {0, 1}, // Remove (danger, left); Keep it (primary, right)
 	} {
@@ -210,18 +222,19 @@ func TestButtonOrder(t *testing.T) {
 			}
 		}
 		primaries := 0
+		pad := L.Pad
 		for i := range c.Buttons {
 			if c.ButtonStyle(i) == StylePrimary {
 				primaries++
 				if L.Order[len(L.Order)-1] != i {
 					t.Errorf("%s: primary isn't the last (rightmost)", name)
 				}
-				if right := L.Card.Right - Scale(spPad, 96); L.Buttons[i].inset(L.Ring).Right != right {
+				if right := L.Card.Right - pad; L.Buttons[i].inset(L.Ring).Right != right {
 					t.Errorf("%s: primary ends at %d, want the card's content edge %d", name, L.Buttons[i].Right, right)
 				}
 			}
 		}
-		if primaries != 1 {
+		if want := map[string]int{"offline": 0}[name]; want == 0 && name != "offline" && primaries != 1 || name == "offline" && primaries != 0 {
 			t.Errorf("%s: %d primary buttons", name, primaries)
 		}
 	}
@@ -301,7 +314,7 @@ func TestTokens(t *testing.T) {
 			t.Errorf("%v, want %06X", c.got, c.want)
 		}
 	}
-	if Fonts[FontStat].Size != 40 || Fonts[FontBody].Size != 15 || Fonts[FontBody].Line != 22 || Fonts[FontTitle].Size != 24 || Fonts[FontTitleFull].Size != 36 || Fonts[FontButton].Size != 14 {
+	if Fonts[FontStat].Size != 40 || Fonts[FontBody].Size != 15 || Fonts[FontBody].Line != 22 || Fonts[FontTitle].Size != 24 || Fonts[FontTitleFull].Size != 28 || Fonts[FontButton].Size != 14 {
 		t.Error("type tokens")
 	}
 }

@@ -181,6 +181,8 @@ const (
 	wmMouseMove        = 0x0200
 	wmMouseLeave       = 0x02A3
 	wmLButtonDown      = 0x0201
+	wmNcCalcSize       = 0x0083
+	wmNcHitTest        = 0x0084
 
 	swHide     = 0
 	swShow     = 5
@@ -208,11 +210,13 @@ const (
 	esAutoHScroll   = 0x80
 	ssCenter        = 0x1
 
-	hwndTopmost   = ^uintptr(0) // -1
-	swpNoSize     = 0x1
-	swpNoMove     = 0x2
-	swpShowWindow = 0x40
-	swpNoActivate = 0x10
+	hwndTopmost     = ^uintptr(0) // -1
+	swpNoSize       = 0x1
+	swpNoMove       = 0x2
+	swpShowWindow   = 0x40
+	swpNoActivate   = 0x10
+	swpNoZOrder     = 0x4
+	swpFrameChanged = 0x20
 
 	dtCenter     = 0x1
 	dtVCenter    = 0x4

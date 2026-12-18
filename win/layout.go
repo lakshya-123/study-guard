@@ -8,6 +8,7 @@ package win
 // hasn't happened yet (bug #10: the full-screen block was once captured with no text).
 
 import (
+	"math"
 	"strconv"
 	"strings"
 )
@@ -75,6 +76,18 @@ type Layout struct {
 	Order            []int // button numbers left to right; also the Tab order
 	Field            rect  // the text box's painted frame
 	Edit             rect  // the EDIT control inside it
+	Pad              int32 // the card's padding
+	// A dialog's own caption (Windows' caption is turned off): the 16px shield, "Study Guard" and the ×
+	// button that closes the window (as Alt+F4). Empty for the full-screen block.
+	Caption rect
+	Close   rect
+	// The shield beside "Study Guard" (the caption's, or the full-screen card's brand line).
+	Shield rect
+	// The sentence to type sits in a surface-2 chip, in a monospaced face.
+	Chip rect
+	// Boxed stats (the full-screen block, as the extension's block page): the box and its 1px dividers.
+	StatBox  rect
+	Dividers []rect
 }
 
 // CountdownLabel is the label of a button that wakes up later: "Remove in 57 s" (the button is greyed
@@ -155,6 +168,11 @@ func WrapText(m Measurer, f FontRole, s string, w int32) []string {
 }
 
 // Lay lays a window out. screen is the monitor (full screen) or its work area (a dialog), in pixels.
+//
+// A dialog: the state bar, its own 40px caption (shield, "Study Guard", ×), the title, the key number shown
+// large, the body, then the buttons on a footer row. The full-screen block is the extension's block page:
+// a 560px card with 32px padding, the brand line, a 28px title, the body, the numbers in boxes side by side
+// and the buttons on the right.
 func Lay(c Content, m Measurer, dpi int, screen rect) Layout {
 	px := func(n int32) int32 { return Scale(n, dpi) }
 	line := func(f FontRole) int32 { return px(Fonts[f].Line) }
@@ -162,61 +180,52 @@ func Lay(c Content, m Measurer, dpi int, screen rect) Layout {
 	L := Layout{DPI: dpi, Bar: px(spBar), BarColor: StateColor(c.State), FullScreen: c.FullScreen, Ring: px(spRing)}
 
 	cardW := px(spDialogW)
+	pad := px(spPad)
 	if c.FullScreen {
 		cardW = px(spCardW)
 		L.Radius = px(spRadiusCard)
+		pad = px(spPadFull)
 	}
 	if lim := sw - 2*px(spScreenEdge); cardW > lim && lim > 0 {
 		cardW = lim
 	}
-	pad := px(spPad)
+	L.Pad = pad
 	cw := cardW - 2*pad
 	x0 := pad
-	y := L.Bar + pad
+	y := L.Bar
 
-	// Title.
 	tf := FontTitle
 	if c.FullScreen {
+		// The brand line: shield and "Study Guard".
+		y += pad
+		L.Shield = rect{x0, y, x0 + px(spBrand), y + px(spBrand)}
+		L.Texts = append(L.Texts, TextRun{Font: FontBrand, Color: ColText2, Text: "Study Guard",
+			R: rect{x0 + px(spBrand) + px(8), y + (px(spBrand)-line(FontBrand))/2, x0 + cw, y + (px(spBrand)-line(FontBrand))/2 + line(FontBrand)}})
+		y += px(spBrand) + px(spBrandGap)
 		tf = FontTitleFull
+	} else {
+		capH := px(spCaption)
+		L.Caption = rect{0, y, cardW, y + capH}
+		L.Close = rect{cardW - capH, y, cardW, y + capH}
+		sz := px(spShield)
+		sy := y + (capH-sz)/2
+		L.Shield = rect{x0, sy, x0 + sz, sy + sz}
+		ty := y + (capH-line(FontCaption))/2
+		L.Texts = append(L.Texts, TextRun{Font: FontCaption, Color: ColText2, Text: "Study Guard",
+			R: rect{x0 + sz + px(8), ty, L.Close.Left - px(8), ty + line(FontCaption)}})
+		y += capH + px(spAfterCap)
 	}
+
+	// Title.
 	for _, ln := range WrapText(m, tf, c.Title, cw) {
 		L.Texts = append(L.Texts, TextRun{Font: tf, Color: ColText, Text: ln, R: rect{x0, y, x0 + cw, y + line(tf)}})
 		y += line(tf)
 	}
 
-	// The key numbers, side by side when they fit, else one under another.
-	if len(c.Stats) > 0 {
-		y += px(spGap)
-		n := int32(len(c.Stats))
-		colW := (cw - px(spGap)*(n-1)) / n
-		side := true
-		for _, s := range c.Stats {
-			if m.Width(FontStat, s.Value) > colW || m.Width(FontMeta, s.Label) > colW {
-				side = false
-			}
+	body := func() {
+		if strings.TrimSpace(c.Body) == "" {
+			return
 		}
-		rowH := line(FontMeta) + px(spStatLabel) + line(FontStat)
-		for i, s := range c.Stats {
-			sx, sy, w := x0, y, cw
-			if side {
-				sx, w = x0+int32(i)*(colW+px(spGap)), colW
-			} else {
-				sy = y + int32(i)*(rowH+px(spPara))
-			}
-			L.Texts = append(L.Texts,
-				TextRun{Font: FontMeta, Color: ColText3, Text: s.Label, R: rect{sx, sy, sx + w, sy + line(FontMeta)}},
-				TextRun{Font: FontStat, Color: ToneColor(s.Tone), Text: s.Value, Tabular: true,
-					R: rect{sx, sy + line(FontMeta) + px(spStatLabel), sx + w, sy + rowH}})
-		}
-		if side {
-			y += rowH
-		} else {
-			y += n*rowH + (n-1)*px(spPara)
-		}
-	}
-
-	// Body paragraphs.
-	if strings.TrimSpace(c.Body) != "" {
 		y += px(spGap)
 		first := true
 		for _, para := range strings.Split(c.Body, "\n") {
@@ -235,13 +244,96 @@ func Lay(c Content, m Measurer, dpi int, screen rect) Layout {
 		}
 	}
 
+	if c.FullScreen {
+		body()
+		// The numbers in boxes, side by side when they fit, else one under another.
+		if n := int32(len(c.Stats)); n > 0 {
+			y += px(spAboveBtns)
+			bx, by := px(spBoxPadX), px(spBoxPadY)
+			colW := cw / n
+			side := true
+			for _, s := range c.Stats {
+				if m.Width(FontStatBox, s.Value) > colW-2*bx || m.Width(FontMeta, s.Label) > colW-2*bx {
+					side = false
+				}
+			}
+			cellH := by + line(FontMeta) + px(spStatLabel) + line(FontStatBox) + by
+			boxH := cellH
+			if !side {
+				colW, boxH = cw, n*cellH
+			}
+			L.StatBox = rect{x0, y, x0 + cw, y + boxH}
+			one := max(1, px(1))
+			for i, s := range c.Stats {
+				cx, cy := x0+int32(i)*colW, y
+				if !side {
+					cx, cy = x0, y+int32(i)*cellH
+				}
+				if i > 0 {
+					if side {
+						L.Dividers = append(L.Dividers, rect{cx, y + one, cx + one, y + boxH - one})
+					} else {
+						L.Dividers = append(L.Dividers, rect{x0 + one, cy, x0 + cw - one, cy + one})
+					}
+				}
+				w := colW - 2*bx
+				L.Texts = append(L.Texts,
+					TextRun{Font: FontMeta, Color: ColText3, Text: s.Label, R: rect{cx + bx, cy + by, cx + bx + w, cy + by + line(FontMeta)}},
+					TextRun{Font: FontStatBox, Color: ToneColor(s.Tone), Text: s.Value, Tabular: true,
+						R: rect{cx + bx, cy + by + line(FontMeta) + px(spStatLabel), cx + bx + w, cy + cellH - by}})
+			}
+			y += boxH
+		}
+	} else {
+		// The key numbers, large, side by side when they fit, else one under another.
+		if len(c.Stats) > 0 {
+			y += px(spGap)
+			n := int32(len(c.Stats))
+			colW := (cw - px(spGap)*(n-1)) / n
+			side := true
+			for _, s := range c.Stats {
+				if m.Width(FontStat, s.Value) > colW || m.Width(FontMeta, s.Label) > colW {
+					side = false
+				}
+			}
+			rowH := line(FontMeta) + px(spStatLabel) + line(FontStat)
+			for i, s := range c.Stats {
+				sx, sy, w := x0, y, cw
+				if side {
+					sx, w = x0+int32(i)*(colW+px(spGap)), colW
+				} else {
+					sy = y + int32(i)*(rowH+px(spPara))
+				}
+				L.Texts = append(L.Texts,
+					TextRun{Font: FontMeta, Color: ColText3, Text: s.Label, R: rect{sx, sy, sx + w, sy + line(FontMeta)}},
+					TextRun{Font: FontStat, Color: ToneColor(s.Tone), Text: s.Value, Tabular: true,
+						R: rect{sx, sy + line(FontMeta) + px(spStatLabel), sx + w, sy + rowH}})
+			}
+			if side {
+				y += rowH
+			} else {
+				y += n*rowH + (n-1)*px(spPara)
+			}
+		}
+		body()
+	}
+
 	// The sentence to type, then the text box.
 	if c.Emph != "" {
 		y += px(spGap)
-		for _, ln := range WrapText(m, FontEmph, c.Emph, cw) {
-			L.Texts = append(L.Texts, TextRun{Font: FontEmph, Color: ColText, Text: ln, R: rect{x0, y, x0 + cw, y + line(FontEmph)}})
-			y += line(FontEmph)
+		cx, cy := px(spChipPadX), px(spChipPadY)
+		lines := WrapText(m, FontMono, c.Emph, cw-2*cx)
+		var widest int32
+		for _, ln := range lines {
+			widest = max(widest, m.Width(FontMono, ln))
 		}
+		L.Chip = rect{x0, y, x0 + min(cw, widest+2*cx), y + 2*cy + int32(len(lines))*line(FontMono)}
+		y += cy
+		for _, ln := range lines {
+			L.Texts = append(L.Texts, TextRun{Font: FontMono, Color: ColText, Text: ln, R: rect{x0 + cx, y, L.Chip.Right - cx, y + line(FontMono)}})
+			y += line(FontMono)
+		}
+		y += cy
 	}
 	if c.Edit {
 		y += px(spPara)
@@ -322,23 +414,61 @@ func Lay(c Content, m Measurer, dpi int, screen rect) Layout {
 	for i := range L.Buttons {
 		L.Buttons[i] = L.Buttons[i].offset(dx, dy)
 	}
+	for i := range L.Dividers {
+		L.Dividers[i] = L.Dividers[i].offset(dx, dy)
+	}
+	L.Shield = L.Shield.offset(dx, dy)
+	if !L.StatBox.empty() {
+		L.StatBox = L.StatBox.offset(dx, dy)
+	}
 	if c.Edit {
 		L.Field, L.Edit = L.Field.offset(dx, dy), L.Edit.offset(dx, dy)
+	}
+	if !L.Chip.empty() {
+		L.Chip = L.Chip.offset(dx, dy)
 	}
 	return L
 }
 
-// PaintBackground paints everything that isn't text or a control: the screen, the card with its state
-// bar, and the text box's frame.
+// PaintBackground paints everything that isn't text or a control: the screen, the card with its border and
+// state bar, the caption's shield, the stat boxes and the text box's frame.
 func PaintBackground(cv *Canvas, L Layout, editFocused bool) {
+	one := max(1, Scale(1, L.DPI))
 	if L.FullScreen {
 		cv.Fill(ColBg)
 		cv.PaintCard(L.Card, L.Radius, L.Bar, L.BarColor, true)
 	} else {
+		// The window is the card: Windows 11 rounds its corners and draws the border colour; the 1px
+		// border painted here is the border where it doesn't (Windows 10).
 		cv.Fill(ColSurface)
-		cv.PaintCard(L.Card, 0, L.Bar, L.BarColor, false)
+		cv.PaintCard(L.Card, 0, L.Bar, L.BarColor, true)
+		cv.FillRect(rect{L.Card.Left, L.Card.Top, L.Card.Right, L.Card.Top + L.Bar}, L.BarColor)
+	}
+	if !L.Shield.empty() {
+		cv.PaintShield(L.Shield)
+	}
+	if !L.StatBox.empty() {
+		r := Scale(spRadiusBox, L.DPI)
+		cv.Ring(L.StatBox, r, L.StatBox.inset(one), r-one, ColBorder)
+		for _, d := range L.Dividers {
+			cv.FillRect(d, ColBorder)
+		}
+	}
+	if !L.Chip.empty() {
+		cv.RoundRect(L.Chip, Scale(spRadiusChip, L.DPI), ColSurface2, L.Chip.Top, L.Chip.Bottom)
 	}
 	if !L.Field.empty() {
-		cv.PaintField(L.Field, Scale(spRadiusBtn, L.DPI), max(1, Scale(1, L.DPI)), editFocused)
+		cv.PaintField(L.Field, Scale(spRadiusBtn, L.DPI), one, editFocused)
 	}
+}
+
+// PaintCloseGlyph draws the caption's × (2 lines, 10px across at 96 DPI) centred in a canvas the size of
+// the close button, on bg (surface, or surface-2 when hovered).
+func PaintCloseGlyph(cv *Canvas, dpi int, bg Color, col Color) {
+	cv.Fill(bg)
+	s := float64(Scale(10, dpi))
+	cx, cy := float64(cv.W)/2, float64(cv.H)/2
+	w := math.Max(1, float64(Scale(1, dpi))*1.2)
+	cv.Line(cx-s/2, cy-s/2, cx+s/2, cy+s/2, w, col)
+	cv.Line(cx+s/2, cy-s/2, cx-s/2, cy+s/2, w, col)
 }
