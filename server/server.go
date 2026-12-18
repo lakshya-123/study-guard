@@ -254,7 +254,9 @@ func (s *Server) Handler() http.Handler {
 	api("/api/block", http.MethodGet, func(r *http.Request) (any, error) {
 		// ?site= names the blocked site (a host or URL), so the page knows whether to offer "This is study".
 		bi := s.engine().BlockInfoFor(time.Now(), r.URL.Query().Get("site"))
-		return map[string]any{"reason": bi.Reason, "endsText": bi.EndsText, "backURL": bi.BackURL, "canMarkStudy": bi.CanMarkStudy}, nil
+		sn := s.engine().Snap(mono())
+		return map[string]any{"reason": bi.Reason, "endsText": bi.EndsText, "backURL": bi.BackURL, "canMarkStudy": bi.CanMarkStudy,
+			"passesLeft": max(0, sn.PassesPerDay-sn.PassesUsed), "passMin": sn.Settings.PassMin, "studyMin": sn.StudyMin}, nil
 	})
 	api("/api/review", http.MethodGet, func(r *http.Request) (any, error) {
 		rows := s.engine().DayReview()
@@ -388,6 +390,8 @@ func (s *Server) Handler() http.Handler {
 			"offUsedMs": sn.OffUsedMs, "limitMin": sn.LimitMin, "studyMs": sn.Ms[core.BStudy], "watchOnly": sn.WatchOnly,
 			// The same floored numbers the app shows (core.FloorMin), so the popup and pill match it.
 			"studyMin": sn.StudyMin, "offUsedMin": sn.OffUsedMin, "offLeftMin": sn.OffLeftMin, "passLeftSec": sn.PassLeftSec,
+			"goalMin": sn.GoalMin, "passesUsed": sn.PassesUsed, "passesPerDay": sn.PassesPerDay, "passMin": sn.Settings.PassMin,
+			"noStudyMark": sn.NoStudyMark,
 		}, nil)
 	})
 	s.testRoutes(mux)
