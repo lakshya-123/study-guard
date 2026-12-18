@@ -111,7 +111,7 @@ func (s *Server) engine() *core.Engine {
 	return s.E
 }
 
-var errPaused = map[string]string{"error": "Another account on this laptop is using Study Guard right now. Switch back to it, or wait a few seconds."}
+var errPaused = map[string]string{"error": "Another account on this laptop is using Study Guard right now. Sign out of that Windows account, or switch to it."}
 
 func (s *Server) extOrigin() string { return "chrome-extension://" + core.ExtensionID }
 

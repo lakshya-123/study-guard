@@ -60,12 +60,37 @@ eq("fmtClock after midnight", ui.fmtClock(new Date(2026, 11, 15, 0, 5)), "12:05 
 eq("fmtClock bad input", ui.fmtClock("nonsense"), "");
 eq("fmtClockMin", ui.fmtClockMin(1380), "11 PM");
 eq("fmtCountdown", ui.fmtCountdown(1694), "28:14");
+eq("fmtCountdown mm:ss", ui.fmtCountdown(204), "03:24");
+eq("fmtClock on the hour drops :00", ui.fmtClock(new Date(2026, 11, 15, 21, 0)), "9 PM");
+eq("fmtClock 4 AM", ui.fmtClock(new Date(2026, 11, 15, 4, 0)), "4 AM");
 eq("fmtCountdown hours", ui.fmtCountdown(3723), "1:02:03");
 eq("fmtDay", ui.fmtDay("2026-12-15"), "Tue 15 Dec");
 eq("goDur 6m0s", ui.goDur("6m0s"), "6 min");
 eq("goDur 1h2m0s", ui.goDur("1h2m0s"), "1h 02m");
 eq("goDur 45s", ui.goDur("45s"), "under 1 min");
 eq("fmtStamp", ui.fmtStamp("2026-12-15 20:58"), "Tue 15 Dec, 8:58 PM");
+eq("fmtStamp on the hour", ui.fmtStamp("2026-12-15 20:00"), "Tue 15 Dec, 8 PM");
+eq("event on the hour", ui.eventText("20:00 pass 1 of 2 used").t, "8 PM");
+{
+  // Time fields: the app's own 12-hour words, never "05:00 AM".
+  const o = ui.timeOptions(300);
+  check("time field 5 AM selected", /<option value="300" selected>5 AM<\/option>/.test(o), o.slice(0, 200));
+  check("time field 11:30 PM", o.includes(">11:30 PM<") && !/>0\d:/.test(o));
+  check("time field keeps an off-grid time", ui.timeOptions(1387).includes('value="1387" selected>11:07 PM'));
+}
+// Friendly program names: the engine's display name wins, else no ".exe" and a capital.
+eq("showName display", ui.showName("vlc.exe", "VLC media player"), "VLC media player");
+eq("showName exe", ui.showName("calculatorapp.exe"), "Calculatorapp");
+eq("showName bare program", ui.showName("vlc"), "Vlc");
+eq("showName site unchanged", ui.showName("youtube.com"), "youtube.com");
+eq("showName offline study", ui.showName("Offline (self-reported)"), "Offline study");
+{
+  // Two names for two things (N3): charged "Not tracked", uncharged "Study Guard was off".
+  const a = ui.eventText("19:51 Study Guard was not running for 3m0s while the laptop was on").text;
+  const b = ui.eventText("19:51 Study Guard stopped working for 6m0s: not counted (its own fault)").text;
+  check("N3 charged gap is Not tracked", a.startsWith("Not tracked for 3 min") && !/Study Guard was off/.test(a), a);
+  check("N3 uncharged gap is Study Guard was off", b.startsWith("Study Guard was off for 6 min") && /Not charged/.test(b), b);
+}
 eq("one name for self-reported time", ui.cleanLabel("Offline (self-reported)"), "Offline study");
 {
   const e1 = ui.eventText("20:05 Study Guard stopped working for 6m0s: not counted (its own fault)");
@@ -124,12 +149,12 @@ const states = {
   normal: [{}, null, "normal", "Start 50-min focus"],
   near: [{ offUsedMin: 24, offLeftMin: 6 }, "warn", "normal", "Start 50-min focus"],
   blocked: [{ blocking: true, blockReason: "limit", offUsedMin: 30, offLeftMin: 0 }, "plain", "blocked", "Offline study"],
-  pass: [{ passUntil: iso(4), passLeftSec: 240, offUsedMin: 30, offLeftMin: 0, passesUsed: 1 }, "warn", "pass", "Start 50-min focus"],
-  practice: [{ watchOnly: true, offUsedMin: 73, offLeftMin: 0 }, null, "practice", "Start 50-min focus"],
-  focus: [{ focusUntil: iso(28), blocking: true, blockReason: "focus" }, "focus", "focus", null],
-  offline: [{ offline: { subject: "Quant", started: iso(-35), nextCheck: iso(25) }, offlineElapsedSec: 35 * 60 + 5 }, "good", "offline", null],
-  offlineCheck: [{ offline: { subject: "Quant", started: iso(-50), nextCheck: iso(-2), checkShown: true }, offlineAnswerBy: iso(13), offlineElapsedSec: 3000 }, "warn", "offline-check", null],
-  offlinePaused: [{ offline: { subject: "Quant", started: iso(-50), paused: true }, offlineElapsedSec: 600 }, "warn", "offline-paused", "Resume"],
+  pass: [{ passUntil: iso(4), passLeftSec: 240, offUsedMin: 30, offLeftMin: 0, passesUsed: 1 }, null, "pass", "Start 50-min focus"],
+  practice: [{ watchOnly: true, offUsedMin: 73, offLeftMin: 0, extConnected: false, current: { bucket: "offtask", now: { label: "Chrome" } } }, null, "practice", null],
+  focus: [{ focusUntil: iso(28), blocking: true, blockReason: "focus" }, null, "focus", null],
+  offline: [{ offline: { subject: "Quant", started: iso(-35), nextCheck: iso(25) }, offlineElapsedSec: 35 * 60 + 5 }, null, "offline", null],
+  offlineCheck: [{ offline: { subject: "Quant", started: iso(-50), nextCheck: iso(-5), checkShown: true, countedMs: 45 * 60000 }, offlineAnswerBy: iso(10), offlineElapsedSec: 3000 }, "warn", "offline-check", null],
+  offlinePaused: [{ offline: { subject: "Quant", started: iso(-50), paused: true }, offlineElapsedSec: 600 }, null, "offline-paused", "Resume"],
   away: [{ prompt: { id: 7, ms: 13 * 60000 } }, "warn", "away", null],
   night: [{ blocking: true, blockReason: "night" }, "bad", "blocked", "Offline study"],
   remindOver: [{ mode: "remind", offUsedMin: 40, offLeftMin: 0 }, "warn", "normal", "Start 50-min focus"],
@@ -155,24 +180,45 @@ for (const [name, [over, tone, kind, primary]] of Object.entries(states)) {
 }
 check("normal: off-task shows minutes left", text(html.normal).includes("18 min left") && text(html.normal).includes("12 of 30 min used"), text(html.normal).slice(0, 400));
 check("near: hero turns amber", /class="stat warn">6 min/.test(html.near), html.near.match(/class="stat[^>]*>[^<]*/));
-check("near: nudge", text(html.near).includes("A focus block protects the rest of today"));
+check("near: nudge is true (N7)", text(html.near).includes("Start a 50-min focus block to stay on track") && !/protects the rest/.test(text(html.near)), text(html.near).slice(0, 300));
+check("near: left said once", (text(html.near).match(/6 min/g) || []).length === 1, text(html.near).slice(0, 400));
 check("blocked: hero says blocked, in red", html.blocked.includes('class="stat bad word"') && text(html.blocked).includes("Blocked until 4 AM"));
-check("blocked: pass offered in the strip", html.blocked.includes("Use a pass: 5 min (2 left)"));
+check("blocked: pass offered in the strip", html.blocked.includes("Use a pass (2 left)"));
+check("blocked: until 4 AM said once", (text(html.blocked).match(/4 AM/g) || []).length === 1, text(html.blocked).slice(0, 300));
+check("blocked: lock icon in the strip", /class="strip plain"[^>]*><svg[^>]*><path fill="currentColor" d="M6 8V6/.test(html.blocked));
+check("blocked: used line ends with a period", text(html.blocked).includes("30 of 30 min used."));
 check("blocked: no focus button", !html.blocked.includes('data-act="focus"'));
 // Bug #1: a pass is open, so nothing says "blocked until 4 AM" as if it were blocked now.
 check("pass: hero shows the pass, not Blocked", !html.pass.includes("stat bad") && text(html.pass).includes("Pass") && html.pass.includes('data-tick="down"'));
 check("pass: no Use a pass button", !html.pass.includes('data-act="pass"'));
 // Bug #2: the practice day blocks nothing and is never red.
 check("practice: never blocked", !/(?<!Nothing is )blocked until/i.test(text(html.practice)) && !html.practice.includes("stat bad") && !html.practice.includes("meter bad") && !html.practice.includes("strip bad"));
-check("practice: over the limit, not blocking", text(html.practice).includes("Over the 30 min limit by 43 min. Not blocking today."), text(html.practice));
+check("practice: over the limit, not blocking", text(html.practice).includes("Over the 30 min limit by 43 min."), text(html.practice));
 check("practice: Getting started card", text(html.practice).includes("Getting started"));
+// N5: a practice day says "Practice day" once, has one primary (Connect Chrome), and nothing red.
+eq("practice: Practice day once", (text(html.practice).match(/Practice day/g) || []).length, 1);
+check("practice: one primary is Connect Chrome", (html.practice.match(/class="(btn )?primary[^"]*"/g) || []).length === 1 && /btn primary small" href="#setup"/.test(html.practice));
+check("practice: calm, amber", html.practice.includes('class="stack calm"') && html.practice.includes('class="dot warn"') && !html.practice.includes('class="dot offtask"') && !/stat bad|meter bad|strip bad|pill offtask/.test(html.practice));
+check("practice: no use-your-laptop sentence twice", (text(html.practice).match(/as usual/g) || []).length === 1);
 check("practice: no passes, no pace shaming", !html.practice.includes('data-act="pass"') && !/can.t be reached/i.test(text(html.practice)));
 check("focus: countdown in the Now card", /class="clock focus"><span data-tick="down"[^>]*>28:00</.test(html.focus), html.focus.match(/clock focus.{0,80}/));
+check("focus: until said once, no banner", (text(html.focus).match(/until/g) || []).length === 1 && !html.focus.includes('class="strip'), text(html.focus).slice(0, 400));
+check("focus: passes line under the countdown", text(html.focus).includes("Passes don't work now"));
+check("focus: off-task card dimmed", html.focus.includes('class="stat dim"') && text(html.focus).includes("Not used during focus"));
 check("offline: elapsed clock", /class="clock good"><span data-tick="up"[^>]*>35:05</.test(html.offline));
+check("offline: said once, no banner", !html.offline.includes('class="strip') && (text(html.offline).match(/Offline study/g) || []).length === 1, text(html.offline).slice(0, 300));
+// N2: while the check waits, the counted time is frozen (no ticking clock) and amber, with Answer by.
+check("offline check: timer frozen", !html.offlineCheck.includes('data-tick="up"') && /class="clock warn">45:00</.test(html.offlineCheck), html.offlineCheck.match(/clock.{0,60}/));
+check("offline check: I stopped offered", html.offlineCheck.includes('data-act="offStop"') && text(html.offlineCheck).includes("No, I stopped"));
 check("offline: no Offline study or focus button", !html.offline.includes('data-act="offline"') && !html.offline.includes('data-act="focus"'));
 check("offline check: answer-by", text(html.offlineCheck).includes("Answer by"));
 check("away: yes is primary", /class="primary" data-act="awayYes"/.test(html.away));
-check("remind: over, reminders only", text(html.remindOver).includes("Over your off-task limit by 10 min"));
+check("remind: over, reminders only", text(html.remindOver).includes("reminders only") && text(html.remindOver).includes("10 min over"));
+// Pass: the bar shows pass time left (4:00 of 5:00 = 80%), and passes left.
+check("pass: bar is pass time left", /class="meter warn"[^>]*><i style="width:80%"/.test(html.pass), html.pass.match(/meter warn.{0,80}/));
+check("pass: passes left", text(html.pass).includes("1 pass left today") && text(html.pass).includes("still adds up"));
+check("pass: no banner", !html.pass.includes('class="strip'));
+check("away: no empty Now card", !html.away.includes('aria-label="Right now"'));
 {
   // Back to the last study page while blocked, only for a web address.
   const s = Object.assign(base(), states.blocked[0]);
@@ -192,7 +238,7 @@ check("remind: over, reminders only", text(html.remindOver).includes("Over your 
   ui.setSnap(s);
   const h = text(ui.todayHtml(s));
   check("first run: 0 used and 30 left", h.includes("30 min left") && h.includes("0 of 30 min used") && !h.includes("29 min left"), h);
-  check("first run: legend agrees", h.includes("Off-task 0 min"), h);
+  check("first run: a sliver says under 1 min", h.includes("Off-task under 1 min"), h);
 }
 {
   // Goal reached: a calm green moment with the streak.
@@ -217,6 +263,19 @@ check("remind: over, reminders only", text(html.remindOver).includes("Over your 
 {
   const l = ui.legendHtml({ study: 3600000, offtask: 60000, untracked: 120000 }, { studyMin: 60, selfMs: 1200000, hasOff: true, faultMs: 360000 });
   check("legend: Study Guard was off", text(l).includes("Study Guard was off 6 min"), text(l));
+  check("legend: no stray comma before not charged", !l.includes(", not charged") && /<\/b> <span class="tail">· not charged<\/span>/.test(l), l.slice(-200));
+  // N4: off-task + not tracked always add up to the hero's number.
+  for (let i = 0; i < 2000; i++) {
+    const off = Math.floor(Math.random() * 40 * 60000), unt = Math.floor(Math.random() * 10 * 60000);
+    const used = Math.floor((off + unt) / 60000);
+    const p = ui.offParts({ offtask: off, untracked: unt }, used);
+    if (p.off + p.unt !== used || p.off < 0 || p.unt < 0) { check("offParts add up", false, JSON.stringify([off, unt, used, p])); break; }
+  }
+  const s = Object.assign(base(), { offUsedMin: 12, ms: { study: 300 * 60000, offtask: 9 * 60000 + 59000, untracked: 2 * 60000 + 30000 } });
+  ui.setSnap(s);
+  const h = text(ui.todayHtml(s));
+  check("hero shows the sum", h.includes("9 off-task + 3 not tracked = 12 of 30 min used"), h.slice(0, 600));
+  check("legend parts match the hero", h.includes("Off-task 9 min") && h.includes("Not tracked 3 min"), h);
   check("legend: every colour", ["b-study", "b-offtask", "b-untracked", "b-off"].every((c) => l.includes("sw " + c)));
   check("legend: offline study inside study", text(l).includes("Study 1h 00m, 20 min offline"), text(l));
   const tl = ui.timelineHtml([{ s: iso(-120), e: iso(-60), b: "study" }, { s: iso(-60), e: iso(-50), b: "off" }, { s: iso(-50), e: iso(-1), b: "untracked" }], { now: NOW.getTime() });
@@ -234,13 +293,15 @@ check("remind: over, reminders only", text(html.remindOver).includes("Over your 
   const total = 410 + 559 + 730 + 724 + 721 + 300;
   eq("week total (today from the snapshot)", st.total, total);
   eq("week days with a record", st.daysWith, 6);
-  eq("week average floors", st.avg, Math.floor(total / 6));
+  // N9: today is unfinished, so the average, goal-met and under-the-limit count full days only.
+  eq("week full days", st.daysDone, 5);
+  eq("week average floors, full days only", st.avg, Math.floor((total - 300) / 5));
   eq("week goal met", st.goalMet, 3);
-  eq("week under the limit", st.under, 5);
+  eq("week under the limit (today left out)", st.under, 4);
   eq("week best day", st.best.d.day, "2026-12-11");
-  eq("week goal streak ends today", st.goalRow, 0);
+  eq("week goal streak runs to yesterday", st.goalRow, 2);
   const prev = ui.weekStats([mk("2026-12-02", 600, 10), mk("2026-12-03", 600, 10)], s);
-  eq("trend", ui.trendText(st, prev), ui.fmtMin(total - 1200) + " more than the week before");
+  eq("trend", ui.trendText(st, prev), ui.fmtMin(Math.floor((total - 300) / 5) - 600) + " more a day than the week before");
   const h = ui.weekHtml(days, s, [mk("2026-12-02", 600, 10)]);
   clean("week", h);
   check("week: dates in words", text(h).includes("Thu 10 Dec") && !h.includes(">2026-12-10<"));
@@ -248,11 +309,17 @@ check("remind: over, reminders only", text(html.remindOver).includes("Over your 
   check("week: goal line labelled", text(h).includes("12h goal"));
   check("week: no record shows a dash, not a bar", (h.match(/val none/g) || []).length === 1);
   check("week: today outlined", h.includes('class="col today"'));
-  check("week: trend shown", text(h).includes("more than the week before"));
+  check("week: trend shown", text(h).includes("more a day than the week before"));
+  check("week: tiles say full days", text(h).includes("of 5 full days"));
+  check("week: one bar colour", !h.includes("bar part"));
+  check("week: goal on the axis, not over a bar", /<div class="goal"[^>]*><span>12h<\/span>/.test(h));
+  check("week: rows open with a chevron", (h.match(/class="go" aria-hidden="true">›/g) || []).length === 6);
+  check("week: Ticked text only with a tick", !text(h).includes("Ticked days"));
   const bars = h.slice(h.indexOf('class="bars"'), h.indexOf('class="days"'));
   check("week: study-only bars", !/b-away|b-essential|b-offtask/.test(bars));
   const empty = ui.weekHtml([mk("2026-12-15", 0, 0)], Object.assign(base(), { studyMin: 0, offUsedMin: 0 }));
-  check("week: first day message", text(empty).includes("Your week fills in from today"));
+  check("week: first day message", text(empty).includes("Each day adds a bar"));
+  check("week: empty week shows no numbers", !text(empty).includes("Daily average") && !text(empty).includes("of 1 day"), text(empty));
 }
 
 // ---------- Record: one table, WHY on every row, only working buttons ----------
@@ -277,8 +344,15 @@ check("remind: over, reminders only", text(html.remindOver).includes("Over your 
   const t = ui.siteTable(g, true);
   clean("record table", t);
   check("record: one name for offline study (bug #15)", (text(t).match(/Offline study/g) || []).length === 1 && !t.includes("self-reported"), text(t));
-  check("record: no Study for an off-task-list site", /claude\.ai<\/b> <span class="muted">\(other pages\)[\s\S]*?On your off-task list/.test(t));
-  check("record: programs can be marked too", t.includes('data-host="vlc.exe"') && t.includes('data-host="notepad.exe"'));
+  check("record: no Study for an off-task-list site", /claude\.ai<\/b> <span class="muted">\(other pages\)[\s\S]*?Off-task · <a href="#rules">Change on Rules/.test(t));
+  check("record: programs can be marked too", t.includes('data-host="vlc.exe"'));
+  check("record: essential rows say where to change", text(t).includes("Essential · Change on Rules") && !t.includes('data-host="notepad.exe"'));
+  check("record: no Counted-as column", !t.includes(">Counted as<"));
+  check("record: friendly program names", text(t).includes("Vlc") && text(t).includes("Notepad") && !text(t).includes("vlc.exe"));
+  {
+    const u = ui.siteGroups([{ s: iso(-20), e: iso(-10), b: "untracked", l: "Study Guard was not running", w: "Untracked counts as off-task" }], [], true)[0];
+    check("record: not tracked named so (N3)", u.name === "Not tracked" && /Counts toward the off-task limit/.test(u.why), JSON.stringify([u.name, u.why]));
+  }
   check("record: no buttons on away or offline study", !t.includes('data-host="Away"') && !t.includes('data-host="Offline study"'));
   ui.setSnap(Object.assign({}, s, { marksLeft: 0 }));
   check("record: no marks left disables Study, says why", /disabled title="No marks left today"/.test(ui.markCtl({ name: "example.org", kind: "site", bucket: "offtask", canMark: true }, "k")));
@@ -289,6 +363,8 @@ check("remind: over, reminders only", text(html.remindOver).includes("Over your 
   check("record: events in the 12-hour clock (bug #16)", text(r).includes("8:05 PM") && text(r).includes("4:28 PM") && !text(r).includes("20:05") && !r.includes("6m0s"));
   check("record: past day summary", text(r).includes("Goal not met") && text(r).includes("Studied 1h 00m"));
   check("record: no buttons on a past day", !r.includes('data-act="mark"'));
+  check("record: past day shows how each counts", r.includes('<span class="pill offtask">Off-task</span>'));
+  check("record: day picker in the app's words", text(r).includes("Mon 14 Dec") && /nav-arrow[^>]*>‹/.test(r) && /nav-arrow[^>]*>›/.test(r));
 }
 
 // ---------- Rules ----------
@@ -315,6 +391,22 @@ check("remind: over, reminders only", text(html.remindOver).includes("Over your 
   check("rules: child rule folded under its paper", text(h).includes("Entertainment pages stay off-task"), text(h));
   check("rules: switched-off rule dimmed", /class="rule disabled"/.test(h));
   check("rules: units as suffixes", h.includes('<span class="suffix"><input type="number" id="s-limitMin"'));
+  check("rules: section cards with titles", (h.match(/class="card-title"/g) || []).length === 5);
+  check("rules: no native time fields", !h.includes('type="time"') && h.includes("11 PM"));
+  // N6: Claude study pages sit inside the off-task claude.ai/* rule but keep their own row under Study.
+  const cl = [
+    { id: "claude-artifact", kind: "site", pattern: "claude.ai/artifact/*", cat: "study", enabled: true, note: "Your Claude study pages" },
+    { id: "claude-chat", kind: "site", pattern: "claude.ai/*", cat: "offtask", enabled: true, note: "Claude chat" },
+    { id: "bhaskar", kind: "site", pattern: "*.bhaskar.com/*", cat: "study", subject: "Newspaper", enabled: false, note: "Hindi newspaper, 60 min a day (switch on in Setup)" },
+    { id: "bhaskar-ent", kind: "site", pattern: "*.bhaskar.com/entertainment/*", cat: "offtask", enabled: true, note: "Entertainment pages of the newspaper" },
+  ];
+  eq("parentOf: study page not folded under off-task", ui.parentOf(cl, cl[0]), -1);
+  eq("parentOf: entertainment folded under the paper", ui.parentOf(cl, cl[3]), 2);
+  const lh = ui.ruleListHtml({ rules: cl });
+  const studyGroup = lh.slice(0, lh.indexOf("pill offtask"));
+  check("rules: claude study pages listed under Study", studyGroup.includes("Your Claude study pages"), text(lh));
+  check("rules: off-task claude.ai says except", text(lh).includes("Except claude.ai/artifact: study"), text(lh));
+  check("rules: Hindi rows say tick to switch on", text(lh).includes("(tick to switch on)") && !text(lh).includes("in Setup"));
 }
 
 // ---------- Real engine output ----------
