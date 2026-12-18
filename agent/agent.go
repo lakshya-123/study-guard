@@ -688,8 +688,13 @@ func (a *Agent) openApp(url string) {
 	if e := a.Engine(); e != nil {
 		e.AppOpened(a.P.Mono())
 	}
-	a.P.OpenApp(url)
+	// On its own goroutine: the launcher may wait several seconds for the page, and the caller is the
+	// counting loop (first run) or the tray's message loop, neither of which may stall.
+	spawn(func() { a.P.OpenApp(url) })
 }
+
+// spawn runs f on its own goroutine (tests replace it to run f at once).
+var spawn = func(f func()) { go f() }
 
 // Menu item IDs (the same numbers the Windows tray uses).
 const (
