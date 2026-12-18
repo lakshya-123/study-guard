@@ -489,7 +489,9 @@ var scenarios = []scenario{
 				at(func(s *sim) error { _, err := s.e.ConfirmPass(s.e.PassSentence()); return err }), do(artQuant, 1))
 		}},
 	{name: "over-limit-remind", about: "Remind mode (nothing is blocked): all 30 off-task minutes used and 4 more", history: true,
-		plan: func() []phase { return withTail(append([]phase{remindMode()}, normalDay(11, 8, 12)...), do(artQuant, 10)) }},
+		plan: func() []phase {
+			return withTail(append([]phase{remindMode()}, normalDay(11, 8, 12)...), do(artQuant, 10))
+		}},
 	{name: "paused", about: "Another Windows account holds Study Guard's data: the screens say it is paused (503)", history: true, paused: true,
 		plan: func() []phase { return withTail(normalDay(5, 4, 0), do(artQuant, 10)) }},
 }
