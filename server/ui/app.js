@@ -101,13 +101,23 @@ const cleanLabel = (l) => String(l || "").replace(/^Offline \(self-reported\)$/,
 function eventText(raw) {
   let t = "";
   let x = String(raw || "").trim();
-  const m = /^(\d{1,2}):(\d{2})\s+(.*)$/.exec(x);
-  if (m) { t = fmtClockMin(+m[1] * 60 + +m[2]).replace(/^(\d+) /, "$1:00 "); x = m[3]; }
+  // "4:28 PM text" (the engine now) or "20:05 text" (records saved before it used the 12-hour clock).
+  const m = /^(\d{1,2}):(\d{2})(?:\s*([AaPp])\.?[Mm]\.?)?\s+(.*)$/.exec(x);
+  if (m) {
+    let h = +m[1] % 24;
+    if (m[3]) h = (h % 12) + (/p/i.test(m[3]) ? 12 : 0);
+    t = fmtClockMin(h * 60 + +m[2]).replace(/^(\d+) /, "$1:00 ");
+    x = m[4];
+  }
   x = x.replace(/\b(?:\d+h)?(?:\d+m(?!s))?(?:[\d.]+s)\b|\b\d+h(?:\d+m)?\b|\b\d+m\b/g, (d) => (/\d/.test(d) && /[hms]$/.test(d) ? goDur(d) : d));
-  x = x.replace(/away time counted as study \(self-reported\)/i, "Away time counted as " + SELF)
+  x = x.replace(/^away time counted as (?:study \(self-reported\)|offline study \(your report\))/i, "Away time counted as " + SELF)
     .replace(/\(self-reported\)/gi, "(" + SELF + ")")
     .replace(/^Study Guard was not running for (.+?) while the laptop was on$/i, "Study Guard was off for $1 while the laptop was on. Counted as not tracked.")
-    .replace(/^Study Guard stopped working for (.+?): not counted \(its own fault\)$/i, "Study Guard was off for $1 by its own fault. Not charged to you.")
+    .replace(/^Study Guard stopped working for (.+?): not counted \(its own fault\)$/i, "Study Guard was off for $1 by its own fault (a restart). Not charged to you.")
+    .replace(/^focus block of (.+?) started$/i, "Focus block of $1 started")
+    .replace(/^marked (.+?) as not study$/i, "You marked $1 as not study")
+    .replace(/^marked (.+?) as study: not counted today, study from tomorrow$/i, "You marked $1 as study: not charged today, study from tomorrow")
+    .replace(/^marked (.+?) as study$/i, "You marked $1 as study")
     .replace(/^pass (\d+) of (\d+) used$/i, "Pass $1 of $2 used")
     .replace(/^offline study started: (.+)$/i, SELF + " started: $1");
   x = x.charAt(0).toUpperCase() + x.slice(1);
@@ -177,6 +187,8 @@ const showAll = {}; // Today lists opened with "Show all"
 let recMode = "site"; // Record: by site or by time
 let ruleSearch = "";
 let editing = -1; // Rules: the rule open in the editor
+let blockInfo = null; // /api/block while blocked: the last study page for "Back to ..."
+let blockInfoAt = 0;
 
 document.addEventListener("pointerdown", () => { pointerDown = true; }, true);
 for (const ev of ["pointerup", "pointercancel"]) document.addEventListener(ev, () => { pointerDown = false; }, true);
@@ -277,14 +289,15 @@ function offTopNames(s) {
   return n.length === 1 ? n[0] : n.slice(0, -1).join(", ") + " and " + n[n.length - 1];
 }
 
-// stateOf: the one state strip at the top of Today, or null on a calm day.
-// tone: good | focus | warn | bad. acts: buttons [{act, label, primary}].
+// stateOf: the one state strip at the top of Today, or null on a calm day. It says what is going on and
+// never repeats a live clock the page already shows below it.
+// tone: good | focus | warn | bad | plain. acts: buttons [{act, label, primary}].
 function stateOf(s) {
   if (!s) return null;
   const n = nums(s);
   const start = dayStartTxt(s);
   if (s.prompt) {
-    return { tone: "warn", icon: "info", html: `<b>Were you studying while away?</b> <span class="sub">You were away for ${esc(fmtMs(s.prompt.ms))}. Books and paper count as ${SELF}.</span>`,
+    return { tone: "warn", icon: "info", html: `<b>Were you studying while away?</b> <span class="sub">You were away for ${esc(fmtMs(s.prompt.ms))}. Books and paper count as ${SELF}. Breaks don't use your off-task time.</span>`,
       acts: [{ act: "awayYes", label: "Yes, I was studying", primary: true }, { act: "awayNo", label: "No, I was on a break" }] };
   }
   const by = answerBy(s);
@@ -293,23 +306,26 @@ function stateOf(s) {
       acts: [{ act: "offConfirm", label: "Still studying", primary: true }] };
   }
   if (s.focusUntil && (s.blockReason === "focus" || !s.blocking)) {
-    return { tone: "focus", icon: "focus", html: `<b>Focus block: ${tickSpan("down", focusLeft(s))} left.</b> <span class="sub">Off-task is blocked until ${esc(fmtClock(s.focusUntil))}. Passes don't work now.</span>` };
+    return { tone: "focus", icon: "focus", html: `<b>Focus block until ${esc(fmtClock(s.focusUntil))}.</b> <span class="sub">Off-task sites and programs are blocked. Passes don't work now.</span>` };
   }
   if (s.passUntil) {
-    return { tone: "warn", icon: "timer", html: `<b>Pass open: ${tickSpan("down", passLeft(s))} left.</b> <span class="sub">It ends at ${esc(fmtClock(s.passUntil))}, then off-task is blocked again.</span>` };
+    return { tone: "warn", icon: "timer", html: `<b>Pass open until ${esc(fmtClock(s.passUntil))}.</b> <span class="sub">Then off-task is blocked again until ${esc(start)}.</span>` };
   }
   if (s.blocking && !s.watchOnly) {
     if (s.blockReason === "night") {
       const end = fmtClockMin(((s.settings || {}).nightEndMin) ?? 300);
       return { tone: "bad", icon: "lock", html: `<b>Night lock until ${esc(end)}.</b> <span class="sub">Off-task sites and programs are blocked. Study sites still open.</span>` };
     }
-    const acts = n.passes > 0 && s.blockReason === "limit" ? [{ act: "pass", label: `Use a pass: ${(s.settings || {}).passMin || 5} min (${n.passes} left)` }] : [];
-    return { tone: "bad", icon: "lock", html: `<b>Off-task is blocked until ${esc(start)}.</b> <span class="sub">Study sites still open.${acts.length ? "" : n.passes === 0 && s.blockReason === "limit" ? " No passes left today." : ""}</span>`, acts };
+    // The hero already says "Blocked" in red: the strip stays calm and says what still works.
+    const passMin = (s.settings || {}).passMin || 5;
+    const acts = n.passes > 0 && s.blockReason === "limit" ? [{ act: "pass", label: `Use a pass: ${passMin} min (${n.passes} left)` }] : [];
+    const none = s.blockReason === "limit" && n.passes === 0 ? " No passes left today." : "";
+    return { tone: "plain", icon: "book", html: `<b>Study sites still open.</b> <span class="sub">Off-task opens again at ${esc(start)}.${none}</span>`, acts };
   }
   if (s.offline) {
-    if (s.offline.paused) return { tone: "warn", icon: "book", html: `<b>${SELF} paused: ${esc(s.offline.subject)}.</b> <span class="sub">Resume when you're back at your books.</span>`, acts: [{ act: "offPause", label: "Resume", primary: true }] };
-    const nc = s.offline.nextCheck ? ` <span class="sub">Next check about ${esc(fmtClock(s.offline.nextCheck))}.</span>` : "";
-    return { tone: "good", icon: "book", html: `<b>${SELF}: ${esc(s.offline.subject)}, ${tickSpan("up", offlineElapsed(s))}.</b>${nc}` };
+    if (s.offline.paused) return { tone: "warn", icon: "pause", html: `<b>${SELF} paused: ${esc(s.offline.subject)}.</b> <span class="sub">Resume when you're back at your books.</span>` };
+    const nc = s.offline.nextCheck ? `Next check about ${esc(fmtClock(s.offline.nextCheck))}. ` : "";
+    return { tone: "good", icon: "book", html: `<b>${SELF}: ${esc(s.offline.subject)}.</b> <span class="sub">${nc}If you use the laptop, the timer pauses.</span>` };
   }
   if (s.watchOnly) return null; // the Getting started card says it
   if (n.limitMin > 0 && n.usedMin >= n.limitMin && s.mode !== "block") {
@@ -319,6 +335,38 @@ function stateOf(s) {
     return { tone: "warn", icon: "alert", html: `<b>${esc(fmtMin(n.leftMin))} of off-task left.</b> <span class="sub">After that, ${esc(offTopNames(s))} ${(s.offTop || []).length > 1 ? "are" : "is"} blocked until ${esc(start)}. A focus block protects the rest of today.</span>` };
   }
   return null;
+}
+
+// backLink: the last study page (from /api/block) as a safe link, or null.
+function backLink(bi) {
+  const u = bi && typeof bi.backUrl === "string" ? bi.backUrl.trim() : "";
+  if (!/^https?:\/\//i.test(u)) return null;
+  const host = hostOnly(u);
+  return host ? { href: u, host } : null;
+}
+
+// nextStep: the one next step the Now card offers for the state (primary, or null when the strip above
+// already holds it), and the quieter actions beside it. kind names the state (tested in ui_check.cjs).
+function nextStep(s, bi) {
+  s = s || {};
+  const set = s.settings || {};
+  const offBtn = set.offlineEnabled ? [{ act: "offline", label: SELF }] : [];
+  const focus = { act: "focus", label: `Start ${set.focusMin || 50}-min focus` };
+  if (s.prompt) return { kind: "away", primary: null, others: [] };
+  if (s.offline) {
+    const o = s.offline;
+    if (answerBy(s)) return { kind: "offline-check", primary: null, others: [{ act: "offPause", label: "Pause" }, { act: "offStop", label: "Stop" }] };
+    if (o.paused) return { kind: "offline-paused", primary: { act: "offPause", label: "Resume" }, others: [{ act: "offStop", label: "Stop" }] };
+    return { kind: "offline", primary: null, others: [{ act: "offPause", label: "Pause" }, { act: "offStop", label: "Stop" }] };
+  }
+  if (s.focusUntil) return { kind: "focus", primary: null, others: [] };
+  if (s.blocking && !s.watchOnly && !s.passUntil) {
+    const b = backLink(bi);
+    if (b) return { kind: "blocked", primary: { href: b.href, label: "Back to " + b.host }, others: offBtn };
+    return { kind: "blocked", primary: offBtn[0] || null, others: [] };
+  }
+  if (s.passUntil) return { kind: "pass", primary: focus, others: offBtn };
+  return { kind: s.watchOnly ? "practice" : "normal", primary: focus, others: offBtn };
 }
 
 // paceInfo: where he should be by now (a tick on the bar) and one line that never discourages.
@@ -406,9 +454,12 @@ function heroHtml(s) {
   const pct = n.limitMin > 0 ? Math.min(100, (n.usedMin / n.limitMin) * 100) : 100;
   const used = `${n.usedMin} of ${n.limitMin} min used`;
   if (s.watchOnly) {
-    off = `<div class="lbl">Off-task time</div>
-      <div class="stat">${esc(fmtMin(n.usedMin))}</div>
-      <p class="meta">would have counted today. Nothing is blocked until ${esc(dayStartTxt(s))}.</p>`;
+    // Practice day: nothing is blocked, so no red and no "left"; only what would have counted.
+    const over = n.limitMin > 0 && n.usedMin > n.limitMin;
+    off = `<div class="lbl">Off-task time <span class="pill warn">Practice day</span></div>
+      <div class="stat${over ? " warn" : ""}">${esc(fmtMin(n.usedMin))}<small>would have counted</small></div>
+      <div class="meter${over ? " warn" : ""}"><i style="width:${pct.toFixed(1)}%"></i></div>
+      <p class="meta">${over ? `Over the ${n.limitMin} min limit by ${esc(fmtMin(n.overMin))}. Not blocking today.` : `Limit ${n.limitMin} min. Not blocking until ${esc(dayStartTxt(s))}.`}</p>`;
   } else if (s.passUntil) {
     off = `<div class="lbl">Pass</div>
       <div class="stat warn">${tickSpan("down", passLeft(s))}<small>left</small></div>
@@ -441,20 +492,25 @@ function stripHtml(st) {
   return `<div class="strip ${st.tone}" role="status">${icon(st.icon)}<div class="txt">${st.html}</div>${acts ? `<div class="row">${acts}</div>` : ""}</div>`;
 }
 
+function btnHtml(x, primary) {
+  if (x.href) return `<a class="btn${primary ? " primary" : ""}" href="${esc(x.href)}" target="_blank" rel="noopener noreferrer" data-key="back">${esc(x.label)}</a>`;
+  return `<button${primary ? ' class="primary"' : ""} data-act="${x.act}" data-key="now-${x.act}">${esc(x.label)}</button>`;
+}
 function nowHtml(s) {
-  const set = s.settings || {};
   const cur = s.current || {};
   const nowv = cur.now || {};
-  if (s.focusUntil && !s.offline) {
-    return `<section class="card now" aria-label="Right now"><div class="what"><span class="dot focus"></span><span class="t"><b>Focus block</b> until ${esc(fmtClock(s.focusUntil))}</span></div>
+  const step = nextStep(s, blockInfo);
+  const btns = step.others.map((x) => btnHtml(x, false)).join("") + (step.primary ? btnHtml(step.primary, true) : "");
+  const row = btns ? `<div class="row">${btns}</div>` : "";
+  if (step.kind === "focus") {
+    return `<section class="card now focus" aria-label="Right now"><div class="what"><span class="dot focus"></span><span class="t"><b>Focus block</b> until ${esc(fmtClock(s.focusUntil))}</span></div>
       <div class="clock-box"><span class="clock focus">${tickSpan("down", focusLeft(s))}</span><span class="muted">left</span></div></section>`;
   }
   if (s.offline) {
     const o = s.offline;
-    const clock = o.paused ? `<span class="clock">${fmtCountdown(offlineElapsed(s))}</span><span class="muted">paused</span>` : `<span class="clock good">${tickSpan("up", offlineElapsed(s))}</span>`;
-    return `<section class="card now" aria-label="Right now"><div class="what"><span class="dot study"></span><span class="t"><b>${SELF}</b> · ${esc(o.subject)}</span></div>
-      <div class="clock-box">${clock}</div>
-      <div class="row"><button data-act="offPause" data-key="offPause">${o.paused ? "Resume" : "Pause"}</button><button data-act="offStop" data-key="offStop">Stop</button></div></section>`;
+    const clock = o.paused ? `<span class="clock">${fmtCountdown(offlineElapsed(s))}</span><span class="muted">paused</span>` : `<span class="clock good">${tickSpan("up", offlineElapsed(s))}</span><span class="muted">so far</span>`;
+    return `<section class="card now offline" aria-label="Right now"><div class="what"><span class="dot study"></span><span class="t"><b>${SELF}</b> · ${esc(o.subject)}</span></div>
+      <div class="clock-box">${clock}</div>${row}</section>`;
   }
   let what;
   if (cur.bucket === "away") what = `<span class="dot away"></span><span class="t">Away from the laptop</span>`;
@@ -462,10 +518,7 @@ function nowHtml(s) {
     const sub = nowv.subject && cur.bucket === "study" ? ` · ${esc(nowv.subject)}` : "";
     what = `<span class="dot ${esc(cur.bucket)}"></span><span class="t">Now: <b>${esc(cleanLabel(nowv.label))}</b> · ${esc(bucketName(cur.bucket))}${sub}</span>`;
   } else what = `<span class="dot"></span><span class="t muted">Nothing in front yet</span>`;
-  const focusMin = set.focusMin || 50;
-  const offBtn = set.offlineEnabled ? `<button data-act="offline" data-key="offBtn">${SELF}</button>` : "";
-  return `<section class="card now" aria-label="Right now"><div class="what">${what}</div>
-    <div class="row">${offBtn}<button class="primary" data-act="focus" data-key="focusBtn">Start ${focusMin}-min focus</button></div></section>`;
+  return `<section class="card now" aria-label="Right now"><div class="what">${what}</div>${row}</section>`;
 }
 
 // timelineHtml: the day as one bar, with 2-hour ticks, a "now" caret (today) and every colour in the legend.
@@ -507,11 +560,13 @@ function legendHtml(ms, x) {
   const parts = [];
   for (const [b, name] of BUCKETS) {
     if (b !== "study" && b !== "offtask" && !(ms[b] > 0)) continue;
-    let v = b === "study" && num(x.studyMin) !== null ? fmtMin(x.studyMin) : fmtSmall(ms[b] || 0);
-    if (b === "study" && x.selfMs > 0) v += `, ${fmtMs(x.selfMs)} offline`;
-    parts.push(`<span><i class="sw b-${b}"></i>${name} <b>${esc(v)}</b></span>`);
+    // One rule: whole minutes, rounded down (the same numbers as the hero and the record).
+    let v = b === "study" && num(x.studyMin) !== null ? fmtMin(x.studyMin) : fmtMs(ms[b] || 0);
+    if (b === "study" && floorMin(x.selfMs) > 0) v += `, ${fmtMs(x.selfMs)} offline`;
+    const tip = b === "untracked" ? ` title="Study Guard couldn't see what was in front. It counts toward the off-task limit."` : "";
+    parts.push(`<span${tip}><i class="sw b-${b}"></i>${name} <b>${esc(v)}</b></span>`);
   }
-  if (x.faultMs > 0 || x.hasOff) parts.push(`<span title="Time Study Guard itself lost. It isn't charged to you."><i class="sw b-off"></i>Study Guard was off${x.faultMs > 0 ? ` <b>${esc(fmtSmall(x.faultMs))}</b>` : ""}, not counted</span>`);
+  if (x.faultMs > 0 || x.hasOff) parts.push(`<span title="Time lost while Study Guard itself was off or restarting. It isn't charged to you."><i class="sw b-off"></i>Study Guard was off${floorMin(x.faultMs) > 0 ? ` <b>${esc(fmtMs(x.faultMs))}</b>` : ""}, not charged</span>`);
   return `<div class="legend">${parts.join("")}</div>`;
 }
 
@@ -834,10 +889,20 @@ function weekStats(days, s) {
   return { rows, total, avg: had.length ? Math.floor(total / had.length) : 0, daysWith: had.length, goalMet: had.filter((r) => r.met).length, under: had.filter((r) => r.under).length, best, underRow, goalRow };
 }
 
-function weekHtml(days, s) {
+// trendText: this week's study total against the 7 days before ("2h 10m more than the week before").
+function trendText(st, prev) {
+  if (!prev || !prev.daysWith) return "";
+  const d = st.total - prev.total;
+  if (d === 0) return "Same as the week before";
+  return `${fmtMin(Math.abs(d))} ${d > 0 ? "more" : "less"} than the week before`;
+}
+
+function weekHtml(days, s, prevDays) {
   s = s || snap || {};
   const n = nums(s);
   const st = weekStats(days, s);
+  const prev = prevDays && prevDays.length ? weekStats(prevDays, s) : null;
+  const trend = trendText(st, prev);
   const goal = n.goalMin || 720;
   const maxStudy = Math.max(60, ...st.rows.map((r) => r.study));
   const top = Math.ceil(Math.max(goal * 1.15, maxStudy * 1.05) / 240) * 240;
@@ -858,7 +923,7 @@ function weekHtml(days, s) {
   }).join("");
   const fresh = st.daysWith <= 1;
   const tiles = `<section class="card stats" aria-label="This week">
-    <div><div class="sec-title">This week</div><div class="v">${esc(fmtMin(st.total))}</div></div>
+    <div><div class="sec-title">This week</div><div class="v">${esc(fmtMin(st.total))}</div>${trend ? `<div class="meta trend ${st.total >= prev.total ? "up" : "down"}">${esc(trend)}</div>` : ""}</div>
     <div><div class="sec-title">Daily average</div><div class="v">${esc(fmtMin(st.avg))}</div></div>
     <div><div class="sec-title">Goal met</div><div class="v">${st.goalMet}<small>of ${st.daysWith} ${st.daysWith === 1 ? "day" : "days"}</small></div></div>
     <div><div class="sec-title">Under ${n.limitMin} min off-task</div><div class="v">${st.under}<small>of ${st.daysWith} ${st.daysWith === 1 ? "day" : "days"}</small></div></div></section>`;
@@ -886,9 +951,10 @@ function weekHtml(days, s) {
 }
 
 async function renderWeek() {
-  const days = await api("/api/week?n=7");
+  const all = (await api("/api/week?n=14")) || [];
+  const days = all.slice(-7);
   week = { day: snap.day, at: Date.now(), days };
-  $("#main").innerHTML = weekHtml(days, snap);
+  $("#main").innerHTML = weekHtml(days, snap, all.length > 7 ? all.slice(0, all.length - 7) : null);
   placeholder = false;
 }
 $("#main").addEventListener("click", (ev) => {
@@ -931,45 +997,62 @@ function noStudyMark(name, s) {
     return n === m[2] || n.endsWith("." + m[2]);
   });
 }
-// siteGroups: the day by site (or program): time, how it counted, why, and its stretches.
+// siteGroups: the day by site (or program): time, how it counted, why, and its stretches. On today, the
+// review rows (rv) give the sites and programs with their exact time and whether "Study" may be offered;
+// the stretches attach to them, and everything else (away, offline study, not tracked) is added from the
+// stretches, so the rows add up to the day's summary.
 function siteGroups(segs, rv, today) {
   segs = (segs || []).filter((g) => g.b !== "off");
   const groups = [];
   const find = (name, b) => groups.find((x) => normName(x.name) === normName(name) && x.bucket === b);
-  if (rv && rv.length) {
-    for (const r of rv) groups.push({ name: r.name, kind: r.kind, bucket: r.bucket, ms: (r.seconds || 0) * 1000, marked: !!r.marked, segs: [] });
+  for (const r of rv || []) {
+    groups.push({ name: r.name, kind: r.kind, bucket: r.bucket, ms: (r.seconds || 0) * 1000, marked: !!r.marked, canMark: typeof r.canMarkStudy === "boolean" ? r.canMarkStudy : undefined, segs: [] });
   }
   for (const g of segs) {
-    const name = cleanLabel(g.l) || bucketName(g.b);
+    const name = g.self ? SELF : cleanLabel(g.l) || bucketName(g.b);
     let x = find(name, g.b);
     if (!x) {
-      if (rv && rv.length && today) continue; // the review list is today's list; stretches attach to it
-      x = { name, kind: isSiteName(name) ? "site" : g.b === "away" || g.b === "untracked" || g.self ? "other" : "app", bucket: g.b, ms: 0, segs: [], self: !!g.self };
+      const other = g.self || g.b === "away" || g.b === "untracked";
+      x = { name, kind: other ? "other" : isSiteName(name) ? "site" : "app", bucket: g.b, ms: 0, segs: [], self: !!g.self, sum: true };
       groups.push(x);
-      x.sum = true;
     }
     x.segs.push(g);
-    if (x.sum) x.ms += new Date(g.e) - new Date(g.s);
+    if (x.sum) x.ms += Math.max(0, new Date(g.e) - new Date(g.s));
+  }
+  // The same site can count two ways (claude.ai: study pages and chat): say which row is which.
+  for (const x of groups) {
+    if (x.kind === "other") continue;
+    const twin = groups.some((y) => y !== x && y.kind !== "other" && normName(y.name) === normName(x.name));
+    if (twin) x.part = x.bucket === "study" ? "study pages" : x.bucket === "essential" ? "essential pages" : "other pages";
   }
   for (const x of groups) {
     const w = x.segs.find((g) => g.w);
-    x.why = whyOf(w || x.segs[0] || { b: x.bucket, l: x.name }, snap);
+    x.why = whyOf(w || x.segs[0] || { b: x.bucket, l: x.name, self: x.self }, snap);
   }
-  return groups.sort((a, b) => b.ms - a.ms);
+  return groups.filter((x) => x.ms > 0 || x.segs.length).sort((a, b) => b.ms - a.ms);
 }
-// markCtl: Study / Not study for one site today, or why it can't change here.
+// canStudy: may "Study" be offered for this row today? The engine says so on review rows (canMarkStudy);
+// otherwise its noStudyMark list (or, from an older engine, the off-task rules) decides.
+function canStudy(x, s) {
+  if (x.bucket === "study") return false;
+  if (typeof x.canMark === "boolean") return x.canMark;
+  return !noStudyMark(x.name, s);
+}
+// markCtl: Study / Not study for one site or program today, or why it can't change here.
 function markCtl(x, key) {
   const s = snap || {};
-  if (x.kind !== "site") return `<span class="lock">${icon("lock", "")}<a href="#rules">Change on Rules</a></span>`;
-  const blocked = noStudyMark(x.name, s);
-  if (blocked && x.bucket !== "study") return `<span class="lock" title="Sites on your off-task list can't be marked as study here.">${icon("lock", "")}<a href="#rules">On your off-task list</a></span>`;
+  if (x.kind !== "site" && x.kind !== "app") return "";
   const mine = x.marked || (s.marked || []).includes(x.name);
+  const study = x.bucket === "study" || mine;
+  if (!study && !canStudy(x, s)) {
+    const why = x.bucket === "offtask" ? "On your off-task list" : "Change on Rules";
+    return `<span class="lock" title="${esc("\u201cStudy\u201d isn't offered for " + x.name + " here. Change it on Rules.")}">${icon("lock", "")}<a href="#rules">${why}</a></span>`;
+  }
   const noMarks = !s.watchOnly && (s.marksLeft || 0) <= 0;
-  const studyOn = x.bucket === "study" || mine;
-  const offOn = x.bucket === "offtask" && !mine;
-  const studyDis = !studyOn && noMarks;
+  const offOn = !study && x.bucket === "offtask";
+  const studyDis = !study && noMarks;
   return `<div class="seg" role="group" aria-label="${esc("Is " + x.name + " study?")}">
-    <button class="is-study" aria-pressed="${studyOn}" data-act="mark" data-study="1" data-host="${esc(x.name)}" data-key="${esc(key)}-s" ${studyDis ? `disabled title="No marks left today"` : ""}>Study</button>
+    <button class="is-study" aria-pressed="${study}" data-act="mark" data-study="1" data-host="${esc(x.name)}" data-key="${esc(key)}-s" ${studyDis ? `disabled title="No marks left today"` : ""}>Study</button>
     <button class="is-off" aria-pressed="${offOn}" data-act="mark" data-study="0" data-host="${esc(x.name)}" data-key="${esc(key)}-n">Not study</button></div>`;
 }
 function siteTable(groups, today) {
@@ -977,7 +1060,7 @@ function siteTable(groups, today) {
   const body = groups.map((x, i) => {
     const stretches = x.segs.length ? `<details class="stretch"><summary>${plural(x.segs.length, "stretch", "stretches")}</summary><ul>${x.segs.slice(0, 40).map((g) => `<li>${esc(fmtClock(g.s))} to ${esc(fmtClock(g.e))}, ${esc(fmtSmall(new Date(g.e) - new Date(g.s)))}</li>`).join("")}</ul></details>` : "";
     const mine = x.marked || ((snap || {}).marked || []).includes(x.name);
-    return `<tr><td><b>${esc(cleanLabel(x.name))}</b>${mine ? ` <span class="pill accent">Marked by you</span>` : ""}<span class="why">${esc(x.why)}</span>${stretches}</td>
+    return `<tr><td><b>${esc(cleanLabel(x.name))}</b>${x.part ? ` <span class="muted">(${esc(x.part)})</span>` : ""}${mine ? ` <span class="pill accent">Marked by you</span>` : ""}<span class="why">${esc(x.why)}</span>${stretches}</td>
       <td><span class="pill ${esc(x.bucket)}">${esc(bucketName(x.bucket))}</span></td>
       <td class="r num">${esc(fmtSmall(x.ms))}</td>
       <td class="acts">${today && x.kind !== "other" ? markCtl(x, "m" + i) : ""}</td></tr>`;
@@ -1165,15 +1248,32 @@ function ruleListHtml(d) {
   const parent = rules.map((r) => parentOf(rules, r));
   const out = [];
   for (const cat of ["study", "essential", "offtask"]) {
-    const rows = [];
+    const subs = new Map(SUBGROUPS[cat].map((g) => [g, []]));
+    let count = 0;
     rules.forEach((r, i) => {
       if (r.cat !== cat || (parent[i] >= 0 && editing !== i)) return;
       const kids = rules.filter((k, j) => parent[j] === i);
-      rows.push(ruleRow(r, i, d, kids));
+      subs.get(subgroupOf(r)).push(ruleRow(r, i, d, kids));
+      count++;
     });
-    if (rows.length) out.push(`<div class="rgroup"><h3><span class="pill ${cat}">${CAT[cat]}</span>${rows.length}</h3>${rows.join("")}</div>`);
+    if (!count) continue;
+    const used = [...subs].filter(([, rows]) => rows.length);
+    const body = used.map(([g, rows]) => (used.length > 1 ? `<h4>${esc(g)} <span class="cap">${rows.length}</span></h4>` : "") + rows.join("")).join("");
+    out.push(`<details class="rgroup" open><summary><span class="pill ${cat}">${CAT[cat]}</span><span class="cap">${plural(count, "rule", "rules")}</span></summary>${body}</details>`);
   }
   return out.join("");
+}
+// The groups inside each kind of rule, in the order shown.
+const SUBGROUPS = { study: ["Study sites", "Newspapers", "Mock tests", "Programs"], essential: ["Exam portals", "Sites", "Programs"], offtask: ["Sites", "Programs"] };
+function subgroupOf(r) {
+  if (r.kind === "app") return "Programs";
+  if (r.cat === "study") {
+    if (r.subject === "Newspaper") return "Newspapers";
+    if (MOCKS.includes(r.id) || r.note === "Mock tests") return "Mock tests";
+    return "Study sites";
+  }
+  if (r.cat === "essential") return /^exam portal/i.test(r.note || "") ? "Exam portals" : "Sites";
+  return "Sites";
 }
 
 function setDirty() {
@@ -1535,7 +1635,7 @@ async function render() {
     else if (v === "rules" || v === "list" || v === "settings") renderRules(v === "list" ? "sites" : "");
     else if (v === "setup") await renderSetup(arg);
     else if (v === "help") await renderHelp();
-    else { view = "today"; if (snap.watchOnly) await loadReview(); renderToday(true); }
+    else { view = "today"; if (snap.watchOnly) await loadReview(); await loadBlockInfo(); renderToday(true); }
   } catch (e) {
     if (e.status === 503 || e.status === 0) { await refresh(); return; }
     $("#main").innerHTML = `<div class="card empty-state">${icon("alert", "")}<h2>This screen didn't load</h2><p>${esc(e.message)}</p><div class="row" style="justify-content:center;margin-top:16px"><button class="primary" id="retry">Try again</button></div></div>`;
@@ -1546,6 +1646,12 @@ async function render() {
   maybeOpenPending();
 }
 
+// loadBlockInfo: while blocked, the last study page for "Back to ..." (at most every 15 seconds).
+async function loadBlockInfo() {
+  if (!snap || !snap.blocking || snap.watchOnly) { blockInfo = null; return; }
+  if (blockInfo && Date.now() - blockInfoAt < 15000) return;
+  try { blockInfo = await api("/api/block"); blockInfoAt = Date.now(); } catch (e) { /* keep the last one */ }
+}
 async function loadReview() {
   try { review = await api("/api/review"); } catch (e) { /* keep the last one */ }
 }
@@ -1577,6 +1683,7 @@ async function refresh(force) {
     showConn();
     if (view === "today") {
       if (snap.watchOnly) await loadReview();
+      await loadBlockInfo();
       if (nums(snap).goalMin && nums(snap).studyMin >= nums(snap).goalMin) await loadWeek();
       renderToday(force || wasOut);
       maybeOpenPending();
@@ -1598,10 +1705,11 @@ window.addEventListener("hashchange", () => {
 if (typeof module === "object" && module.exports) {
   // node (server/testdata/ui_check.cjs): the pure parts.
   module.exports = {
-    todayHtml, todayKey, weekHtml, weekStats, recordHtml, rulesHtml, helpHtml, stateOf, paceInfo, nums, siteGroups, noStudyMark, looser, capText, ruleName, parentOf, pendingChips,
+    todayHtml, todayKey, weekHtml, weekStats, trendText, recordHtml, rulesHtml, ruleListHtml, subgroupOf, helpHtml, stateOf, nextStep, backLink, paceInfo, nums, siteGroups, siteTable, markCtl, canStudy,
+    noStudyMark, looser, capText, ruleName, parentOf, pendingChips, legendHtml, timelineHtml, heroHtml, nowHtml, streak,
     fmtMin, fmtMs, fmtSmall, fmtGoal, fmtHour, fmtClock, fmtClockMin, fmtCountdown, fmtDay, fmtStamp, goDur, eventText, cleanLabel, cmpOf, isSiteName, hostOnly,
     setSnap: (s) => { snap = s; snapAt = Date.now(); }, setReview: (r) => { review = r; }, setWeek: (d) => { week = d && { day: snap && snap.day, at: Date.now(), days: d }; },
-    setupChecksHtml, setInfo: (i) => { info = i; }, placeholderHtml, setConn: (c, n) => { conn = c; fails = n || 0; },
+    setBlockInfo: (b) => { blockInfo = b; }, setupChecksHtml, setInfo: (i) => { info = i; }, placeholderHtml, setConn: (c, n) => { conn = c; fails = n || 0; },
   };
 } else {
   // Draw "Starting" for the screen in the address at once, then fill it in on the first good answer.

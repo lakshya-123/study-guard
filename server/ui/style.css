@@ -46,6 +46,7 @@ main:focus { outline: none; }
 .skip:focus { left: 0; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 [hidden] { display: none !important; }
+svg.ic { width: 20px; height: 20px; flex: none; color: var(--text-3); }
 
 /* ---------- header ---------- */
 .top { position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--border); }
@@ -137,10 +138,13 @@ input[type=checkbox], input[type=radio] { width: 18px; height: 18px; min-height:
 .strip.warn .ic { color: var(--warn); }
 .strip.bad { background: var(--off-soft); border-color: transparent; }
 .strip.bad .ic { color: var(--off); }
+.strip.plain .ic { color: var(--study); }
 .strip > .row { flex: none; }
 .notice { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 10px 8px 10px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
 .notice .txt { flex: 1; min-width: 240px; }
 .notice.warn { border-color: var(--warn); }
+.notice.warn .ic { color: var(--warn); }
+.notice .ic { align-self: flex-start; margin-top: 1px; }
 .notice .chips { margin-top: 8px; }
 
 /* ---------- Today: hero ---------- */
@@ -188,7 +192,7 @@ input[type=checkbox], input[type=radio] { width: 18px; height: 18px; min-height:
 .dot.away { background: var(--away); }
 .dot.untracked { background: var(--untracked); }
 .dot.focus { background: var(--accent); }
-.clock { font: 600 28px/32px var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.clock { font: 600 40px/44px var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 .clock.focus { color: var(--accent); }
 .clock.good { color: var(--study-text); }
 .clock-box { display: flex; align-items: baseline; gap: 10px; }
@@ -267,6 +271,8 @@ details.stretch ul { list-style: none; padding: 4px 0 0; margin: 0; font-size: 1
 .stats > div:first-child { border-left: 0; }
 .stats .v { font: 600 22px/28px var(--font-display); margin-top: 4px; white-space: nowrap; }
 .stats .v small { font: 400 14px/20px var(--font); color: var(--text-2); margin-left: 4px; }
+.stats .trend { margin-top: 2px; }
+.stats .trend.up { color: var(--study-text); }
 .chart { position: relative; height: 200px; margin: 32px 0 0 40px; }
 .chart .grid { position: absolute; left: 0; right: 0; border-top: 1px solid var(--divider); }
 .chart .grid span { position: absolute; left: -40px; top: -9px; width: 32px; text-align: right; font: 400 12px/16px var(--font); color: var(--text-3); }
@@ -298,7 +304,12 @@ details.stretch ul { list-style: none; padding: 4px 0 0; margin: 0; font-size: 1
 .rule-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .rule-tools input[type=search] { flex: 1; min-width: 200px; }
 .rgroup { margin-top: 20px; }
-.rgroup > h3 { font: 600 14px/20px var(--font); color: var(--text-2); display: flex; align-items: center; gap: 8px; padding-bottom: 4px; }
+.rgroup > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 4px 0 8px; font: 600 14px/20px var(--font); color: var(--text-2); }
+.rgroup > summary::-webkit-details-marker { display: none; }
+.rgroup > summary::after { content: ""; width: 7px; height: 7px; margin-left: 4px; border-right: 2px solid var(--text-3); border-bottom: 2px solid var(--text-3); transform: rotate(-45deg); transition: transform .15s; }
+.rgroup[open] > summary::after { transform: rotate(45deg); margin-top: -4px; }
+.rgroup h4 { margin: 12px 0 0; padding: 8px 0 4px; font: 600 13px/18px var(--font); color: var(--text-3); }
+.rgroup h4 .cap { margin-left: 4px; }
 .rule { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--divider); }
 .rule.disabled .name, .rule.disabled .facts .pill, .rule.disabled .facts .cap-t { opacity: .5; }
 .rule .name { min-width: 0; }

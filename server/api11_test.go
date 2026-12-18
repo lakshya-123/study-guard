@@ -439,6 +439,19 @@ func TestUIScripts(t *testing.T) {
 		}
 		args = append(args, f)
 	}
+	// The busy day's record and week, so the checks also run on the engine's own day and week answers.
+	day, err := busy.PastDay(busy.Snap(0).Day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range map[string]any{"day": day, "week": busy.Week(7)} {
+		b, _ := json.Marshal(v)
+		f := filepath.Join(dir, name+".json")
+		if err := os.WriteFile(f, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, name+"="+f)
+	}
 	if !watch.Snap(0).WatchOnly || busy.Snap(0).Pending == nil {
 		t.Fatalf("test snapshots aren't what they should be")
 	}
