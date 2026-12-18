@@ -201,7 +201,7 @@ let pointerDown = false;
 let review = null; // /api/review rows during the watch-only day
 let markMsg = ""; // the server's answer to the last mark
 let info = null; // /api/info, for Setup and Help
-let pendingOpen = ""; // "focus" or "offline" from #focus / #offline, opened once a snapshot is in
+let pendingOpen = ""; // "focus", "offline" or "pass" from #focus / #offline / #pass (the tray), opened once a snapshot is in
 let setupMsg = "";
 let restoreKey = ""; // the control that started an action, focused again after the redraw
 let week = null; // { day, at, days } for the streak on Today
@@ -1813,6 +1813,7 @@ function maybeOpenPending() {
   const p = pendingOpen;
   pendingOpen = "";
   if (p === "focus") askFocus().catch((e) => toast(e.message));
+  else if (p === "pass") openPass().catch((e) => toast(e.message));
   else openOffline();
 }
 
@@ -1824,7 +1825,8 @@ async function render() {
     if (!seen) history.replaceState(null, "", "#setup");
   }
   let [v, arg] = (location.hash.slice(1) || "today").split("/");
-  if (v === "focus" || v === "offline" || (v === "today" && (arg === "focus" || arg === "offline"))) {
+  const OPENS = ["focus", "offline", "pass"];
+  if (OPENS.includes(v) || (v === "today" && OPENS.includes(arg))) {
     // From the tray: open the control on Today.
     pendingOpen = v === "today" ? arg : v;
     history.replaceState(null, "", "#today");
