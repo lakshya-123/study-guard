@@ -156,7 +156,7 @@ function show(info) {
   }
 }
 
-const loaded = ask({ type: "block", port: +port }).then(show);
+const loaded = ask({ type: "block", port: +port, site: url }).then(show);
 
 // Keep the focus countdown true while the page stays open.
 if (typeof setInterval === "function") {

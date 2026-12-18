@@ -41,7 +41,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (!p) report();
     return;
   }
-  if (msg.type === "block") { blockInfo(msg.port).then(reply, () => reply({ ok: false, down: true })); return true; }
+  if (msg.type === "block") { blockInfo(msg.port, msg.site).then(reply, () => reply({ ok: false, down: true })); return true; }
   if (msg.type === "mark") { mark(msg, sender).then(reply, () => reply({ ok: false, text: NOT_ANSWERING })); return true; }
   if (msg.type === "leave" && fromOwnPage(sender) && sender.tab) { leave(sender.tab, msg.url).then(() => reply({ ok: true }), () => reply({ ok: false })); return true; }
 });
@@ -291,9 +291,12 @@ async function call(p, path, init) {
 const pick = (o, ...keys) => { for (const k of keys) if (typeof o[k] === "string") return o[k]; return ""; };
 
 // blockInfo: why the page is blocked and until when, from GET /api/block.
-async function blockInfo(hint) {
+async function blockInfo(hint, site) {
+  // ?site= names the blocked page, so the program can say whether "This is study" may be offered there.
+  const s = typeof site === "string" && /^https?:\/\//i.test(site) ? site.slice(0, 2000) : "";
+  const path = s ? "/api/block?site=" + encodeURIComponent(s) : "/api/block";
   for (const p of portsToTry(hint)) {
-    const a = await call(p, "/api/block", { method: "GET" });
+    const a = await call(p, path, { method: "GET" });
     if (!a) continue;
     if (!a.ok) return { ok: false, text: String(a.data.error).slice(0, 300), port: p };
     const d = a.data;

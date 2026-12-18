@@ -338,9 +338,15 @@ jobs:
           Set-Content "$env:RUNNER_TEMP\stub\main.go" 'package main; func main() {}'
           Push-Location "$env:RUNNER_TEMP\stub"; go build -o stub.exe .; Pop-Location
           Stop-Service StudyGuardWatch
-          Get-Process StudyGuard -ErrorAction SilentlyContinue | Stop-Process -Force
-          Start-Sleep -Seconds 2
-          Copy-Item "$env:RUNNER_TEMP\stub\stub.exe" "$env:SGDIR\StudyGuard.exe" -Force
+          # A killed process can hold its file for a moment after Stop-Process returns: wait until it's free.
+          $copied = $false
+          foreach ($i in 1..30) {
+            Get-Process StudyGuard -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Seconds 1
+            try { Copy-Item "$env:RUNNER_TEMP\stub\stub.exe" "$env:SGDIR\StudyGuard.exe" -Force -ErrorAction Stop; $copied = $true; break }
+            catch { Get-Process StudyGuard -ErrorAction SilentlyContinue | Format-Table Id, StartTime, Path | Out-String | Write-Host }
+          }
+          if (-not $copied) { throw 'StudyGuard.exe stayed in use for 30 s after the program was stopped' }
           $u = Start-Process -FilePath "$env:SGDIR\uninstall.exe" -ArgumentList "/S _?=$env:SGDIR" -PassThru
           if (-not $u.WaitForExit(120000)) { $u | Stop-Process -Force; throw 'uninstaller still running' }
           if ($u.ExitCode -ne 0) { throw "uninstaller exit code $($u.ExitCode)" }

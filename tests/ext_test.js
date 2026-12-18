@@ -45,7 +45,7 @@ function makeWorld(setup) {
     const port = +u.port;
     opt = opt || {};
     if (u.pathname.startsWith("/api/")) {
-      w.calls.push({ port, path: u.pathname, method: opt.method || "GET", headers: opt.headers || {}, body: opt.body ? JSON.parse(opt.body) : null });
+      w.calls.push({ port, path: u.pathname, site: u.searchParams.get("site"), method: opt.method || "GET", headers: opt.headers || {}, body: opt.body ? JSON.parse(opt.body) : null });
       if (!w.alive[port]) throw new Error("refused");
       return reply(u.pathname === "/api/block" ? w.blockAnswer : w.markAnswer);
     }
@@ -376,6 +376,17 @@ async function test(name, fn) {
     const c = w.calls.find((c) => c.path === "/api/block");
     assert.strictEqual(c.port, 47616);
     assert.strictEqual(c.method, "GET");
+  });
+
+  await test("background names the blocked page in GET /api/block?site= so the mark can be offered (e2e C15)", async () => {
+    const w = makeWorld();
+    await sleep(50);
+    await ask(w, { type: "block", port: 47616, site: "https://en.wikipedia.org/wiki/Quark" }, { url: EXT_URL + "block.html?r=x", tab: { id: 11 } });
+    const c = w.calls.find((c) => c.path === "/api/block");
+    assert.strictEqual(c.site, "https://en.wikipedia.org/wiki/Quark");
+    await ask(w, { type: "block", port: 47616, site: "javascript:alert(1)" }, { url: EXT_URL + "block.html?r=x", tab: { id: 11 } });
+    const d = w.calls.filter((c) => c.path === "/api/block").pop();
+    assert.strictEqual(d.site, null, "only web addresses are passed on");
   });
 
   await test("background also reads Go's default field names from /api/block", async () => {
