@@ -188,7 +188,7 @@ async function findPill(c) {
 }
 
 async function loaded(c) {
-  return evalIn(c, "JSON.stringify({ready: document.readyState, title: document.title, url: location.href, h: document.body ? document.body.scrollHeight : 0})").then(JSON.parse);
+  return evalIn(c, "JSON.stringify({ready: document.readyState, title: document.title, url: location.href, h: document.body ? document.body.scrollHeight : 0, text: document.body ? document.body.innerText.slice(0, 160).replace(/\\s+/g, ' ') : ''})").then(JSON.parse);
 }
 
 async function shot(c, file, clip) {
@@ -259,7 +259,7 @@ async function main() {
           try {
             const s = await withTab(t.id, loaded);
             if (s.ready === "complete" && s.title && s.h > 0) return { id: t.id, url: s.url, title: s.title };
-            last = `'${s.title}' ${s.ready}`;
+            last = `'${s.title}' ${s.ready} at ${s.url}: ${s.text || ''}`;
           } catch (err) { last = String(err.message || err); }
         }
         await sleep(400);

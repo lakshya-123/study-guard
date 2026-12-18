@@ -271,7 +271,15 @@ function StartSites {
     $psi.CreateNoWindow = $true
     $script:Sites = [System.Diagnostics.Process]::Start($psi)
     for ($i = 0; $i -lt 40; $i++) {
-      try { if ((Invoke-WebRequest "http://127.0.0.1:$SitesPort/" -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200) { Say "local test pages on 127.0.0.1:$SitesPort"; return } } catch {}
+      try {
+        if ((Invoke-WebRequest "http://127.0.0.1:$SitesPort/" -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200) {
+          Say "local test pages on 127.0.0.1:$SitesPort"
+          # The stand-ins for youtube.com and claude.ai are https in Chrome: say whether https answers too.
+          $probe = "require('https').get({host:'127.0.0.1',port:$SitesPort,path:'/',servername:'claude.ai',headers:{host:'claude.ai'},rejectUnauthorized:false},r=>console.log('https '+r.statusCode)).on('error',e=>console.log('https error: '+e.message))"
+          Say "local test pages, https check: $(& node -e $probe 2>&1)"
+          return
+        }
+      } catch {}
       Start-Sleep -Milliseconds 500
     }
     Fail 'local test pages' "tools/screens/sites.js is not answering on $SitesPort"
@@ -543,7 +551,9 @@ $names = @($all | ForEach-Object { $_.name })
 if ($Only) { $names = @($Only.Split(',') | ForEach-Object { $_.Trim() }) }
 Say "Study Guard at $base; scenarios: $($names -join ', ')"
 StartSites
-$routes = @('today', 'week', 'check', 'check-yesterday', 'list', 'settings', 'setup', 'help', 'focus', 'offline')
+# 'list' (Rules scrolled to the sites) is left out: headless Chrome draws it blank after the scroll, and the
+# full-page Rules picture (settings, 1366-full) shows the same lists.
+$routes = @('today', 'week', 'check', 'check-yesterday', 'settings', 'setup', 'help', 'focus', 'offline')
 # Scenarios made for one state of the extension need only the screen that shows that state.
 $routesFor = @{ 'over-limit-remind' = @('today', 'check') }
 $states = [ordered]@{}
