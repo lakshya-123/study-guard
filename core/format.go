@@ -21,8 +21,8 @@ func FmtClockMin(min int) string {
 // FmtClock is a moment as FmtClockMin in loc (nil: local time).
 func FmtClock(t time.Time, loc *time.Location) string { return FmtClockMin(MinuteOfDay(t, loc)) }
 
-// FmtCountdown is a running clock, floored to the second: "mm:ss" under an hour ("03:24", "37:15"),
-// "h:mm:ss" from an hour ("1:05:12"). Negative counts as zero.
+// FmtCountdown is a running clock, floored to the second, with no leading zero on the minutes (round 4):
+// "m:ss" under an hour ("3:01", "37:15", "0:57"), "h:mm:ss" from an hour ("1:05:12"). Negative counts as zero.
 func FmtCountdown(d time.Duration) string {
 	if d < 0 {
 		d = 0
@@ -31,7 +31,7 @@ func FmtCountdown(d time.Duration) string {
 	if s >= 3600 {
 		return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
 	}
-	return fmt.Sprintf("%02d:%02d", s/60, s%60)
+	return fmt.Sprintf("%d:%02d", s/60, s%60)
 }
 
 // friendlyNames: common Windows programs by their program file (lower case, without .exe).
@@ -188,6 +188,9 @@ func isExeName(s string) bool {
 // friendly name ("VLC media player"); sites ("youtube.com"), files ("notes.pdf") and Study Guard's own words
 // ("Away", "Empty tab") stay as they are.
 func DisplayLabel(label string) string {
+	if label == legacyNotTracked {
+		return LabelNotTracked // records saved before round 4
+	}
 	if rest, ok := strings.CutPrefix(label, "Playing: "); ok {
 		return "Playing: " + DisplayLabel(rest)
 	}

@@ -132,12 +132,12 @@ func TestOfflineWindowTexts(t *testing.T) {
 	run(a, f, 7*time.Minute)
 	w := f.shown["offline"]
 	// The time so far is the window's big clock (it used to be "7 min so far" in the body).
-	if len(w.Stats) != 1 || !strings.HasSuffix(w.Stats[0].Label, "so far") ||
-		(!strings.HasPrefix(w.Stats[0].Value, "07:") && !strings.HasPrefix(w.Stats[0].Value, "06:")) {
+	if len(w.Stats) != 1 || w.Stats[0].Label != "So far" ||
+		(!strings.HasPrefix(w.Stats[0].Value, "7:") && !strings.HasPrefix(w.Stats[0].Value, "6:")) {
 		t.Fatalf("offline stats = %+v, want the time so far as a clock", w.Stats)
 	}
 	// No check is due: no "Still studying" and no primary button, just Pause and Stop (N2).
-	if w.State != "offline" || strings.Join(w.Buttons, "|") != "Pause|Stop" || strings.Join(w.Styles, "|") != "secondary|quiet" {
+	if w.State != "offline" || strings.Join(w.Buttons, "|") != "Pause|Stop" || strings.Join(w.Styles, "|") != "secondary|secondary" {
 		t.Fatalf("offline window = %+v", w)
 	}
 	// At the check: the answer is due OfflineGrace (15 min) after the check time, and the window says so.
@@ -285,8 +285,8 @@ func TestTrayStates(t *testing.T) {
 	}
 	f.fg = core.Window{Exe: "anki.exe", Title: "Anki", Hwnd: 3}
 	run(a, f, 2*time.Second)
-	if f.tray != TrayStudy {
-		t.Fatalf("back to study near the limit: tray %q", f.tray)
+	if f.tray != TrayStudy+DotNear {
+		t.Fatalf("back to study near the limit: tray %q (want green with the amber corner dot)", f.tray)
 	}
 	f.fg = core.Window{Exe: "wordpad.exe", Title: "x - WordPad", Hwnd: 9}
 	run(a, f, 10*time.Minute)
@@ -393,9 +393,16 @@ func TestStudyFolderScanOffTheLoop(t *testing.T) {
 			t.Fatalf("a tick took %v while the scan hung", d)
 		}
 	}
-	mu.Lock()
-	n := len(calls)
-	mu.Unlock()
+	// The scan's goroutine may not have run yet on a busy machine: wait for it a moment.
+	n := 0
+	for wait := time.Now().Add(2 * time.Second); time.Now().Before(wait); time.Sleep(5 * time.Millisecond) {
+		mu.Lock()
+		n = len(calls)
+		mu.Unlock()
+		if n > 0 {
+			break
+		}
+	}
 	if n != 1 {
 		t.Fatalf("scans started = %d, want 1 (no second scan while one runs)", n)
 	}

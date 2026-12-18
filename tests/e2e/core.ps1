@@ -410,12 +410,16 @@ Test 'C24' 'Marks: three a day, never for the off-task list or what is already s
 Test 'C25' 'Tray menu: status line and items; "Open Study Guard" opens its window, which counts as essential' {
   $m = Open-TrayMenu
   $texts = @($m.Items | ForEach-Object Text)
-  $want = 'Open Study Guard', 'Start a focus block', 'Offline study…', 'Check the record', 'Settings', 'Setup and help'
+  # Items named like the app's tabs; "Open Study Guard" is the bold default item (MF_DEFAULT 0x1000).
+  $want = 'Open Study Guard', 'Start a focus block', 'Offline study…', 'Today', 'Week', 'Record', 'Rules', 'Setup', 'Help'
   foreach ($w in $want) { Assert ($texts -contains $w) "menu lacks '$w' (items: $($texts -join ' | '))" }
+  foreach ($old in 'Check the record', 'Settings', 'Setup and help') { Assert (-not ($texts -contains $old)) "old menu item '$old' still there" }
+  $open = $m.Items | Where-Object { $_.Text -eq 'Open Study Guard' } | Select-Object -First 1
+  Assert (($open.State -band 0x1000) -ne 0) "'Open Study Guard' is not the bold default item (state $($open.State))"
   $s = Snap
   $status = $m.Items[0]
   Close-TrayMenu
-  Assert ($status.Grayed -and $status.Text -match "^Studied .+ · Off-task $($s.offUsedMin) of $($s.limitMin) min$") "status line '$($status.Text)' grayed=$($status.Grayed)"
+  Assert ($status.Grayed -and $status.Text -match "^Studied .+ · Off-task $($s.offUsedMin) of $($s.limitMin) min used") "status line '$($status.Text)' grayed=$($status.Grayed)"
   Close-AppWindows
   $m = Open-TrayMenu
   Click-MenuItem $m 'Open Study Guard' | Out-Null
@@ -427,11 +431,11 @@ Test 'C25' 'Tray menu: status line and items; "Open Study Guard" opens its windo
   "menu: $($texts -join ' | '); window '$($w.Title)' counts as $(Cur $s)"
 }
 
-Test 'C26' 'Tray menu: "Check the record" opens the check page' {
+Test 'C26' 'Tray menu: "Record" opens the check page' {
   Close-AppWindows
   Start-Sleep 4 # openApp ignores a second open within 3 s
   $m = Open-TrayMenu
-  Click-MenuItem $m 'Check the record' | Out-Null
+  Click-MenuItem $m 'Record' | Out-Null
   $c = WaitFor 30 { AppWindows | Where-Object { $_ -match '#check' } | Select-Object -First 1 } 'a window with #check'
   $w = WaitFor 30 { SGAppWindow } 'the check window'
   Front $w.Hwnd | Out-Null

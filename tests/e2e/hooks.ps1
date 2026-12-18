@@ -76,6 +76,8 @@ Test 'H03' 'Near the limit the tray turns "near"' {
   Assert ($s.offLeftMin -le 10 -and $s.offLeftMin -gt 0) "offLeftMin $($s.offLeftMin)"
   TestApi 'fg' @{ fg = 'essential' } | Out-Null
   $st = WaitFor 10 { $x = TestApi 'state' $null; $global:Seen = $x.tray; if ($x.tray -eq 'near') { $x } } 'the near tray icon'
+  # The tooltip words the numbers as the menu and Today do: "Off-task 24 of 30 min used".
+  Assert ($st.tip -match "Off-task $($s.offUsedMin) of $($s.limitMin) min used" -and $st.tip -notmatch 'off-task left') "tip '$($st.tip)'"
   "offLeft $($s.offLeftMin) min; tray '$($st.tray)' tip '$($st.tip)'"
 }
 
@@ -161,7 +163,9 @@ Test 'H08' 'An open pass counts down and closes the block; the tray shows it' {
   $s2 = Snap
   Assert ($s2.passLeftSec -lt $s.passLeftSec) "passLeftSec $($s.passLeftSec) -> $($s2.passLeftSec)"
   $st = TestApi 'state' $null
-  "passLeftSec $($s.passLeftSec) -> $($s2.passLeftSec); tray '$($st.tray)'"
+  # "Pass 3:57 left": the countdown has no leading zero.
+  Assert ($st.tray -eq 'pass' -and $st.tip -match 'Pass [0-5]:\d\d left' -and $st.tip -notmatch 'Pass 0\d:') "tray '$($st.tray)' tip '$($st.tip)'"
+  "passLeftSec $($s.passLeftSec) -> $($s2.passLeftSec); tray '$($st.tray)' tip '$($st.tip)'"
 }
 
 Test 'H09' 'Paused while another account holds the data: the screens say so (503)' {

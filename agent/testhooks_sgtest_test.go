@@ -81,7 +81,8 @@ func TestScenariosMakeTheirState(t *testing.T) {
 			}
 			switch sc.name {
 			case "first-run":
-				if sn.Current.Bucket != core.BOffTask {
+				// Study Guard's own window is in front: Essential, as in the real program (not Chrome off-task).
+				if sn.Current.Bucket != core.BEssential || sn.Current.Now.Label != "Study Guard" || sn.Current.Now.Why != core.WhyOurs {
 					t.Errorf("now %+v", sn.Current)
 				}
 			case "watch-only-review":
@@ -185,5 +186,62 @@ func TestScenariosMakeTheirState(t *testing.T) {
 	run(a, f, 3*time.Second)
 	if a.Engine() == nil || testc.status.State != "done" {
 		t.Fatalf("after paused: %+v", testc.status)
+	}
+}
+
+// Round 4, item 11: the first-run picture shows Study Guard's own window as Essential, before the tray
+// click (the scenario's own window has a handle and is claimed) and after it (with realopen, the real Chrome
+// window in front is reported).
+func TestFirstRunOwnWindowFromTray(t *testing.T) {
+	TestHooksOn = true
+	defer func() { TestHooksOn = false }()
+	testc = newTestCtl()
+	oldSpawn := spawn
+	spawn = func(f func()) { f() }
+	defer func() { spawn = oldSpawn }()
+	dir, store := setup(t)
+	now := time.Date(2026, 12, 15, 20, 30, 0, 0, ist)
+	f := newFake("a", &fakeLock{}, now)
+	a := New(f, store, ist, quiet(), dir, "")
+	a.Scan = func([]string) map[string]bool { return map[string]bool{} }
+	run(a, f, 3*time.Second)
+	testc.run(testReq{id: 1, name: "first-run", done: make(chan struct{})})
+	run(a, f, 5*time.Second)
+	sn := a.Engine().Snap(f.mono)
+	if sn.Current.Now.Label != "Study Guard" || sn.Current.Bucket != core.BEssential {
+		t.Fatalf("before the tray click: now %+v", sn.Current)
+	}
+	if off := sn.Ms[core.BOffTask]; off > 0 {
+		t.Errorf("Study Guard's own window charged %d ms off-task", off)
+	}
+	tp := a.P.(*testPlat)
+	if _, _, fg, _ := tp.Observe(); fg.Hwnd != sgWindowHwnd {
+		t.Fatalf("scenario window %+v", fg)
+	}
+
+	testc.control("realopen", "POST", map[string]any{"on": true})
+	a.Clock = func() time.Time { return time.Now().Add(time.Minute) }
+	a.OnMenu(MenuOpen)
+	if len(f.opened) != 1 {
+		t.Fatalf("opened %v", f.opened)
+	}
+	f.fg = core.Window{Exe: "chrome.exe", Title: "Study Guard", Hwnd: 4321, Pid: 77}
+	if _, _, fg, _ := tp.Observe(); fg.Hwnd != 4321 {
+		t.Fatalf("real window not reported: %+v", fg)
+	}
+	run(a, f, 3*time.Second)
+	sn = a.Engine().Snap(f.mono)
+	if sn.Current.Now.Label != "Study Guard" || sn.Current.Bucket != core.BEssential || sn.Current.Now.Why != core.WhyOurs {
+		t.Fatalf("real window from the tray: now %+v", sn.Current)
+	}
+	// Something other than Chrome in front (the taskbar, the capture script): the scenario's window stays.
+	f.fg = core.Window{Exe: "explorer.exe", Title: "", Hwnd: 9}
+	if _, _, fg, _ := tp.Observe(); fg.Hwnd != sgWindowHwnd {
+		t.Fatalf("non-Chrome real window used: %+v", fg)
+	}
+	testc.control("realopen", "POST", map[string]any{"on": false})
+	f.fg = core.Window{Exe: "chrome.exe", Title: "Study Guard", Hwnd: 4321}
+	if _, _, fg, _ := tp.Observe(); fg.Hwnd != sgWindowHwnd {
+		t.Fatalf("realopen off, real window still used: %+v", fg)
 	}
 }

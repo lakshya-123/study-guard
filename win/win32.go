@@ -47,6 +47,7 @@ var (
 	pAppendMenuW                 = user32.NewProc("AppendMenuW")
 	pTrackPopupMenu              = user32.NewProc("TrackPopupMenu")
 	pDestroyMenu                 = user32.NewProc("DestroyMenu")
+	pSetMenuDefaultItem          = user32.NewProc("SetMenuDefaultItem")
 	pGetCursorPos                = user32.NewProc("GetCursorPos")
 	pSetForegroundWindow         = user32.NewProc("SetForegroundWindow")
 	pSetWindowPos                = user32.NewProc("SetWindowPos")

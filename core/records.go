@@ -36,6 +36,7 @@ func bookDay(d *DayState, r rec, sign int64) {
 	}
 	switch r.Bucket {
 	case BStudy:
+		bookTitle(d, r.Label, r.Title, m)
 		add(d.SubjectMs, r.Subject)
 		add(d.RuleMs, r.Rule)
 		add(d.StudyTop, r.Label)
@@ -69,7 +70,7 @@ func (e *Engine) addRec(r rec) {
 	if n > 0 {
 		l := &e.Recent[n-1]
 		if l.Bucket == r.Bucket && l.Label == r.Label && l.Subject == r.Subject && l.Rule == r.Rule && l.Media == r.Media &&
-			l.StudyMedia == r.StudyMedia && l.Self == r.Self && l.Fault == r.Fault && l.Why == r.Why && l.Kind == r.Kind && l.Name == r.Name &&
+			l.StudyMedia == r.StudyMedia && l.Self == r.Self && l.Fault == r.Fault && l.Why == r.Why && l.Kind == r.Kind && l.Name == r.Name && l.Title == r.Title &&
 			r.Start.Sub(l.End) <= 3*time.Second && !r.Start.Before(l.Start) {
 			l.End, l.Ms = r.End, l.Ms+r.Ms
 			e.commitOld()

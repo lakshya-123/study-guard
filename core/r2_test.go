@@ -240,7 +240,7 @@ func TestPassStripText(t *testing.T) {
 	}
 	s.run(30 * time.Second)
 	ends := clockAt(s.e.S.PassUntil, ist)
-	if got, want := s.dec[0].Text, "Pass: 04:31 left, ends "+ends; got != want {
+	if got, want := s.dec[0].Text, "Pass: 4:31 left, ends "+ends; got != want {
 		t.Fatalf("strip %q, want %q", got, want)
 	}
 }

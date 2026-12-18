@@ -82,7 +82,11 @@ var (
 	notepad    = app("notepad.exe", `C:\Windows\System32\notepad.exe`, "formulas.txt - Notepad")
 	sumatra    = app("SumatraPDF.exe", `C:\Users\Lakshya\AppData\Local\SumatraPDF\SumatraPDF.exe`, "Polity notes.pdf - SumatraPDF")
 	sgNoExt    = actv{Kind: "chrome-noext", Title: "Study Guard"}
-	locked     = actv{Kind: "locked"}
+	// sgWindow is Study Guard's own app window (the Setup page the first run opens), before the extension
+	// is connected. It has a window handle, so the engine claims it after AppOpened, as it does for the
+	// real window: Essential, never Chrome off-task.
+	sgWindow = actv{Kind: "sg-window", Title: "Study Guard"}
+	locked   = actv{Kind: "locked"}
 )
 
 // fgPresets are what POST /api/test/fg can put in front.
@@ -97,6 +101,9 @@ var fgPresets = map[string]actv{
 	"idle":         idle,
 	"locked":       locked,
 }
+
+// sgWindowHwnd is the made-up handle of Study Guard's own window in the first-run scenario.
+const sgWindowHwnd = 0x5A6E
 
 type obs struct {
 	locked bool
@@ -121,6 +128,8 @@ func obsFor(a actv, now, idleFrom time.Time) obs {
 		}}
 	case "chrome-noext":
 		o.fg = core.Window{Exe: "chrome.exe", Path: chromePath, Title: a.Title, Pid: 4242}
+	case "sg-window":
+		o.fg = core.Window{Exe: "chrome.exe", Path: chromePath, Title: a.Title, Pid: 4242, Hwnd: sgWindowHwnd}
 	case "app":
 		o.fg = core.Window{Exe: a.Exe, Path: a.Path, Title: a.Title, Pid: 5150}
 	}
@@ -436,8 +445,12 @@ type scenario struct {
 }
 
 var scenarios = []scenario{
-	{name: "first-run", about: "Just installed: watch-only day, nothing set up, the Chrome extension not connected yet",
-		plan: func() []phase { return []phase{do(explorer, 1.5), do(sgNoExt, 2.5)} }},
+	{name: "first-run", about: "Just installed: watch-only day, nothing set up, the Chrome extension not connected yet; Study Guard's own window in front",
+		plan: func() []phase {
+			// The first run opens Study Guard's window (Setup), as the real program does: AppOpened, then
+			// that window in front.
+			return []phase{do(explorer, 1.5), at(func(s *sim) error { s.e.AppOpened(s.mono()); return nil }), do(sgWindow, 2.5)}
+		}},
 	{name: "watch-only-review", about: "Watch-only first day after about 4.5 hours of mixed use, so Review your day has rows",
 		plan: func() []phase {
 			return []phase{do(artQuant, 40), do(youtube, 12), do(gemReason, 30), do(googleQ, 5), do(wikipedia, 15), do(hindu, 25),
@@ -821,6 +834,17 @@ func (p *testPlat) Observe() (bool, time.Duration, core.Window, []core.AudioProc
 		return p.Platform.Observe()
 	}
 	o := obsFor(cur, p.Platform.Now(), idleFrom)
+	// The tray's own path (POST /api/test/realopen) opened a real Study Guard window: report the real
+	// Chrome window in front, as the real program would, so the picture shows Study Guard's own window
+	// (claimed as Essential after AppOpened). The scenario still decides idle and locked.
+	t.mu.Lock()
+	real := t.realOpen && len(t.opened) > 0
+	t.mu.Unlock()
+	if real {
+		if _, _, fg, _ := p.Platform.Observe(); fg.Hwnd != 0 && strings.EqualFold(fg.Exe, "chrome.exe") {
+			o.fg = fg
+		}
+	}
 	if o.rep != nil {
 		if e := t.a.Engine(); e != nil {
 			e.Browser(*o.rep, p.Platform.Mono())

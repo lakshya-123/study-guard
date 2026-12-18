@@ -15,7 +15,7 @@ func TestTileColoursAtSixteenPixels(t *testing.T) {
 		TileIdle: {0x6B, 0x72, 0x78}, TileOffTask: {0x6B, 0x72, 0x78},
 		TileStudy: {0x1E, 0x8E, 0x3E}, TileOffline: {0x1E, 0x8E, 0x3E},
 		TileNear: {0xE3, 0x8B, 0x00}, TilePass: {0xE3, 0x8B, 0x00}, TileAway: {0xE3, 0x8B, 0x00}, TileCheck: {0xE3, 0x8B, 0x00},
-		TileFocus: {0x2F, 0x5B, 0xEA}, TileBlock: {0xD9, 0x30, 0x25},
+		TileFocus: {0x2F, 0x5B, 0xEA}, TileBlock: {0xD9, 0x30, 0x25}, TileAsk: {0xE3, 0x8B, 0x00}, TileOver: {0xD9, 0x30, 0x25},
 	}
 	for _, st := range TileNames {
 		p := TilePixels(st, 16)
@@ -89,7 +89,8 @@ func TestTileICOLayout(t *testing.T) {
 	}
 }
 
-// Round-3 colour rule: red only for blocked; focus is indigo, not red; no two states share colour and mark.
+// Colour rule: red only for blocked and over the limit; focus is indigo, not red; no two states share
+// colour and mark.
 func TestTileStateRule(t *testing.T) {
 	red := map[string]bool{}
 	for _, st := range TileNames {
@@ -97,11 +98,11 @@ func TestTileStateRule(t *testing.T) {
 			red[st] = true
 		}
 	}
-	if len(red) != 1 || !red[TileBlock] {
-		t.Fatalf("red tiles: %v, want only block", red)
+	if len(red) != 2 || !red[TileBlock] || !red[TileOver] {
+		t.Fatalf("red tiles: %v, want only block and over", red)
 	}
 	seen := map[string]string{}
-	for _, st := range TileNames {
+	for _, st := range TileAll {
 		k := string(TilePixels(st, 32))
 		if o, ok := seen[k]; ok {
 			t.Errorf("%s and %s look the same", st, o)

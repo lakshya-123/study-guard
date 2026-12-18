@@ -35,6 +35,7 @@ type Win struct {
 	Esc        string   // the button Esc presses, only where that is the safe choice ("" = none)
 	Edit       bool
 	Emph       string // a line in bold just above the text box (the sentence to type)
+	Note       string // a small text-3 line under the numbers (the page "Back to ..." opens)
 	EnableAt   time.Time
 	ExpireAt   time.Time
 	FullScreen bool
@@ -266,11 +267,11 @@ func (a *Agent) Step() {
 	onScreen := a.P.OnScreen()
 	if !a.holding {
 		if !onScreen {
-			a.P.SetTray(TrayIdle, "Study Guard: another account is using the laptop")
+			a.P.SetTray(TrayIdle, TipPaused)
 			return
 		}
 		if !a.P.TryDataLock() {
-			a.P.SetTray(TrayIdle, "Study Guard: waiting for the other account to hand over")
+			a.P.SetTray(TrayIdle, "Study Guard\nPaused: waiting for the other Windows account to hand over")
 			return
 		}
 		a.take()
@@ -360,8 +361,14 @@ func (a *Agent) apply(e *core.Engine, act core.Action, fg core.Window, audio []c
 	a.lastWins = wins
 
 	// Tray icon.
-	icon, tip := trayState(act, sn, a.Loc)
-	a.P.SetTray(icon, tip)
+	if a.offScreen {
+		// Another account is on the screen: paused from the first tick, not "away" for the few seconds
+		// before the hand-over.
+		a.P.SetTray(TrayIdle, TipPaused)
+	} else {
+		icon, tip := trayState(act, sn, e.BlockInfo(a.P.Now()), a.Loc)
+		a.P.SetTray(icon, tip)
+	}
 	if act.Bucket != a.lastBucket {
 		a.lastBucket = act.Bucket
 		a.Changed()
@@ -379,8 +386,9 @@ func (a *Agent) clock(t time.Time) string { return core.FmtClock(t, a.Loc) }
 // the window puts the primary on the right.
 
 // blockWin is the full-screen block over an off-task program. It has the extension block page's layout and
-// words: the headline, "Studied today" and "Back at 4 AM" (or the focus countdown) in boxes, and "Back to
-// <the last study page>" as the primary button.
+// words: the headline, a body of at most two lines, "Studied today" and "Back at 4 AM" (or the focus
+// countdown) in boxes, the last study page's title on a small line under them, and "Back to <its site>"
+// as the primary button.
 func (a *Agent) blockWin(act core.Action, sn core.Snapshot, bi core.BlockInfo) Win {
 	r := act.BlockReason
 	left := sn.PassesPerDay - sn.PassesUsed
@@ -404,26 +412,44 @@ func (a *Agent) blockWin(act core.Action, sn core.Snapshot, bi core.BlockInfo) W
 		state = "focus" // a focus block is chosen and good: indigo, not red
 	}
 	a.backURL.Store(safeBackURL(bi.BackURL))
+	back := backLabel(bi)
 	return Win{Name: "block", FullScreen: true, OverHwnd: act.FgHwnd, State: state, Title: blockTitle(r), Stats: stats,
-		Body:    fmt.Sprintf("%s is off-task. %s Study sites and programs still work.", labelOf(act), blockHint(r, bi.EndsText, passOK && left > 0, left)),
-		Buttons: []string{backLabel(bi), "Open Study Guard"}, Styles: []string{"primary", "secondary"}, Esc: backLabel(bi)}
+		Body: blockBody(shortLabel(labelOf(act)), r, bi.EndsText, passOK && left > 0, left), Note: backNote(bi),
+		Buttons: []string{back, "Open Study Guard"}, Styles: []string{"primary", "secondary"}, Esc: back}
 }
 
-// backLabel names the primary button of a block: "Back to <page title or host>", else "Back to study".
+// backLabel names the primary button of a block: "Back to <site>" ("Back to claude.ai"), else "Back to
+// study". The page's own title goes on the small line under the numbers (backNote), never in the button,
+// so the button is never cut.
 func backLabel(bi core.BlockInfo) string {
 	if safeBackURL(bi.BackURL) == "" {
 		return "Back to study"
 	}
-	if t := strings.Join(strings.Fields(bi.BackTitle), " "); t != "" {
-		if r := []rune(t); len(r) > 32 {
-			t = strings.TrimSpace(string(r[:31])) + "…"
-		}
-		return "Back to " + t
-	}
 	if u, err := url.Parse(bi.BackURL); err == nil && u.Hostname() != "" {
-		return "Back to " + strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
+		h := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
+		if r := []rune(h); len(r) > 22 { // so "Back to ..." beside "Open Study Guard" is never cut
+			h = string(r[:21]) + "…"
+		}
+		return "Back to " + h
 	}
 	return "Back to study"
+}
+
+// backNote is the page "Back to ..." opens, by its title, for the small line under the numbers ("" when
+// there is no page or no title). The window cuts it with "…" to fit its one line.
+func backNote(bi core.BlockInfo) string {
+	if safeBackURL(bi.BackURL) == "" {
+		return ""
+	}
+	return strings.Join(strings.Fields(bi.BackTitle), " ")
+}
+
+// shortLabel keeps a program or site name short enough for the block's two-line body.
+func shortLabel(s string) string {
+	if r := []rune(s); len(r) > 30 {
+		return strings.TrimSpace(string(r[:29])) + "…"
+	}
+	return s
 }
 
 // safeBackURL: the address only when it is a web page (http or https), else "".
@@ -447,13 +473,13 @@ const (
 // so far stands still (the engine counts nothing until the answer) and the window says so.
 func (a *Agent) offlineWin(sn core.Snapshot, check bool) Win {
 	o := sn.Offline
-	so := Stat{Label: "Offline study so far", Value: clockDur(offlineElapsed(sn)), Tone: "study"}
+	so := Stat{Label: "So far", Value: clockDur(offlineElapsed(sn)), Tone: "study"}
 	switch {
 	case o.Paused:
 		so.Tone = "muted"
 		return Win{Name: WinOfflinePaused, State: "offline", Stats: []Stat{so}, Title: "Offline study paused: " + o.Subject,
 			Body:    "Resume when you're back with your books.",
-			Buttons: []string{"Resume", "Stop"}, Styles: []string{"primary", "quiet"}}
+			Buttons: []string{"Resume", "Stop"}, Styles: []string{"primary", "secondary"}}
 	case check:
 		by := o.NextCheck.Add(core.OfflineGrace)
 		if sn.OfflineAnswerBy != nil {
@@ -467,7 +493,7 @@ func (a *Agent) offlineWin(sn core.Snapshot, check bool) Win {
 	}
 	return Win{Name: WinOffline, State: "offline", Stats: []Stat{so}, Title: "Offline study: " + o.Subject,
 		Body:    fmt.Sprintf("Next check at about %s. If you use the laptop, the timer pauses.", a.clock(o.NextCheck)),
-		Buttons: []string{"Pause", "Stop"}, Styles: []string{"secondary", "quiet"}}
+		Buttons: []string{"Pause", "Stop"}, Styles: []string{"secondary", "secondary"}} // right-aligned [Pause] [Stop]
 }
 
 // awayWin asks whether time away from the laptop was study.
@@ -480,7 +506,7 @@ func (a *Agent) awayWin(sn core.Snapshot) Win {
 		Buttons: []string{"Yes, I was studying", "No, I was on a break"}, Styles: []string{"primary", "secondary"}}
 }
 
-// clockDur is core.FmtCountdown: "37:15" ("mm:ss") under an hour, "1:05:12" from an hour.
+// clockDur is core.FmtCountdown: "3:01" or "37:15" (m:ss) under an hour, "1:05:12" from an hour.
 func clockDur(d time.Duration) string { return core.FmtCountdown(d) }
 
 // clockIn finds the clock time at the end of an "until ..." text ("until 4 AM" -> "4 AM").
@@ -570,9 +596,10 @@ func blockTitle(r string) string {
 	return "Off-task time is used up for today"
 }
 
-// blockHint says until when off-task things stay blocked, from the engine's BlockInfo.EndsText
-// ("until 4 AM", "until the focus block ends at 3:30 PM", ...), and where a pass is when one is left.
-func blockHint(r, ends string, passLeft bool, left int) string {
+// blockBody is the block's text, at most two lines: what is blocked, until when (from the engine's
+// BlockInfo.EndsText: "until 4 AM", "until the focus block ends at 3:30 PM", ...), and where a pass is when
+// one is left: "VLC media player is blocked until 4 AM. Open Study Guard to use a pass (2 left)."
+func blockBody(label, r, ends string, passLeft bool, left int) string {
 	if ends == "" {
 		switch r {
 		case "focus":
@@ -583,59 +610,177 @@ func blockHint(r, ends string, passLeft bool, left int) string {
 			ends = "for now"
 		}
 	}
-	switch r {
-	case "focus":
-		return "Off-task programs are blocked " + ends + ". Passes don't work during it."
-	case "night":
-		return "Off-task programs are blocked " + ends + "."
+	head := label + " is blocked " + ends + "."
+	switch {
+	case r == "focus":
+		return head + " Passes don't work during it."
+	case r == "night":
+		return head + " Study sites and programs still work."
+	case passLeft:
+		return head + fmt.Sprintf(" Open Study Guard to use a pass (%d left).", left)
 	}
-	if passLeft {
-		return "Off-task programs are blocked " + ends + ". Open Study Guard to use a pass (" + passWord(left) + ")."
-	}
-	return "Off-task programs are blocked " + ends + "."
+	return head + " Study sites and programs still work."
 }
 
-// Tray icon states (the names win's tray tiles use), coloured by the round-3 rule: red only when blocked;
-// indigo for focus; amber for a pass, away, the offline check and the last 10 minutes; green for study.
+// Tray icon states (the names win's tray tiles use), coloured by the round-3 rule: red only when blocked
+// or over the limit; indigo for focus; amber for a pass, away, a question waiting and the last 10 minutes;
+// green for study.
 const (
-	TrayIdle    = "app"     // grey with pause bars: starting, another account counting
+	TrayIdle    = "app"     // grey with pause bars: starting, paused (another account is using Study Guard)
 	TrayStudy   = "study"   // green
 	TrayOffline = "offline" // green, offline timer running
 	TrayCheck   = "check"   // amber: the offline check waits for an answer
+	TrayAsk     = "ask"     // amber "?": "Were you studying?" waits for an answer
 	TrayOffTask = "offtask" // grey with a white dot: off-task, time left
-	TrayNear    = "near"    // amber "!": within 10 minutes of the off-task limit
+	TrayNear    = "near"    // amber "!": off-task within 10 minutes of the limit
+	TrayOver    = "over"    // red "!": off-task past the limit in remind mode (nothing is blocked)
 	TrayPass    = "pass"    // amber hourglass: a pass is running
 	TrayAway    = "away"    // amber: away
 	TrayFocus   = "focus"   // indigo: a focus block
 	TrayBlock   = "block"   // red: blocked
 )
 
-// trayState picks the tray icon and its tooltip. The tooltip leads with what's left, as the screens do.
-func trayState(act core.Action, sn core.Snapshot, loc *time.Location) (string, string) {
-	tip := fmt.Sprintf("Study Guard\nStudied %s · %s off-task left", fmtMin(sn.Ms[core.BStudy]), minWord(sn.OffLeftMin))
-	near := sn.LimitMin > 0 && sn.OffLeftMin <= 10
+// Corner dots on another state's icon (icon + dot, e.g. "study+near"): amber when 10 minutes or less of
+// off-task time are left, red when the limit is passed in remind mode, whatever is in front.
+const (
+	DotNear = "+near"
+	DotOver = "+over"
+)
+
+// TipPaused is the tray tooltip while another Windows account is using Study Guard.
+const TipPaused = "Study Guard\nPaused: another Windows account is using Study Guard"
+
+// usedLine is the one way the tray (tooltip and menu) words the day's numbers: "Studied 5h 00m · Off-task
+// 12 of 30 min used", the same "12 of 30 min used" as the Today screen.
+func usedLine(sn core.Snapshot) string {
+	studied := "Studied " + fmtMin(sn.Ms[core.BStudy])
+	if sn.LimitMin <= 0 {
+		return studied + " · Off-task " + minWord(sn.OffUsedMin)
+	}
+	return fmt.Sprintf("%s · Off-task %d of %d min used", studied, sn.OffUsedMin, sn.LimitMin)
+}
+
+// overRemind: remind mode (nothing is blocked) and the off-task limit is used up or passed.
+func overRemind(sn core.Snapshot) bool {
+	return !sn.WatchOnly && sn.LimitMin > 0 && sn.Mode == core.ModeRemind && sn.OffUsedMin >= sn.LimitMin
+}
+
+// trayState picks the tray icon and its tooltip, by the day's state first and then by what is in front.
+// The tooltip's first line after "Study Guard" says the state; the numbers line is usedLine, as in the menu.
+func trayState(act core.Action, sn core.Snapshot, bi core.BlockInfo, loc *time.Location) (string, string) {
+	const head = "Study Guard\n"
+	used := usedLine(sn)
+	over := overRemind(sn)
+	near := !sn.WatchOnly && !over && sn.LimitMin > 0 && sn.OffLeftMin <= 10
+	dot := ""
+	switch {
+	case over:
+		dot = DotOver
+	case near:
+		dot = DotNear
+	}
 	switch {
 	case sn.Blocking && sn.BlockReason != "focus":
-		return TrayBlock, tip
+		ends := bi.EndsText
+		if ends == "" {
+			ends = "for now"
+		}
+		return TrayBlock, head + "Off-task blocked " + ends + "\n" + used
 	case sn.FocusUntil != nil:
-		return TrayFocus, fmt.Sprintf("Study Guard\nFocus block: %s left, until %s", core.FmtCountdown(sn.FocusUntil.Sub(sn.Now)), core.FmtClock(*sn.FocusUntil, loc))
+		return TrayFocus, head + fmt.Sprintf("Focus block: %s left, until %s", core.FmtCountdown(sn.FocusUntil.Sub(sn.Now)), core.FmtClock(*sn.FocusUntil, loc)) + "\n" + used
+	case sn.Prompt != nil:
+		return TrayAsk, head + "Were you studying? Answer by " + core.FmtClock(sn.Prompt.Until, loc) + "\n" + used
 	case sn.Offline != nil && sn.OfflineAnswerBy != nil:
-		return TrayCheck, fmt.Sprintf("Study Guard\nStill studying %s? Answer by %s", sn.Offline.Subject, core.FmtClock(*sn.OfflineAnswerBy, loc))
+		return TrayCheck, head + fmt.Sprintf("Still studying %s? Answer by %s", sn.Offline.Subject, core.FmtClock(*sn.OfflineAnswerBy, loc)) + "\n" + used
 	case sn.Offline != nil && !sn.Offline.Paused:
-		return TrayOffline, fmt.Sprintf("Study Guard\nOffline study: %s · %s so far", sn.Offline.Subject, core.FmtCountdown(time.Duration(sn.OfflineElapsedSec)*time.Second))
+		return TrayOffline + dot, head + fmt.Sprintf("Offline study: %s · %s so far", sn.Offline.Subject, core.FmtCountdown(time.Duration(sn.OfflineElapsedSec)*time.Second)) + "\n" + used
 	case sn.PassUntil != nil:
 		left := max(0, sn.PassesPerDay-sn.PassesUsed)
-		return TrayPass, fmt.Sprintf("Study Guard\nPass %s left · %s", core.FmtCountdown(time.Duration(sn.PassLeftSec)*time.Second), passWord(left))
-	case act.Bucket == core.BStudy:
-		return TrayStudy, tip
+		return TrayPass, head + fmt.Sprintf("Pass %s left · %s", core.FmtCountdown(time.Duration(sn.PassLeftSec)*time.Second), passWord(left)) + "\n" + used
+	case sn.WatchOnly:
+		// The practice day: nothing counts against the limit, so no near or over marks.
+		tip := head + "Practice day · " + minWord(sn.OffUsedMin) + " would have counted\nStudied " + fmtMin(sn.Ms[core.BStudy])
+		switch act.Bucket {
+		case core.BStudy:
+			return TrayStudy, tip
+		case core.BOffTask:
+			return TrayOffTask, tip
+		case core.BAway, core.BOff:
+			return TrayAway, tip
+		}
+		return TrayIdle, tip
+	}
+	tip := head + used
+	if over {
+		if n := sn.OffUsedMin - sn.LimitMin; n > 0 {
+			tip += " · " + minWord(n) + " over"
+		} else {
+			tip += " · limit reached"
+		}
+	}
+	switch act.Bucket {
+	case core.BStudy:
+		return TrayStudy + dot, tip // green with the corner dot: the limit is close (or passed) even while studying
+	case core.BAway, core.BOff:
+		if over {
+			return TrayAway + DotOver, tip
+		}
+		return TrayAway, tip // amber already: an amber dot wouldn't show
+	}
+	// Off-task, essential, anything else.
+	switch {
+	case over:
+		return TrayOver, tip
 	case near:
 		return TrayNear, tip
 	case act.Bucket == core.BOffTask:
 		return TrayOffTask, tip
-	case act.Bucket == core.BAway || act.Bucket == core.BOff:
-		return TrayAway, tip
 	}
 	return TrayIdle, tip
+}
+
+// MenuItem is one line of the tray menu.
+type MenuItem struct {
+	ID      int // 0 for the status line and separators
+	Text    string
+	Default bool // drawn bold: what a click on the icon does
+	Grayed  bool
+	Sep     bool
+}
+
+// Menu is the tray menu as it is now: the numbers line (worded as the tooltip), then items named like the
+// app's tabs. While off-task things are blocked there is no "Start a focus block"; there is "Use a pass
+// (2 left)" instead, when the block is the used-up limit and passes remain.
+func (a *Agent) Menu() []MenuItem {
+	status := strings.ReplaceAll(strings.TrimPrefix(TipPaused, "Study Guard\n"), "\n", " · ")
+	focusOK, passLeft := true, 0
+	if e := a.Engine(); e != nil {
+		sn := e.Snap(a.P.Mono())
+		_, tip := trayState(sn.Current, sn, e.BlockInfo(a.P.Now()), a.Loc)
+		status = strings.ReplaceAll(strings.TrimPrefix(tip, "Study Guard\n"), "\n", " · ")
+		focusOK = !sn.Blocking && sn.FocusUntil == nil
+		if sn.Blocking && sn.BlockReason == "limit" && sn.PassUntil == nil {
+			passLeft = max(0, sn.PassesPerDay-sn.PassesUsed)
+		}
+	}
+	items := []MenuItem{{Text: status, Grayed: true}, {Sep: true}, {ID: MenuOpen, Text: "Open Study Guard", Default: true}}
+	if passLeft > 0 {
+		items = append(items, MenuItem{ID: MenuPass, Text: fmt.Sprintf("Use a pass (%d left)", passLeft)})
+	}
+	if focusOK {
+		items = append(items, MenuItem{ID: MenuFocus, Text: "Start a focus block"})
+	}
+	return append(items,
+		MenuItem{ID: MenuOffline, Text: "Offline study…"},
+		MenuItem{Sep: true},
+		MenuItem{ID: MenuToday, Text: "Today"},
+		MenuItem{ID: MenuWeek, Text: "Week"},
+		MenuItem{ID: MenuCheck, Text: "Record"},
+		MenuItem{ID: MenuSettings, Text: "Rules"},
+		MenuItem{Sep: true},
+		MenuItem{ID: MenuSetup, Text: "Setup"},
+		MenuItem{ID: MenuHelp, Text: "Help"},
+	)
 }
 
 func passWord(n int) string {
@@ -660,10 +805,18 @@ func (a *Agent) OnMenu(id int) {
 		a.openApp(a.url("#focus"))
 	case MenuOffline:
 		a.openApp(a.url("#offline"))
+	case MenuPass:
+		a.openApp(a.url("#pass")) // the app opens its pass flow (as #focus opens the focus dialog)
+	case MenuToday:
+		a.openApp(a.url("#today"))
+	case MenuWeek:
+		a.openApp(a.url("#week"))
 	case MenuCheck:
 		a.openApp(a.url("#check"))
 	case MenuSettings:
-		a.openApp(a.url("#settings"))
+		a.openApp(a.url("#rules"))
+	case MenuSetup:
+		a.openApp(a.url("#setup"))
 	case MenuHelp:
 		a.openApp(a.url("#help"))
 	}
@@ -696,14 +849,18 @@ func (a *Agent) openApp(url string) {
 // spawn runs f on its own goroutine (tests replace it to run f at once).
 var spawn = func(f func()) { go f() }
 
-// Menu item IDs (the same numbers the Windows tray uses).
+// Menu item IDs (MenuOpen is also what a click on the tray icon sends).
 const (
 	MenuOpen = 100 + iota
 	MenuFocus
 	MenuOffline
-	MenuCheck
-	MenuSettings
+	MenuCheck    // Record
+	MenuSettings // Rules
 	MenuHelp
+	MenuToday
+	MenuWeek
+	MenuSetup
+	MenuPass // Use a pass (shown only while blocked with passes left)
 )
 
 // OnButton handles buttons in Study Guard's own windows. -1 means the window timed out.
