@@ -252,7 +252,9 @@ async function main() {
       const until = Date.now() + (+b || 20) * 1000;
       let last = "no tab";
       while (Date.now() < until) {
-        for (const t of await pages()) {
+        let list = [];
+        try { list = await pages(); } catch (err) { last = String(err.message || err); }
+        for (const t of list) {
           if (!t.url.includes(a)) continue;
           try {
             const s = await withTab(t.id, loaded);

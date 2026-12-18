@@ -103,7 +103,7 @@ button:disabled{opacity:.55;cursor:default}
   let collapseTimer = null, passTimer = null, passEndsAt = 0, noteUntil = 0, noteTimer = null;
   // Where the pill sits: its right and bottom gaps to the window's edges. saved: the person dragged it here on
   // this site (kept in chrome.storage.local per host). lift: how far it moved up to clear a page control.
-  let pos = { r: INSET, b: INSET }, saved = false, lift = 0, drag = null, justDragged = false;
+  let pos = { r: INSET, b: INSET }, saved = false, lift = 0, drag = null, justDragged = false, resizeHooked = false;
   const KEY = "pill:" + host;
 
   function el(tag, cls) {
@@ -349,7 +349,10 @@ button:disabled{opacity:.55;cursor:default}
     if (!ui) {
       ui = build();
       loadPos();
-      try { window.addEventListener("resize", () => { applyPos(); avoid(); }); } catch (e) { /* no window events */ }
+      if (!resizeHooked) {
+        resizeHooked = true;
+        try { window.addEventListener("resize", () => { applyPos(); avoid(); }); } catch (e) { /* no window events */ }
+      }
     }
     if (!ui.host.isConnected) {
       const r = document.documentElement;
