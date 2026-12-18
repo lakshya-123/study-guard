@@ -45,6 +45,7 @@ type fake struct {
 	tray      string
 	tips      []string
 	opened    []string
+	urls      []string
 	texts     []string
 	unmuteExe []string
 	syncs     int
@@ -75,6 +76,11 @@ func (f *fake) SetMute(k string, m bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.muted[k] = m
+}
+func (f *fake) OpenURL(url string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.urls = append(f.urls, url)
 }
 func (f *fake) OpenApp(url string) {
 	f.mu.Lock()

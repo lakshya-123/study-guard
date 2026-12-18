@@ -152,6 +152,8 @@ type State struct {
 	PassAsked    time.Time     `json:"passAsked"`
 	Offline      Offline       `json:"offline"`
 	LastStudyURL string        `json:"lastStudyUrl"`
+	// LastStudyTitle is that page's title, for "Back to <title>".
+	LastStudyTitle string `json:"lastStudyTitle,omitempty"`
 
 	// InstalledAt is when counting first started. The watch-only first day ends at the first day start
 	// at least 20 hours later. Zero means "set it on the first tick".

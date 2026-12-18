@@ -46,7 +46,7 @@ func TestLimitBlockWindow(t *testing.T) {
 	if w.State != "block" || primaryOf(t, w) != "Back to study" || w.Esc != "Back to study" || w.Buttons[0] != "Back to study" {
 		t.Fatalf("block window = %+v", w)
 	}
-	if w.Title != "Off-task time is used up" {
+	if w.Title != "Off-task time is used up for today" {
 		t.Fatalf("title %q", w.Title)
 	}
 	if len(w.Stats) != 2 || w.Stats[0].Label != "Studied today" || w.Stats[0].Tone != "study" {
@@ -56,13 +56,15 @@ func TestLimitBlockWindow(t *testing.T) {
 	if want := fmtMin(sn.Ms[core.BStudy]); w.Stats[0].Value != want {
 		t.Fatalf("studied %q, want %q (floored, as everywhere)", w.Stats[0].Value, want)
 	}
-	// With passes left the second number is how many; with none, when the block ends.
-	if left := sn.PassesPerDay - sn.PassesUsed; left > 0 {
-		if !strings.HasPrefix(w.Stats[1].Label, "Passes left") || w.Stats[1].Value != strconv.Itoa(left) || !strings.Contains(w.Body, "use a pass") {
-			t.Fatalf("passes stat %+v / body %q", w.Stats[1], w.Body)
-		}
-	} else if w.Stats[1].Label != "Back at" || w.Stats[1].Value != "4:00 AM" {
+	// The second number is when the block ends, as on the extension's block page; passes are in the text.
+	if w.Stats[1].Label != "Back at" || w.Stats[1].Value != "4 AM" {
 		t.Fatalf("back-at stat %+v", w.Stats[1])
+	}
+	if left := sn.PassesPerDay - sn.PassesUsed; left > 0 && !strings.Contains(w.Body, "use a pass ("+strconv.Itoa(left)) {
+		t.Fatalf("body %q should say a pass is left", w.Body)
+	}
+	if !strings.Contains(w.Body, "WordPad is off-task") {
+		t.Fatalf("body %q: friendly program name", w.Body)
 	}
 	if strings.Contains(w.Body, "if you have one left") {
 		t.Fatalf("vague pass hint still in %q", w.Body)

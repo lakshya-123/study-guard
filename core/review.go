@@ -223,6 +223,8 @@ type BlockInfo struct {
 	Reason   string `json:"reason"`   // limit, focus, night, or other (nothing is blocked right now)
 	EndsText string `json:"endsText"` // "until 4 AM", "until the focus block ends at 3:30 PM", ...
 	BackURL  string `json:"backUrl"`  // the last study page seen in Chrome, or ""
+	// BackTitle is that page's title ("" when unknown), for "Back to <title>".
+	BackTitle string `json:"backTitle,omitempty"`
 	// CanMarkStudy: offer "This is study" for the blocked site (false for anything an off-task rule
 	// covers, anything already counted as study, or when no site was named).
 	CanMarkStudy bool `json:"canMarkStudy"`
@@ -241,7 +243,7 @@ func (e *Engine) BlockInfoFor(now time.Time, site string) BlockInfo {
 	}
 	s := e.set()
 	z := e.zone()
-	bi := BlockInfo{Reason: "other", BackURL: e.S.LastStudyURL, CanMarkStudy: site != "" && e.canMarkStudy(site)}
+	bi := BlockInfo{Reason: "other", BackURL: e.S.LastStudyURL, BackTitle: e.S.LastStudyTitle, CanMarkStudy: site != "" && e.canMarkStudy(site)}
 	on, why := e.blocking(now)
 	if !on {
 		return bi

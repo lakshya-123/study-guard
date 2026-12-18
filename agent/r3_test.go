@@ -102,7 +102,9 @@ func TestR3TrayStates(t *testing.T) {
 		{"near", core.BOffTask, func(s *core.Snapshot) { s.OffLeftMin = 9 }, TrayNear, "9 min off-task left"},
 		{"away", core.BAway, nil, TrayAway, ""},
 		{"blocked", core.BOffTask, func(s *core.Snapshot) { s.Blocking, s.BlockReason, s.OffLeftMin = true, "limit", 0 }, TrayBlock, "0 min off-task left"},
-		{"focus", core.BOffTask, func(s *core.Snapshot) { s.Blocking, s.BlockReason, s.FocusUntil = true, "focus", tp(37*time.Minute+15*time.Second) }, TrayFocus, "37:15 left"},
+		{"focus", core.BOffTask, func(s *core.Snapshot) {
+			s.Blocking, s.BlockReason, s.FocusUntil = true, "focus", tp(37*time.Minute+15*time.Second)
+		}, TrayFocus, "37:15 left"},
 		{"pass", core.BOffTask, func(s *core.Snapshot) { s.PassUntil, s.PassLeftSec = tp(204*time.Second), 204 }, TrayPass, "Pass 03:24 left · 2 passes left"},
 		{"offline", core.BStudy, func(s *core.Snapshot) { s.Offline, s.OfflineElapsedSec = off, 2700 }, TrayOffline, "45:00 so far"},
 		{"check", core.BAway, func(s *core.Snapshot) { s.Offline, s.OfflineAnswerBy = off, tp(15*time.Minute) }, TrayCheck, "Still studying Quant?"},
@@ -116,5 +118,50 @@ func TestR3TrayStates(t *testing.T) {
 		if icon != c.want || !strings.Contains(tip, c.tip) {
 			t.Errorf("%s: %s %q, want %s with %q", c.name, icon, tip, c.want, c.tip)
 		}
+	}
+}
+
+// "Back to <page>": the block's primary button names the last study page and opens it.
+func TestR3BackToPage(t *testing.T) {
+	for _, c := range []struct {
+		bi   core.BlockInfo
+		want string
+	}{
+		{core.BlockInfo{BackURL: "https://www.khanacademy.org/math/x", BackTitle: "Profit and loss"}, "Back to Profit and loss"},
+		{core.BlockInfo{BackURL: "https://www.khanacademy.org/math/x"}, "Back to khanacademy.org"},
+		{core.BlockInfo{BackURL: "https://claude.ai/artifact/1", BackTitle: "A very long page title that goes on and on and on"}, "Back to A very long page title that goe…"},
+		{core.BlockInfo{}, "Back to study"},
+		{core.BlockInfo{BackURL: "file:///C:/x.pdf", BackTitle: "x"}, "Back to study"},
+		{core.BlockInfo{BackURL: "javascript:alert(1)", BackTitle: "x"}, "Back to study"},
+	} {
+		if got := backLabel(c.bi); got != c.want {
+			t.Errorf("backLabel(%+v) = %q, want %q", c.bi, got, c.want)
+		}
+	}
+	dir, store := setup(t)
+	st := core.NewState(core.DayKey(start, 4, ist))
+	st.EnforceEarly = true
+	st.Settings.Active.LimitMin = 1
+	st.LastStudyURL, st.LastStudyTitle = "https://www.khanacademy.org/math/x", "Profit and loss"
+	if err := store.SaveState(*st); err != nil {
+		t.Fatal(err)
+	}
+	f := newFake("a", &fakeLock{}, start)
+	a := New(f, store, ist, quiet(), filepath.Join(dir, "data"), "")
+	f.fg = core.Window{Exe: "wordpad.exe", Title: "x - WordPad", Hwnd: 9}
+	run(a, f, 2*time.Minute+30*time.Second)
+	w, ok := f.shown["block"]
+	if !ok {
+		t.Fatal("no block")
+	}
+	if w.Buttons[0] != "Back to Profit and loss" || w.Styles[0] != "primary" {
+		t.Fatalf("block buttons %v %v", w.Buttons, w.Styles)
+	}
+	a.OnButton("block", 0, "")
+	if len(f.urls) != 1 || f.urls[0] != "https://www.khanacademy.org/math/x" {
+		t.Fatalf("opened %v", f.urls)
+	}
+	if len(f.opened) != 0 {
+		t.Fatal("Back to the page must not open Study Guard")
 	}
 }

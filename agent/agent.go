@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -59,6 +60,8 @@ type Platform interface {
 	SetTray(icon, tip string)
 	SetMute(key string, mute bool)
 	OpenApp(url string)
+	// OpenURL opens a web page (the last study page) in Chrome, or the default browser.
+	OpenURL(url string)
 	OnScreen() bool // this account's session is the one on the screen
 	TryDataLock() bool
 	ReleaseDataLock()
@@ -120,6 +123,7 @@ type Agent struct {
 
 	openMu   sync.Mutex
 	lastOpen time.Time
+	backURL  atomic.Value // string: where the block's "Back to ..." button goes (set by the loop, read by OnButton)
 }
 
 type scanResult struct {
@@ -374,7 +378,9 @@ func (a *Agent) clock(t time.Time) string { return core.FmtClock(t, a.Loc) }
 // when something is blocked), and its key number shown large. Button numbers stay as OnButton expects;
 // the window puts the primary on the right.
 
-// blockWin is the full-screen block over an off-task program.
+// blockWin is the full-screen block over an off-task program. It has the extension block page's layout and
+// words: the headline, "Studied today" and "Back at 4 AM" (or the focus countdown) in boxes, and "Back to
+// <the last study page>" as the primary button.
 func (a *Agent) blockWin(act core.Action, sn core.Snapshot, bi core.BlockInfo) Win {
 	r := act.BlockReason
 	left := sn.PassesPerDay - sn.PassesUsed
@@ -387,8 +393,6 @@ func (a *Agent) blockWin(act core.Action, sn core.Snapshot, bi core.BlockInfo) W
 	switch {
 	case r == "focus" && sn.FocusUntil != nil:
 		stats = []Stat{{Label: "Left in this block", Value: clockDur(sn.FocusUntil.Sub(sn.Now)), Tone: "accent"}, studied}
-	case passOK && left > 0:
-		stats = []Stat{studied, {Label: fmt.Sprintf("Passes left · %d min each", sn.Settings.PassMin), Value: fmt.Sprint(left)}}
 	default:
 		stats = []Stat{studied}
 		if at := clockIn(bi.EndsText); at != "" {
@@ -399,9 +403,36 @@ func (a *Agent) blockWin(act core.Action, sn core.Snapshot, bi core.BlockInfo) W
 	if r == "focus" {
 		state = "focus" // a focus block is chosen and good: indigo, not red
 	}
+	a.backURL.Store(safeBackURL(bi.BackURL))
 	return Win{Name: "block", FullScreen: true, OverHwnd: act.FgHwnd, State: state, Title: blockTitle(r), Stats: stats,
-		Body:    fmt.Sprintf("%s is off-task. %s Study sites and programs still work.", labelOf(act), blockHint(r, bi.EndsText, passOK && left > 0)),
-		Buttons: []string{"Back to study", "Open Study Guard"}, Styles: []string{"primary", "secondary"}, Esc: "Back to study"}
+		Body:    fmt.Sprintf("%s is off-task. %s Study sites and programs still work.", labelOf(act), blockHint(r, bi.EndsText, passOK && left > 0, left)),
+		Buttons: []string{backLabel(bi), "Open Study Guard"}, Styles: []string{"primary", "secondary"}, Esc: backLabel(bi)}
+}
+
+// backLabel names the primary button of a block: "Back to <page title or host>", else "Back to study".
+func backLabel(bi core.BlockInfo) string {
+	if safeBackURL(bi.BackURL) == "" {
+		return "Back to study"
+	}
+	if t := strings.Join(strings.Fields(bi.BackTitle), " "); t != "" {
+		if r := []rune(t); len(r) > 32 {
+			t = strings.TrimSpace(string(r[:31])) + "…"
+		}
+		return "Back to " + t
+	}
+	if u, err := url.Parse(bi.BackURL); err == nil && u.Hostname() != "" {
+		return "Back to " + strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
+	}
+	return "Back to study"
+}
+
+// safeBackURL: the address only when it is a web page (http or https), else "".
+func safeBackURL(s string) string {
+	u, err := url.Parse(strings.TrimSpace(s))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return ""
+	}
+	return u.String()
 }
 
 // The offline timer's three windows. Each has its own name, so a button press always means what the
@@ -528,19 +559,20 @@ func labelOf(a core.Action) string {
 	return "This program"
 }
 
+// blockTitle: the same headlines as the extension's block page.
 func blockTitle(r string) string {
 	switch r {
 	case "focus":
-		return "You're in a focus block"
+		return "A focus block is on"
 	case "night":
 		return "Night lock is on"
 	}
-	return "Off-task time is used up"
+	return "Off-task time is used up for today"
 }
 
 // blockHint says until when off-task things stay blocked, from the engine's BlockInfo.EndsText
 // ("until 4 AM", "until the focus block ends at 3:30 PM", ...), and where a pass is when one is left.
-func blockHint(r, ends string, passLeft bool) string {
+func blockHint(r, ends string, passLeft bool, left int) string {
 	if ends == "" {
 		switch r {
 		case "focus":
@@ -558,7 +590,7 @@ func blockHint(r, ends string, passLeft bool) string {
 		return "Off-task programs are blocked " + ends + "."
 	}
 	if passLeft {
-		return "Off-task programs are blocked " + ends + ". Open Study Guard to use a pass."
+		return "Off-task programs are blocked " + ends + ". Open Study Guard to use a pass (" + passWord(left) + ")."
 	}
 	return "Off-task programs are blocked " + ends + "."
 }
@@ -678,7 +710,12 @@ func (a *Agent) OnButton(name string, i int, text string) {
 	defer a.Changed()
 	switch name {
 	case "block":
-		if i == 1 {
+		switch i {
+		case 0: // Back to <the last study page>
+			if u, _ := a.backURL.Load().(string); u != "" {
+				a.P.OpenURL(u)
+			}
+		case 1:
 			a.openApp(a.url(""))
 		}
 		a.P.Hide("block")

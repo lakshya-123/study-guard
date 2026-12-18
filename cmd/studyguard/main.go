@@ -337,6 +337,7 @@ func (p *plat) SetMute(key string, mute bool) {
 		p.audio.SetMute(key, mute)
 	}
 }
+func (p *plat) OpenURL(url string) { win.OpenURL(url) }
 func (p *plat) OpenApp(url string) {
 	var seen func(time.Time) bool
 	if p.seen != nil {

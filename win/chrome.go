@@ -165,3 +165,14 @@ func ChromePolicy(name string) int {
 	}
 	return int(v)
 }
+
+// OpenURL opens a web page (http or https only) in Chrome, or in the default browser when Chrome isn't found.
+func OpenURL(u string) {
+	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
+		return
+	}
+	if c := ChromePath(); c != "" && startChrome(c, u) == nil {
+		return
+	}
+	Open(u)
+}

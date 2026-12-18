@@ -804,6 +804,7 @@ func (p *testPlat) OnScreen() bool {
 	return !off && p.Platform.OnScreen()
 }
 
+func (p *testPlat) OpenURL(string) {}
 func (p *testPlat) OpenApp(url string) {
 	p.t.mu.Lock()
 	p.t.opened = append(p.t.opened, url)

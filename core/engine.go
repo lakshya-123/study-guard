@@ -600,7 +600,7 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 	}
 	if b == BStudy && fgIsChrome && e.browser != nil {
 		if t := e.focusedTab(); t != nil && !media {
-			e.S.LastStudyURL = t.URL
+			e.S.LastStudyURL, e.S.LastStudyTitle = t.URL, t.Title
 		}
 	}
 
