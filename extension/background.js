@@ -146,7 +146,10 @@ async function status() {
     const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     const p = t && pills.get(t.id);
     const host = t ? hostOf(t.url || "") : "";
-    if (host) site = { host: host.replace(/^www\./, ""), markHost: host, offTask: !!(p && p.msg.pill), canMarkStudy: !!(p && p.msg.pill && p.msg.pill.canStudy) };
+    if (host) {
+      const pill = p && p.msg.pill;
+      site = { host: host.replace(/^www\./, ""), name: pill && pill.name ? pill.name : host.replace(/^www\./, ""), markHost: host, offTask: !!pill, canMarkStudy: !!(pill && pill.canStudy) };
+    }
   } catch (e) { /* no tab */ }
   return { ok, answer: ok ? lastAnswer : null, port, site };
 }
@@ -166,7 +169,24 @@ function fmtShort(min) {
   const m = Math.max(0, Math.floor(num(min) || 0));
   return m < 60 ? m + "m" : Math.floor(m / 60) + "h " + (m % 60) + "m";
 }
-const fmtClock = (sec) => { const s = Math.max(0, Math.floor(num(sec) || 0)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+// fmtGoal: a goal as the app writes it: "12h", "7h 30m", "45 min".
+function fmtGoal(min) {
+  const m = Math.max(0, Math.floor(num(min) || 0));
+  if (m < 60) return m + " min";
+  return Math.floor(m / 60) + "h" + (m % 60 ? " " + String(m % 60).padStart(2, "0") + "m" : "");
+}
+// fmtClock: a countdown as every screen shows it: "4:05", "12:30", "1:02:03".
+const fmtClock = (sec) => {
+  const s = Math.max(0, Math.floor(num(sec) || 0));
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, "0");
+  return h ? h + ":" + String(m).padStart(2, "0") + ":" + x : m + ":" + x;
+};
+// friendly: the name the program gives a site or program ("YouTube", "VLC media player") when it sends
+// one, else the site without "www.".
+function friendly(display, host) {
+  const d = typeof display === "string" ? display.replace(/\s+/g, " ").trim().slice(0, 60) : "";
+  return d || String(host || "").replace(/^www\./, "");
+}
 
 // numbers: the program's answer as the numbers every screen shows. Uses the program's own minutes when it
 // sends them (offLeftMin, studyMin, ...); an older program sends milliseconds, floored the same way here.
@@ -177,6 +197,7 @@ function numbers(a) {
   const limitMin = Math.max(0, Math.floor(num(a.limitMin) || 0));
   const offLeftMin = num(a.offLeftMin) !== null ? Math.max(0, Math.floor(a.offLeftMin)) : Math.max(0, limitMin - offUsedMin);
   const passLeftSec = Math.max(0, Math.floor(num(a.passLeftSec) || 0));
+  const focusLeftSec = Math.max(0, Math.floor(num(a.focusLeftSec) || 0));
   const goalMin = Math.max(0, Math.floor(num(a.goalMin) || 0));
   const passesPerDay = num(a.passesPerDay), passesUsed = num(a.passesUsed);
   const passesLeft = num(a.passesLeft) !== null ? Math.max(0, a.passesLeft) : passesPerDay !== null && passesUsed !== null ? Math.max(0, passesPerDay - passesUsed) : null;
@@ -184,11 +205,11 @@ function numbers(a) {
   const watchOnly = !!a.watchOnly, blocking = !!a.blocking;
   const level = watchOnly ? (offLeftMin > 0 ? "neutral" : "amber") : passLeftSec > 0 ? "amber" : offLeftMin <= 0 ? "red" : offLeftMin <= 10 ? "amber" : "neutral";
   return {
-    studyMin, studyText: fmtDur(studyMin), goalMin, goalText: goalMin ? fmtDur(goalMin) : "",
+    studyMin, studyText: fmtDur(studyMin), goalMin, goalText: goalMin ? fmtGoal(goalMin) : "",
     offUsedMin, limitMin, offLeftMin, leftText: fmtDur(offLeftMin) + " left",
     usedText: offUsedMin + " of " + limitMin + " min used", level,
     overMin: Math.max(0, offUsedMin - limitMin), overText: "Over by " + fmtDur(Math.max(0, offUsedMin - limitMin)),
-    passLeftSec, passesLeft, passMin, watchOnly, blocking, blockReason: typeof a.blockReason === "string" ? a.blockReason : "",
+    passLeftSec, focusLeftSec, passesLeft, passMin, watchOnly, blocking, blockReason: typeof a.blockReason === "string" ? a.blockReason : "",
     noStudyMark: Array.isArray(a.noStudyMark) ? a.noStudyMark.filter((x) => typeof x === "string").map((x) => x.toLowerCase()) : [],
     uiPort: num(a.uiPort),
   };
@@ -211,7 +232,7 @@ function pillFor(d, n, url) {
   const text = String(d.text || "");
   const pm = /^pass\b.*?(\d+):(\d{2})/i.exec(text);
   const passSec = n.passLeftSec > 0 ? n.passLeftSec : pm ? +pm[1] * 60 + +pm[2] : 0;
-  const p = { canStudy: canMark(d, n, url), leftMin: n.offLeftMin, passLeftSec: 0 };
+  const p = { canStudy: canMark(d, n, url), leftMin: n.offLeftMin, passLeftSec: 0, name: friendly(d.display, hostOf(url)) };
   const over = Math.max(0, n.offUsedMin - n.limitMin);
   if (passSec > 0) {
     Object.assign(p, { kind: "pass", level: "amber", passLeftSec: passSec, text: "Pass · " + fmtClock(passSec) + " left", short: fmtClock(passSec),
@@ -315,6 +336,11 @@ async function blockInfo(hint, site) {
       passesLeft: b.passesLeft !== null ? b.passesLeft : lastAnswer ? n.passesLeft : null,
       passMin: b.passMin !== null ? b.passMin : lastAnswer ? n.passMin : null,
     };
+    const shown = pick(d, "display", "Display").replace(/\s+/g, " ").trim().slice(0, 60);
+    if (shown) out.display = shown;
+    // Seconds left in a focus block, for the mm:ss countdown: the program's own number when it sends one.
+    const fl = num(d.focusLeftSec) !== null ? d.focusLeftSec : lastAnswer && lastAnswer.blockReason === "focus" ? n.focusLeftSec : 0;
+    if (fl > 0) out.focusLeftSec = Math.floor(fl);
     if (flag !== undefined) out.canMarkStudy = flag; // absent from an older program: the page keeps its buttons
     return out;
   }

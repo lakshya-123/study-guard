@@ -111,7 +111,7 @@ function blockPage(search, answer) {
 
 // contentPage: runs content.js with a fake page.
 function contentPage(setup) {
-  const p = { videos: [], sent: [], listeners: [], timers: [], intervals: [], answer: () => ({ ok: true, text: "Saved." }) };
+  const p = { videos: [], sent: [], listeners: [], timers: [], intervals: [], answer: () => ({ ok: true, text: "Saved." }), stored: {}, sets: [] };
   const root = fakeEl("html");
   p.document = {
     visibilityState: "visible", pictureInPictureElement: null, documentElement: root, listeners: {},
@@ -125,8 +125,12 @@ function contentPage(setup) {
     document: p.document, String, Date, Math,
     setInterval: (f) => { p.intervals.push(f); return p.intervals.length; }, clearInterval: () => {},
     setTimeout: (f) => { p.timers.push(f); return 1; }, clearTimeout: () => {},
-    location: { hostname: "www.youtube.com", port: "" },
-    chrome: { runtime: { lastError: undefined, onMessage: { addListener: (f) => p.listeners.push(f) },
+    location: { hostname: "www.youtube.com", port: "" }, innerWidth: 1280, innerHeight: 720,
+    chrome: { storage: { local: {
+      get: (k, cb) => cb({ [k]: p.stored[k] }),
+      set: (o) => { p.sets.push(JSON.parse(JSON.stringify(o))); Object.assign(p.stored, o); },
+      remove: (k) => { delete p.stored[k]; },
+    } }, runtime: { lastError: undefined, onMessage: { addListener: (f) => p.listeners.push(f) },
       sendMessage: (m, cb) => { p.sent.push(m); if (cb) cb(p.answer(m)); } } },
   };
   ctx.window = ctx;
@@ -431,12 +435,14 @@ async function test(name, fn) {
     let b = blockPage(blockedYT, blockAnswerFor({ ok: true, reason: "limit", endsText: "until 4:00 AM", backURL: "" }));
     await sleep(20);
     assert.strictEqual(b.els.reason.textContent, "Off-task time is used up for today");
-    assert.strictEqual(b.els.ends.textContent, "Off-task sites stay blocked until 4:00 AM. Study sites still open.");
+    assert.strictEqual(b.els.ends.textContent, "Off-task sites stay blocked until 4 AM. Study sites still open.", "the app's clock: no :00");
     assert.ok(!b.els.pass || b.els.pass.style.display !== "none", "pass line stays for the limit");
+    assert.notStrictEqual(b.els.again.style.display, "none", "after a pass, 'Try this page again' can work");
     b = blockPage(blockedYT, blockAnswerFor({ ok: true, reason: "night", endsText: "until 5:00 AM", backURL: "" }));
     await sleep(20);
     assert.strictEqual(b.els.reason.textContent, "Night lock is on");
-    assert.strictEqual(b.els.ends.textContent, "It lasts until 5:00 AM.");
+    assert.strictEqual(b.els.ends.textContent, "It lasts until 5 AM.");
+    assert.strictEqual(b.els.again.style.display, "none", "no 'Try this page again' during the night lock");
     b = blockPage(blockedYT, blockAnswerFor({ ok: true, reason: "", endsText: "", backURL: "" }));
     await sleep(20);
     assert.strictEqual(b.els.reason.textContent, "This page isn't blocked now");
@@ -622,7 +628,8 @@ async function test(name, fn) {
     assert.strictEqual(h.style.props["pointer-events"], "none !important");
     assert.strictEqual(h.style.props.width, "0 !important", "takes no room: no layout shift");
     const css = h.shadow.children.find((c) => c.tagName === "STYLE").textContent;
-    assert.ok(/\.pill\{position:fixed;top:12px;right:12px/.test(css), "top right, 12px inset");
+    assert.ok(/\.pill\{position:fixed;right:16px;bottom:16px/.test(css), "bottom right, 16px inset (fewer site controls there)");
+    assert.ok(!/top:12px/.test(css), "never at the top right, over a site's sign-in button");
     assert.ok(/pointer-events:auto/.test(css), "the pill itself takes clicks");
     assert.ok(/border-radius:16px/.test(css) && /min-height:32px/.test(css) && /0 4px 12px rgba\(0,0,0,\.18\)/.test(css), "32px pill, radius 16, the report's shadow");
     assert.ok(/#171B1F/.test(css) && /#F5A524/.test(css) && /#D93025/.test(css), "dark tokens: surface, warn, off-task");
@@ -644,7 +651,7 @@ async function test(name, fn) {
     assert.ok(/\bred\b/.test(cls()), cls());
   });
 
-  await test("pill collapses to the short number, opens again when its colour changes, and dodges the pointer", async () => {
+  await test("pill collapses to the short number, opens again when its colour changes and on hover", async () => {
     const p = contentPage();
     p.strip("x", PILL);
     const x = p.parts();
@@ -656,13 +663,9 @@ async function test(name, fn) {
     assert.strictEqual(x.chip.getAttribute("aria-expanded"), "false");
     p.strip("x", Object.assign({}, PILL, { text: "17 min left", short: "17m" }));
     assert.strictEqual(x.text.textContent, "17m", "same colour: stays collapsed, number moves");
-    // pointer over the collapsed pill: it moves to the bottom corner out of the way
+    // pointer over the collapsed pill: it opens where it is (it no longer jumps away)
     p.bar().fire("pointerenter");
-    assert.ok(/\blow\b/.test(p.bar().className), p.bar().className);
-    assert.strictEqual(x.text.textContent, "17m", "still collapsed after dodging");
-    p.bar().fire("pointerleave");
-    // followed there, it opens
-    p.bar().fire("pointerenter");
+    assert.ok(!/\blow\b/.test(p.bar().className), p.bar().className);
     assert.strictEqual(x.text.textContent, "17 min left");
     p.bar().fire("pointerleave");
     p.timers.forEach((f) => f());
@@ -678,15 +681,111 @@ async function test(name, fn) {
     assert.ok(/10 min of off-task|18 min of off-task/.test(x.chip.getAttribute("aria-label")) || /Study Guard:/.test(x.chip.getAttribute("aria-label")));
   });
 
-  await test("an open pill also moves out of the way the first time the pointer reaches it", async () => {
+  // ---- R3: the pill's place ----
+  const at = (el) => [el.style.right, el.style.bottom];
+  await test("pill starts at the bottom right, 16px in from both edges", async () => {
     const p = contentPage();
     p.strip("x", PILL);
+    assert.deepStrictEqual(at(p.bar()), ["16px", "16px"]);
     p.bar().fire("pointerenter");
-    assert.ok(/\blow\b/.test(p.bar().className), "moved to the bottom corner");
-    assert.strictEqual(p.parts().text.textContent, "18 min left", "still open there");
-    p.bar().fire("pointerleave");
-    p.bar().fire("pointerenter");
-    assert.ok(/\blow\b/.test(p.bar().className), "doesn't jump back");
+    assert.deepStrictEqual(at(p.bar()), ["16px", "16px"], "hovering doesn't move it");
+  });
+
+  await test("pill is draggable; its place is remembered for the site; a drag doesn't click", async () => {
+    const p = contentPage();
+    p.strip("x", PILL);
+    const b = p.bar(), x = p.parts();
+    const ev = (cx, cy) => ({ isTrusted: true, button: 0, pointerId: 1, clientX: cx, clientY: cy, preventDefault() {} });
+    b.fire("pointerdown", ev(1200, 700));
+    b.fire("pointermove", ev(1202, 701));
+    assert.deepStrictEqual(at(b), ["16px", "16px"], "a 3px wobble isn't a drag");
+    b.fire("pointermove", ev(700, 400));
+    assert.deepStrictEqual(at(b), ["516px", "316px"], "follows the pointer");
+    assert.ok(/\bdragging\b/.test(b.className), b.className);
+    b.fire("pointerup", ev(700, 400));
+    assert.deepStrictEqual(plain(p.sets.pop()), { "pill:www.youtube.com": { r: 516, b: 316 } }, "saved for this site");
+    assert.ok(!/\bdragging\b/.test(b.className));
+    const before = x.text.textContent;
+    x.chip.click(); // the click that ends a drag on the chip
+    assert.strictEqual(x.text.textContent, before, "the drag didn't also open or close it");
+    x.study.click();
+    assert.ok(!p.sent.some((m) => m.type === "mark"), "nor mark the site");
+    p.timers.forEach((f) => f()); // the drag's click guard ends
+    p.timers.length = 0;
+    // never off screen
+    b.fire("pointerdown", ev(700, 400));
+    b.fire("pointermove", ev(-500, -900));
+    assert.deepStrictEqual(at(b), ["1156px", "684px"], "kept 4px inside the window");
+    b.fire("pointerup", ev(-500, -900));
+    // a dragged pill that isn't really a person's press is ignored
+    b.fire("pointerdown", Object.assign(ev(10, 10), { isTrusted: false }));
+    b.fire("pointermove", ev(300, 300));
+    assert.deepStrictEqual(at(b), ["1156px", "684px"]);
+  });
+
+  await test("pill comes back where the person left it on that site; Alt+arrows move it; double-click resets", async () => {
+    const p = contentPage((p) => { p.stored["pill:www.youtube.com"] = { r: 300, b: 200 }; });
+    p.strip("x", PILL);
+    const b = p.bar();
+    assert.deepStrictEqual(at(b), ["300px", "200px"]);
+    b.fire("keydown", { isTrusted: true, altKey: true, key: "ArrowLeft", preventDefault() {} });
+    b.fire("keydown", { isTrusted: true, altKey: true, key: "ArrowUp", preventDefault() {} });
+    assert.deepStrictEqual(at(b), ["316px", "216px"]);
+    assert.deepStrictEqual(plain(p.stored["pill:www.youtube.com"]), { r: 316, b: 216 });
+    b.fire("keydown", { isTrusted: true, altKey: false, key: "ArrowLeft" });
+    assert.deepStrictEqual(at(b), ["316px", "216px"], "plain arrows belong to the page");
+    b.fire("dblclick", { isTrusted: true });
+    assert.deepStrictEqual(at(b), ["16px", "16px"]);
+    assert.ok(!("pill:www.youtube.com" in p.stored), "forgotten");
+    const q = contentPage((q, ctx) => { q.stored["pill:www.youtube.com"] = { r: 300, b: 200 }; ctx.location = { hostname: "en.wikipedia.org", port: "" }; });
+    q.strip("x", PILL);
+    assert.deepStrictEqual(at(q.bar()), ["16px", "16px"], "another site: its own place");
+  });
+
+  await test("pill never sits over a page control: it rises until the control is clear", async () => {
+    // A page with a row of buttons along the bottom 60px; the pill is 120 x 32 in a 1280 x 720 window.
+    const p = contentPage((p, ctx) => {
+      const mk = p.document.createElement;
+      p.document.createElement = (t) => {
+        const e = mk(t);
+        e.getBoundingClientRect = function () {
+          const r = parseFloat(this.style.right) || 16, bo = parseFloat(this.style.bottom) || 16;
+          return { left: 1280 - r - 120, right: 1280 - r, top: 720 - bo - 32, bottom: 720 - bo, width: 120, height: 32 };
+        };
+        return e;
+      };
+      const button = Object.assign(fakeEl("button"), { nodeType: 1, parentElement: null });
+      const plainDiv = Object.assign(fakeEl("div"), { nodeType: 1, parentElement: null });
+      p.document.elementsFromPoint = (x, y) => [y > 660 ? button : plainDiv];
+    });
+    p.strip("x", PILL);
+    assert.deepStrictEqual(at(p.bar()), ["16px", "72px"], "lifted just clear of the buttons (8px apart)");
+    // a place the person chose is kept even over a control
+    const b = p.bar();
+    const ev = (cx, cy) => ({ isTrusted: true, button: 0, pointerId: 1, clientX: cx, clientY: cy, preventDefault() {} });
+    b.fire("pointerdown", ev(1000, 600));
+    b.fire("pointermove", ev(1000, 656));
+    b.fire("pointerup", ev(1000, 656));
+    p.intervals[0]();
+    assert.deepStrictEqual(at(b), ["16px", "16px"], "dragged there by the person: it stays");
+  });
+
+  await test("pill with controls everywhere above it stays in its corner rather than wander", async () => {
+    const p = contentPage((p) => {
+      const mk = p.document.createElement;
+      p.document.createElement = (t) => {
+        const e = mk(t);
+        e.getBoundingClientRect = function () {
+          const r = parseFloat(this.style.right) || 16, bo = parseFloat(this.style.bottom) || 16;
+          return { left: 1280 - r - 120, right: 1280 - r, top: 720 - bo - 32, bottom: 720 - bo, width: 120, height: 32 };
+        };
+        return e;
+      };
+      const link = Object.assign(fakeEl("a"), { nodeType: 1, parentElement: null });
+      p.document.elementsFromPoint = () => [link];
+    });
+    p.strip("x", PILL);
+    assert.deepStrictEqual(at(p.bar()), ["16px", "16px"]);
   });
 
   await test("pill hides Study / Not study where marking isn't offered (#11)", async () => {
@@ -708,6 +807,8 @@ async function test(name, fn) {
     p.ctx.Date.now = realNow;
     assert.strictEqual(x.text.textContent, "Pass · 4:10 left");
     assert.ok(/\bamber\b/.test(p.bar().className));
+    p.strip("Pass", { kind: "pass", level: "amber", text: "", short: "", label: "Pass", passLeftSec: 3725, canStudy: true });
+    assert.strictEqual(x.text.textContent, "Pass · 1:02:05 left", "over an hour: h:mm:ss");
   });
 
   await test("pill goes away when the background stops answering (Study Guard stopped)", async () => {
@@ -837,7 +938,7 @@ async function test(name, fn) {
     const st = await ask(w, { type: "status" });
     assert.strictEqual(st.ok, true, "no stale 'Not connected' right after a restart");
     assert.strictEqual(st.answer.leftText.endsWith(" left"), true);
-    assert.deepStrictEqual(plain(st.site), { host: "youtube.com", markHost: "www.youtube.com", offTask: true, canMarkStudy: true });
+    assert.deepStrictEqual(plain(st.site), { host: "youtube.com", name: "youtube.com", markHost: "www.youtube.com", offTask: true, canMarkStudy: true });
   });
 
   await test("block info: canMarkStudy passes through only when the program sends it; Back gets the study page's title", async () => {
@@ -872,7 +973,8 @@ async function test(name, fn) {
     await sleep(20);
     assert.strictEqual(b.els.back.textContent, "Back to Profit and loss");
     assert.strictEqual(b.els.pass.textContent, "2 passes left (5 min each). Get one in Study Guard, then press \"Try this page again\".");
-    assert.deepStrictEqual([b.els.studied.textContent, b.els.untilk.textContent, b.els.until.textContent, b.els.nums.hidden], ["4h 59m", "Back at", "4:00 AM", false]);
+    assert.deepStrictEqual([b.els.studied.textContent, b.els.untilk.textContent, b.els.until.textContent, b.els.nums.hidden], ["4h 59m", "Back at", "4 AM", false]);
+    assert.strictEqual(b.els.nums.className, "nums", "limit: studied first, then Back at");
     b = blockPage(blockedYT, blockAnswerFor(limitInfo({ backTitle: "", passesLeft: 1 })));
     await sleep(20);
     assert.strictEqual(b.els.back.textContent, "Back to claude.ai", "no title: the site");
@@ -891,16 +993,45 @@ async function test(name, fn) {
     assert.ok(b.els.back.textContent.length <= 49 && b.els.back.textContent.endsWith("…"), b.els.back.textContent);
   });
 
-  await test("block page: focus shows when it ends; night shows when the lock ends", async () => {
+  await test("block page: focus counts down in mm:ss (accent, first box); night shows when the lock ends", async () => {
     const at = new Date(Date.now() + 28.5 * 60000);
     const h = at.getHours() % 12 || 12, mm = String(at.getMinutes()).padStart(2, "0"), ap = at.getHours() < 12 ? "AM" : "PM";
-    let b = blockPage(blockedYT, blockAnswerFor({ ok: true, reason: "focus", endsText: `until the focus block ends at ${h}:${mm} ${ap}`, backURL: "" }));
+    let b = blockPage(blockedYT, blockAnswerFor({ ok: true, reason: "focus", endsText: `until the focus block ends at ${h}:${mm} ${ap}`, backURL: "", studyText: "5h 02m" }));
     await sleep(20);
-    assert.strictEqual(b.els.untilk.textContent, `Focus ends at ${h}:${mm} ${ap}`);
-    assert.ok(/^2[78] min left$/.test(b.els.until.textContent), b.els.until.textContent);
+    assert.strictEqual(b.els.untilk.textContent, "Left in this block");
+    assert.ok(/^2[78]:\d\d$/.test(b.els.until.textContent), b.els.until.textContent);
+    assert.strictEqual(b.els.until.className, "v accent");
+    assert.strictEqual(b.els.nums.className, "nums lead", "the countdown leads, as in the native window");
+    assert.strictEqual(b.els.again.style.display, "none", "'Try this page again' can't work before the block ends");
+    assert.strictEqual(b.els.ends.textContent, `Off-task sites stay blocked until the focus block ends at ${h}:${mm} ${ap}. Study sites still open.`);
+    // the program's own seconds win when it sends them
+    b = blockPage(blockedYT, blockAnswerFor({ ok: true, reason: "focus", endsText: `until the focus block ends at ${h}:${mm} ${ap}`, focusLeftSec: 37 * 60 + 15 }));
+    await sleep(20);
+    assert.strictEqual(b.els.until.textContent, "37:15");
+    b = blockPage(blockedYT, blockAnswerFor({ ok: true, reason: "focus", endsText: "until the focus block ends at 9:27 PM", focusLeftSec: 3725 }));
+    await sleep(20);
+    assert.strictEqual(b.els.until.textContent, "1:02:05", "over an hour: h:mm:ss");
     b = blockPage(blockedYT, blockAnswerFor({ ok: true, reason: "night", endsText: "until the night lock ends at 5:00 AM" }));
     await sleep(20);
-    assert.deepStrictEqual([b.els.untilk.textContent, b.els.until.textContent], ["Lock ends at", "5:00 AM"]);
+    assert.deepStrictEqual([b.els.untilk.textContent, b.els.until.textContent], ["Lock ends at", "5 AM"]);
+    b = blockPage(blockedYT, blockAnswerFor({ ok: true, reason: "night", endsText: "until the night lock ends at 5:30 AM" }));
+    await sleep(20);
+    assert.strictEqual(b.els.until.textContent, "5:30 AM");
+  });
+
+  await test("block page: the program's friendly name for the site, when it sends one", async () => {
+    let b = blockPage(blockedYT, blockAnswerFor(limitInfo({ display: "YouTube" })));
+    await sleep(20);
+    assert.strictEqual(b.els.url.textContent, "YouTube");
+    assert.strictEqual(b.els.markq.textContent, "Is YouTube part of your study?");
+    b = blockPage(blockedYT, blockAnswerFor(limitInfo({ display: "  " })));
+    await sleep(20);
+    assert.strictEqual(b.els.url.textContent, "youtube.com", "blank name: the site");
+    const w = makeWorld((w) => { w.answer = (t) => ({ id: t.id, do: "ok", cat: "study" }); });
+    await sleep(50);
+    w.blockAnswer = { status: 200, body: { reason: "limit", endsText: "until 4:00 AM", backURL: "", display: "YouTube" } };
+    const r = await ask(w, { type: "block" }, { url: EXT_URL + "block.html" });
+    assert.strictEqual(r.display, "YouTube");
   });
 
   // popup: the same numbers as the app
@@ -922,8 +1053,9 @@ async function test(name, fn) {
     const a = plain(w.ctx.numbers({ studyMs: 299.9 * 60000, offUsedMs: 24.5 * 60000, limitMin: 30, goalMin: 720, uiPort: 47616 }));
     const p = popupPage({ ok: true, answer: a, port: 47616, site: { host: "youtube.com", markHost: "www.youtube.com", offTask: true, canMarkStudy: false } });
     assert.strictEqual(p.els.study.textContent, "4h 59m");
-    assert.strictEqual(p.els.goal.textContent, "of 12h 00m goal");
-    assert.strictEqual(p.els.left.textContent, "6 min left");
+    assert.strictEqual(p.els.goal.textContent, "of 12h", "the goal as the app writes it");
+    assert.strictEqual(p.els.leftk.textContent, "Off-task left");
+    assert.strictEqual(p.els.left.textContent, "6 min");
     assert.strictEqual(p.els.left.className, "v amber");
     assert.strictEqual(p.els.used.textContent, "24 of 30 min used");
     assert.strictEqual(p.els.offbar.style.width, "80%");
@@ -931,6 +1063,8 @@ async function test(name, fn) {
     assert.ok(/runs out/.test(p.els.detail.textContent));
     assert.strictEqual(p.els.site.hidden, true, "#11: no marking for a site an off-task rule covers");
     assert.strictEqual(p.els.open.href, "http://127.0.0.1:47616/");
+    assert.strictEqual(p.els.focus.hidden, false, "Start 50-min focus is offered");
+    assert.strictEqual(p.els.focus.href, "http://127.0.0.1:47616/#focus");
   });
 
   await test("popup: not running, blocked, and marking the current site", async () => {
@@ -941,8 +1075,10 @@ async function test(name, fn) {
     const w = makeWorld();
     const a = plain(w.ctx.numbers({ offUsedMs: 31 * 60000, limitMin: 30, blocking: true, blockReason: "limit" }));
     p = popupPage((m) => (m.type === "status" ? { ok: true, answer: a, site: { host: "games.example", markHost: "games.example", offTask: true, canMarkStudy: true } } : { ok: true, text: "Marked by you." }));
-    assert.strictEqual(p.els.left.textContent, "Over by 1 min");
+    assert.strictEqual(p.els.left.textContent, "+1 min");
+    assert.strictEqual(p.els.leftk.textContent, "Over the limit");
     assert.strictEqual(p.els.left.className, "v red");
+    assert.strictEqual(p.els.focus.hidden, true, "no focus offer while blocked");
     assert.ok(/blocked for the rest of today/.test(p.els.detail.textContent));
     assert.strictEqual(p.els.site.hidden, false);
     p.els.markstudy.onclick({ isTrusted: false });
@@ -950,6 +1086,37 @@ async function test(name, fn) {
     p.els.markstudy.onclick({ isTrusted: true });
     assert.deepStrictEqual(plain(p.sent.find((m) => m.type === "mark")), { type: "mark", host: "games.example", study: true });
     assert.strictEqual(p.els.sitenote.textContent, "Marked by you.");
+  });
+
+  await test("formats: countdowns m:ss / h:mm:ss, goals '12h', clock times without ':00'", async () => {
+    const w = makeWorld();
+    const f = (e) => vm.runInContext(e, w.ctx);
+    assert.deepStrictEqual([f("fmtClock(0)"), f("fmtClock(204)"), f("fmtClock(2235)"), f("fmtClock(3600)"), f("fmtClock(3725)")], ["0:00", "3:24", "37:15", "1:00:00", "1:02:05"]);
+    assert.deepStrictEqual([f("fmtGoal(720)"), f("fmtGoal(450)"), f("fmtGoal(45)"), f("fmtGoal(605)")], ["12h", "7h 30m", "45 min", "10h 05m"]);
+    const b = blockPage(blockedYT, () => undefined);
+    const c = (t) => vm.runInContext("clocks(" + JSON.stringify(t) + ")", b.ctx);
+    assert.deepStrictEqual([c("until 4:00 AM"), c("until 9:27 PM"), c("at 12:00 pm"), c("until 10:05 a.m.")], ["until 4 AM", "until 9:27 PM", "at 12 PM", "until 10:05 AM"]);
+  });
+
+  await test("friendly names: the program's `display` names the site in the popup and pill status", async () => {
+    const w = makeWorld((w) => { w.answer = (t) => ({ id: t.id, do: "strip", text: "x", display: "YouTube", canMarkStudy: true }); });
+    const st = await ask(w, { type: "status" });
+    assert.strictEqual(st.site.name, "YouTube");
+    const v = makeWorld((w) => { w.answer = (t) => ({ id: t.id, do: "strip", text: "x", display: 42 }); });
+    const sv = await ask(v, { type: "status" });
+    assert.strictEqual(sv.site.name, "youtube.com", "no usable name: the site");
+    const a = plain(w.ctx.numbers({ offUsedMs: 12 * 60000, limitMin: 30 }));
+    const p = popupPage({ ok: true, answer: a, site: { host: "youtube.com", name: "YouTube", markHost: "www.youtube.com", offTask: true, canMarkStudy: true } });
+    assert.strictEqual(p.els.siteq.textContent, "YouTube counts as off-task. Is it part of your study?");
+  });
+
+  await test("popup in a pass: amber countdown, passes left", async () => {
+    const w = makeWorld();
+    const a = plain(w.ctx.numbers({ offUsedMin: 30, offLeftMin: 0, limitMin: 30, passLeftSec: 204, passesPerDay: 2, passesUsed: 1 }));
+    const p = popupPage({ ok: true, answer: a });
+    assert.deepStrictEqual([p.els.leftk.textContent, p.els.left.textContent, p.els.left.className, p.els.used.textContent, p.els.offbar.className],
+      ["Pass left", "3:24", "v amber", "1 pass left today", "fill amber"]);
+    assert.ok(/still adds up/.test(p.els.detail.textContent), p.els.detail.textContent);
   });
 
   // block page: shows only web addresses as "try again"

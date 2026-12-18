@@ -100,6 +100,44 @@ public static class Shot {
     return outp;
   }
   public static void Front(long h) { SetForegroundWindow(new IntPtr(h)); }
+
+  // ---- the tray icon, through Study Guard's own tray window (class StudyGuardMain, icon id 1) ----
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [StructLayout(LayoutKind.Sequential)] struct NOTIFYICONIDENTIFIER { public int cbSize; public IntPtr hWnd; public uint uID; public Guid guidItem; }
+  [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER id, out RECT r);
+  public static IntPtr TrayOwner() { return FindWindow("StudyGuardMain", null); }
+  // TrayMessage sends what Windows sends when the icon is clicked: WM_APP+1 with the mouse message
+  // (NOTIFYICON_VERSION_4: the message in the low word, the icon id in the high word).
+  public static bool TrayMessage(int mouseMsg) {
+    IntPtr h = TrayOwner();
+    if (h == IntPtr.Zero) return false;
+    return PostMessage(h, 0x8001, IntPtr.Zero, new IntPtr(mouseMsg | (1 << 16)));
+  }
+  public static void CancelMenu() { IntPtr h = TrayOwner(); if (h != IntPtr.Zero) PostMessage(h, 0x001F /*WM_CANCELMODE*/, IntPtr.Zero, IntPtr.Zero); }
+  public static Rectangle TrayIcon() {
+    var id = new NOTIFYICONIDENTIFIER(); id.cbSize = Marshal.SizeOf(typeof(NOTIFYICONIDENTIFIER)); id.hWnd = TrayOwner(); id.uID = 1;
+    RECT r;
+    if (id.hWnd == IntPtr.Zero || Shell_NotifyIconGetRect(ref id, out r) != 0) return Rectangle.Empty;
+    return Rectangle.FromLTRB(r.L, r.T, r.R, r.B);
+  }
+  public static void Cursor(int x, int y) { SetCursorPos(x, y); }
+
+  // Blank: true when (below skipTop pixels) nearly every sampled pixel has one colour: a page that never drew.
+  public static bool Blank(string path, int skipTop) {
+    using (var b = new Bitmap(path)) {
+      int top = Math.Min(Math.Max(0, skipTop), b.Height - 1);
+      int sx = Math.Max(1, b.Width / 64), sy = Math.Max(1, (b.Height - top) / 64);
+      Color c0 = b.GetPixel(b.Width / 2, top + (b.Height - top) / 2);
+      int n = 0, same = 0;
+      for (int y = top; y < b.Height; y += sy)
+        for (int x = 0; x < b.Width; x += sx) {
+          Color c = b.GetPixel(x, y); n++;
+          if (Math.Abs(c.R - c0.R) + Math.Abs(c.G - c0.G) + Math.Abs(c.B - c0.B) < 12) same++;
+        }
+      return n > 0 && same >= n * 0.99;
+    }
+  }
 }
 "@
 [Shot]::SetProcessDPIAware() | Out-Null
@@ -161,6 +199,7 @@ function CheckJob($j) {
   $why = ''
   if (-not (Test-Path $f)) { $why = "no picture (Chrome exit code $($j.P.ExitCode))" }
   elseif ((Get-Item $f).Length -lt 3000) { $why = "picture only $((Get-Item $f).Length) bytes" }
+  elseif ([Shot]::Blank($f, 0)) { $why = 'blank picture (the page never drew)'; Remove-Item $f -Force }
   if ($why) {
     $logf = Join-Path $j.Profile 'chrome_debug.log'
     if (Test-Path $logf) {
@@ -200,39 +239,260 @@ $sizes = @(
   @{ n = '1366-full'; w = 1366; h = 2600; x = @() }
 )
 
-# ---------- headful Chrome (extension, app window) ----------
+# ---------- headful Chrome with the extension, on local pages ----------
+# The extension pictures never depend on the internet: tools/screens/sites.js serves stand-ins for the pages
+# (YouTube, Wikipedia, a claude.ai study page) on 127.0.0.1, and Chrome for Testing is told to send those
+# host names there. Each picture waits for its page to have loaded (through the DevTools protocol) and for
+# the pill or block page to show what the scenario should show; otherwise it is listed as a failure, never
+# saved white.
 $extDir = Join-Path $SG 'extension'
 $extId = 'mpjmllbhmpechdoodebpebolclkgpbel'
+$SitesPort = 8099
+$CdpPort = 9333
+$env:CDP_PORT = "$CdpPort"
+$env:EXT_ID = $extId
+$ShotJs = Join-Path $PSScriptRoot 'shot.js'
+$Sites = $null
+$StudyUrl = 'https://claude.ai/artifact/7f3c2a91-quant'
+$VideoUrl = 'https://www.youtube.com/watch?v=Xq3j9'
+$WikiUrl = 'https://en.wikipedia.org/wiki/Reserve_Bank_of_India'
+function StartSites {
+  try {
+    $pfx = Join-Path $env:RUNNER_TEMP 'screens-sites.pfx'
+    if (-not (Test-Path $pfx)) {
+      $c = New-SelfSignedCertificate -DnsName 'localhost' -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(2)
+      Export-PfxCertificate -Cert $c -FilePath $pfx -Password (ConvertTo-SecureString 'screens' -AsPlainText -Force) | Out-Null
+    }
+    # No console window (it would show in the desktop pictures).
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = (Get-Command node).Source
+    $psi.Arguments = "`"$PSScriptRoot\sites.js`" $SitesPort `"$pfx`" screens"
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $script:Sites = [System.Diagnostics.Process]::Start($psi)
+    for ($i = 0; $i -lt 40; $i++) {
+      try { if ((Invoke-WebRequest "http://127.0.0.1:$SitesPort/" -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200) { Say "local test pages on 127.0.0.1:$SitesPort"; return } } catch {}
+      Start-Sleep -Milliseconds 500
+    }
+    Fail 'local test pages' "tools/screens/sites.js is not answering on $SitesPort"
+  } catch { Fail 'local test pages' $_.Exception.Message }
+}
+function B64([string]$s) { 'b64:' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($s)) }
+# Cdp runs tools/screens/shot.js; it throws with shot.js's own reason when that fails.
+function Cdp {
+  $ErrorActionPreference = 'Continue'
+  $o = & node $ShotJs @args | Select-Object -Last 1
+  $r = $null
+  try { $r = "$o" | ConvertFrom-Json } catch { throw "shot.js $($args[0]): $o" }
+  if ($r -and ($r.PSObject.Properties.Name -contains 'error')) { throw "shot.js $($args[0]): $($r.error)" }
+  return $r
+}
 function StopChrome {
   Get-Process chrome -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Chrome } | Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Sleep -Milliseconds 800
 }
-function Headful($prof, $urls, $extra) {
+# ExtChrome starts Chrome for Testing with the extension on $url and waits for it to answer.
+function ExtChrome($url) {
+  StopChrome
+  $prof = Join-Path $env:RUNNER_TEMP ('ext-' + [guid]::NewGuid().ToString('n'))
   $a = @("--user-data-dir=`"$prof`"", "--load-extension=`"$extDir`"", '--no-first-run', '--no-default-browser-check',
-    '--disable-search-engine-choice-screen', '--test-type', '--start-maximized', '--disable-session-crashed-bubble') + $extra + ($urls | ForEach-Object { "`"$_`"" })
+    '--disable-search-engine-choice-screen', '--test-type', '--start-maximized', '--disable-session-crashed-bubble', "--remote-debugging-port=$CdpPort",
+    "--host-resolver-rules=`"MAP * 127.0.0.1:$SitesPort,EXCLUDE 127.0.0.1,EXCLUDE localhost`"", '--ignore-certificate-errors', '--disable-quic',
+    '--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,HttpsFirstModeV2ForTypicallySecureUsers,PrivacySandboxSettings4,Translate',
+    "`"$url`"")
   Start-Process -FilePath $Chrome -ArgumentList $a | Out-Null
+  for ($i = 0; $i -lt 60; $i++) { try { Cdp targets | Out-Null; return } catch { Start-Sleep -Milliseconds 500 } }
+  throw 'Chrome for Testing did not answer on its debugging port'
 }
-function ChromeWindow {
-  foreach ($p in Get-Process chrome -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Chrome }) {
-    foreach ($w in [Shot]::Windows($p.Id)) {
-      $f = $w.Split('|')
-      if ($f[1] -eq 'Chrome_WidgetWin_1' -and $f[2] -ne '') { return , $f }
-    }
+# Page waits for a loaded tab whose address has $part (and puts it in front): its id.
+function Page($part, [int]$sec = 30) {
+  $t = Cdp wait $part $sec
+  Cdp front $t.id | Out-Null
+  Say "  page loaded: '$($t.title)' $($t.url)"
+  return $t.id
+}
+# Checked keeps a picture only if it isn't blank (it moves a blank one aside, into _blank\).
+function Checked($file, [int]$skipTop = 0) {
+  $f = Join-Path $Out $file
+  if (-not (Test-Path $f)) { Fail $file 'no picture'; return }
+  if ([Shot]::Blank($f, $skipTop)) {
+    $d = New-Item -ItemType Directory -Force (Join-Path $Out '_blank')
+    Move-Item $f (Join-Path $d.FullName $file) -Force
+    Fail $file 'blank picture (moved to _blank\)'
   }
-  return $null
+}
+function PillShots($scen, $id, $site, $level) {
+  $p = Cdp waitpill $id 20 $level
+  Say "  pill on $site`: $($p.level) '$($p.full)'"
+  Cdp hover $id | Out-Null
+  Desktop "$scen`__ext-pill-$site-open__desktop.png"
+  Cdp pillshot $id (Join-Path $Out "$scen`__ext-pill-$site-open__crop.png") 40 2 | Out-Null
+  Checked "$scen`__ext-pill-$site-open__crop.png"
+  Cdp away $id | Out-Null
+  Cdp waitopen $id 12 false | Out-Null
+  Desktop "$scen`__ext-pill-${site}__desktop.png"
+  Cdp pillshot $id (Join-Path $Out "$scen`__ext-pill-${site}__crop.png") 40 2 | Out-Null
+  Checked "$scen`__ext-pill-${site}__crop.png"
+}
+function BlockShots($scen, $id, $site, $cls) {
+  Cdp navigate $id $(if ($site -eq 'youtube') { $VideoUrl } else { $WikiUrl }) | Out-Null
+  $b = Page 'block.html' 20
+  $deadline = (Get-Date).AddSeconds(15)
+  $got = ''
+  while ((Get-Date) -lt $deadline) {
+    $got = (Cdp eval $b (B64 'document.body.className')).value
+    if ($got -eq $cls) { break }
+    Start-Sleep -Milliseconds 400
+  }
+  if ($got -ne $cls) { throw "block page is '$got', not '$cls'" }
+  Start-Sleep -Seconds 1
+  Desktop "$scen`__ext-block-page-${site}__desktop.png"
+  Cdp elshot $b 'main.card' (Join-Path $Out "$scen`__ext-block-page-${site}__card.png") 24 1.5 | Out-Null
+  Checked "$scen`__ext-block-page-${site}__card.png"
+  return $b
+}
+function PopupShots($scen, $id) {
+  Cdp front $id | Out-Null
+  $how = 'toolbar'
+  try { Cdp sweval (B64 'chrome.action.openPopup().then(() => "open")') | Out-Null; $pp = Cdp wait 'popup.html' 10 }
+  catch {
+    Say "  popup from the toolbar didn't open ($($_.Exception.Message)); opening popup.html in a tab"
+    $how = 'tab'
+    $pp = Cdp open "chrome-extension://$extId/popup.html"
+    $pp = Cdp wait 'popup.html' 10
+  }
+  Start-Sleep -Seconds 2 # its numbers come from the next report
+  $st = (Cdp eval $pp.id (B64 'document.getElementById("state").textContent')).value
+  if ($st -ne 'Connected') { throw "popup says '$st'" }
+  if ($how -eq 'toolbar') { Desktop "$scen`__ext-popup__desktop.png" }
+  Cdp elshot $pp.id 'body' (Join-Path $Out "$scen`__ext-popup__crop.png") 0 2 | Out-Null
+  Checked "$scen`__ext-popup__crop.png"
+}
+# ExtShots: the pill, the block page and the popup for one scenario. A study page is opened first, so the
+# extension has seen it ("Back to Profit and loss…" on the block page).
+$extPlan = @{
+  'normal-day' = @{ pill = 'neutral'; wiki = 'neutral'; popup = $true; drag = $true }
+  'watch-only-review' = @{ pill = 'amber' }
+  'near-limit' = @{ pill = 'amber'; popup = $true }
+  'pass-open' = @{ pill = 'amber'; popup = $true }
+  'over-limit-remind' = @{ pill = 'red'; popup = $true }
+  'blocked' = @{ block = 'limit' }
+  'focus-block' = @{ block = 'focus' }
+}
+function ExtShots($scen) {
+  if (-not $extPlan.ContainsKey($scen)) { return }
+  $plan = $extPlan[$scen]
+  try {
+    Fg 'essential' # Chrome in front would be checked against the made-up tab
+    ExtChrome $StudyUrl
+    $id = Page 'claude.ai/artifact' 40
+    Start-Sleep -Seconds 3 # a report or two: the extension sees the study page
+    if ($plan.block) {
+      $b = BlockShots $scen $id 'youtube' $plan.block
+      Cdp navigate $b $StudyUrl | Out-Null
+      $id = Page 'claude.ai/artifact' 20
+      Start-Sleep -Seconds 2
+      BlockShots $scen $id 'wikipedia' $plan.block | Out-Null
+    } else {
+      Cdp navigate $id $VideoUrl | Out-Null
+      $id = Page 'youtube.com/watch' 30
+      PillShots $scen $id 'youtube' $plan.pill
+      if ($plan.popup) { try { PopupShots $scen $id } catch { Fail "$scen popup" $_.Exception.Message } }
+      if ($plan.wiki) {
+        Cdp front $id | Out-Null
+        Cdp navigate $id $WikiUrl | Out-Null
+        $id = Page 'wikipedia.org/wiki' 30
+        PillShots $scen $id 'wikipedia' $plan.wiki
+        if ($plan.drag) {
+          # Dragged to the left, then the page loaded again: the pill comes back where it was left.
+          Cdp drag $id -700 -320 | Out-Null
+          Cdp reload $id | Out-Null
+          Start-Sleep -Seconds 1
+          $id = Page 'wikipedia.org/wiki' 30
+          $p = Cdp waitpill $id 20 any
+          Say "  dragged pill after reload at x $([int]$p.rect.x), y $([int]$p.rect.y)"
+          Desktop "$scen`__ext-pill-wikipedia-dragged__desktop.png"
+        }
+      }
+    }
+  } catch { Fail "$scen extension" "$($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)" }
+  StopChrome
+  Fg 'study'
 }
 
-# Waits (up to $sec seconds) until the CfT window's title is a loaded page's, not a bare address or "Untitled".
-function WaitLoaded($sec) {
-  $deadline = (Get-Date).AddSeconds($sec)
-  while ((Get-Date) -lt $deadline) {
-    $w = ChromeWindow
-    if ($w -and $w[2] -notmatch '^(Untitled|127\.0\.0\.1|New Tab|about:blank)' ) { Start-Sleep -Seconds 2; return $w[2] }
-    Start-Sleep -Milliseconds 500
+# ---------- the app window, opened the way a person opens it: a click on the tray icon ----------
+# The test build doesn't open Chrome windows by itself; POST /api/test/realopen lets this one through. Study
+# Guard then starts the installed Google Chrome (not Chrome for Testing), as it would for the person.
+function AppWindows {
+  $ids = @(Get-Process chrome, msedge -ErrorAction SilentlyContinue | Where-Object { $_.Path -ne $Chrome } | ForEach-Object { $_.Id })
+  $out = @()
+  foreach ($pid_ in $ids) {
+    foreach ($w in [Shot]::Windows($pid_)) { $f = $w.Split('|'); if ($f[1] -eq 'Chrome_WidgetWin_1' -and $f[2]) { $out += , $f } }
   }
-  $w = ChromeWindow
-  if ($w) { return "still '$($w[2])' after $sec s" } else { return "no window after $sec s" }
+  return , $out
 }
+function CloseAppWindows {
+  Get-Process chrome, msedge -ErrorAction SilentlyContinue | Where-Object { $_.Path -ne $Chrome } | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 800
+}
+function AppWindowFromTray($scen) {
+  try {
+    CloseAppWindows
+    TestPost 'realopen' @{ on = $true } | Out-Null
+    $icon = [Shot]::TrayIcon()
+    if (-not $icon.IsEmpty) {
+      # The tray menu first (a right click), then Escape.
+      [Shot]::Cursor($icon.X + [int]($icon.Width / 2), $icon.Y + [int]($icon.Height / 2))
+      [Shot]::TrayMessage(0x007B) | Out-Null # WM_CONTEXTMENU
+      Start-Sleep -Milliseconds 900
+      $r = [System.Drawing.Rectangle]::FromLTRB($icon.X - 320, $icon.Y - 360, $icon.Right + 120, [Shot]::Screen().Bottom)
+      Region $r "$scen`__tray-menu__crop.png"
+      [Shot]::CancelMenu()
+      Start-Sleep -Milliseconds 500
+    } else { Say "  the tray icon's place is unknown: no menu picture" }
+    if (-not [Shot]::TrayMessage(0x0202)) { throw "Study Guard's tray window wasn't found" } # WM_LBUTTONUP: a click on the icon
+    $deadline = (Get-Date).AddSeconds(30)
+    $w = $null; $title = ''
+    while ((Get-Date) -lt $deadline) {
+      foreach ($x in (AppWindows)) { if ($x[2] -match 'Study Guard') { $w = $x } ; $title = $x[2] }
+      if ($w -and $w[2] -notmatch '127\.0\.0\.1') { break }
+      $w = $null
+      Start-Sleep -Milliseconds 500
+    }
+    $opened = ((TestGet 'state').opened) -join ', '
+    if (-not $w) { throw "no loaded Study Guard window after 30 s (last Chrome title '$title'; opened: $opened)" }
+    Say "  app window from the tray: '$($w[2])' (opened: $opened)"
+    Start-Sleep -Seconds 2
+    [Shot]::Front([long]$w[0])
+    Start-Sleep -Milliseconds 600
+    $r = $w[3].Split(',') | ForEach-Object { [int]$_ }
+    Region ([System.Drawing.Rectangle]::FromLTRB($r[0], $r[1], $r[2], $r[3])) "$scen`__app-window-from-tray__window.png"
+    Checked "$scen`__app-window-from-tray__window.png" 80
+  } catch { Fail "$scen app window from the tray" $_.Exception.Message }
+  try { TestPost 'realopen' @{ on = $false } | Out-Null } catch {}
+  CloseAppWindows
+}
+
+# TrayShots: the tray as it is now, and with the pointer over the icon (its tooltip).
+function TrayShots($scen, $tag) {
+  $st = $null
+  try { $st = TestGet 'state' } catch {}
+  $icon = if ($st) { $st.tray } else { 'unknown' }
+  PromoteTray; Start-Sleep -Milliseconds 800
+  Region ([Shot]::Tray()) "$scen`__tray-$icon$tag`__crop.png"
+  $ic = [Shot]::TrayIcon()
+  if (-not $ic.IsEmpty) {
+    [Shot]::Cursor($ic.X + [int]($ic.Width / 2), $ic.Y + [int]($ic.Height / 2))
+    Start-Sleep -Milliseconds 300
+    [Shot]::Cursor($ic.X + [int]($ic.Width / 2) + 1, $ic.Y + [int]($ic.Height / 2))
+    Start-Sleep -Milliseconds 1800
+    $t = [Shot]::Tray()
+    Region ([System.Drawing.Rectangle]::FromLTRB([Math]::Max(0, $ic.X - 360), [Math]::Max(0, $t.Top - 120), $t.Right, $t.Bottom)) "$scen`__tray-$icon$tag-hover__crop.png"
+    [Shot]::Cursor(400, 300)
+  }
+  if ($st) { Say "  tray $icon$tag, tooltip: $(($st.tip -replace "`n", ' / '))" }
+}
+
 # Windows 11 hides new tray icons in the overflow; show Study Guard's on the taskbar itself.
 function PromoteTray {
   try {
@@ -282,7 +542,10 @@ $all = TestGet 'scenarios'
 $names = @($all | ForEach-Object { $_.name })
 if ($Only) { $names = @($Only.Split(',') | ForEach-Object { $_.Trim() }) }
 Say "Study Guard at $base; scenarios: $($names -join ', ')"
+StartSites
 $routes = @('today', 'week', 'check', 'check-yesterday', 'list', 'settings', 'setup', 'help', 'focus', 'offline')
+# Scenarios made for one state of the extension need only the screen that shows that state.
+$routesFor = @{ 'over-limit-remind' = @('today', 'check') }
 $states = [ordered]@{}
 $index = New-Object System.Collections.Generic.List[string]
 foreach ($s in $all) { $index.Add("$($s.name): $($s.about)") }
@@ -296,8 +559,23 @@ foreach ($scen in $names) {
   } catch {}
   try { $states[$scen] = TestGet 'state' } catch { Fail "$scen state" $_.Exception.Message }
 
+  # First what runs out: the tray and the extension while a pass (5 min) or a focus block still runs.
+  try {
+    TrayShots $scen ''
+    switch ($scen) {
+      # A pass while an off-task page is in front, and away (no input for a while; idle comes back as a prompt
+      # in normal-day, so that one is taken last there).
+      'pass-open' { Fg 'offtask-web'; Start-Sleep -Seconds 3; TrayShots $scen '-on-offtask'; Fg 'study'; Start-Sleep -Seconds 2 }
+      'focus-block' { Fg 'offtask-web'; Start-Sleep -Seconds 3; TrayShots $scen '-on-offtask'; Fg 'study'; Start-Sleep -Seconds 2 }
+    }
+  } catch { Fail "$scen tray" $_.Exception.Message }
+  ExtShots $scen
+  if ($scen -eq 'first-run' -or $scen -eq 'normal-day' -or $scen -eq 'blocked') { AppWindowFromTray $scen }
+
   # Every screen, every size.
-  foreach ($r in $routes) {
+  $rs = $routes
+  if ($routesFor.ContainsKey($scen)) { $rs = $routesFor[$scen] }
+  foreach ($r in $rs) {
     $hash = $r
     if ($r -eq 'check-yesterday') { $hash = "check/$yesterday" }
     foreach ($sz in $sizes) {
@@ -306,12 +584,8 @@ foreach ($scen in $names) {
   }
   try { FinishHeadless } catch { Fail "$scen headless" "$($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)" }
 
-  # The desktop and the tray as this scenario leaves them.
+  # The desktop as this scenario leaves it.
   Desktop "$scen`__desktop__screen.png"
-  $icon = ''
-  try { $icon = (TestGet 'state').tray } catch {}
-  PromoteTray; Start-Sleep -Milliseconds 800
-  Region ([Shot]::Tray()) "$scen`__tray-$icon`__crop.png"
 
   # Native windows that this scenario shows by itself.
   switch ($scen) {
@@ -325,60 +599,22 @@ foreach ($scen in $names) {
       'blocked' { Fg 'offtask-app'; Start-Sleep -Seconds 5; NativeWindows $scen 'block'; Fg 'study'; Start-Sleep -Seconds 4 }
       'focus-block' { Fg 'offtask-app'; Start-Sleep -Seconds 5; NativeWindows $scen 'block'; Fg 'study'; Start-Sleep -Seconds 4 }
       'normal-day' {
-        Fg 'offtask-web'; Start-Sleep -Seconds 3; Region ([Shot]::Tray()) "$scen`__tray-$((TestGet 'state').tray)`__crop.png"
+        Fg 'offtask-web'; Start-Sleep -Seconds 3; TrayShots $scen '-on-offtask'
         Fg 'study'; Start-Sleep -Seconds 2
-        # (idle comes last, after the Chrome shots: coming back from it raises the away prompt)
       }
       'near-limit' {
-        Fg 'offtask-app'; Start-Sleep -Seconds 1; Region ([Shot]::Tray()) "$scen`__tray-$((TestGet 'state').tray)`__crop.png"
+        Fg 'offtask-app'; Start-Sleep -Seconds 2; TrayShots $scen '-on-offtask'
         Fg 'study'; Start-Sleep -Seconds 2
       }
     }
   } catch { Fail "$scen extra states" $_.Exception.Message }
-
-  # Chrome with the extension: the off-task strip, the block page, the popup; and the app window.
-  $ext = @{ 'watch-only-review' = 'strip'; 'near-limit' = 'strip'; 'pass-open' = 'strip'; 'normal-day' = 'strip'; 'blocked' = 'block-page'; 'focus-block' = 'block-page' }
-  if ($ext.ContainsKey($scen)) {
-    try {
-      Fg 'essential' # Chrome in front would be checked against the made-up tab
-      StopChrome
-      $prof = Join-Path $env:RUNNER_TEMP ('ext-' + [guid]::NewGuid().ToString('n'))
-      Headful $prof @('https://en.wikipedia.org/wiki/Cricket') @()
-      $t = WaitLoaded 25; Say "wikipedia: $t"
-      Start-Sleep -Seconds 3
-      Desktop "$scen`__ext-$($ext[$scen])-wikipedia__desktop.png"
-      if ($scen -eq 'normal-day' -or $scen -eq 'blocked') {
-        Headful $prof @('https://www.youtube.com/') @()
-        Start-Sleep -Seconds 4; $t = WaitLoaded 20; Say "youtube: $t"; Start-Sleep -Seconds 3
-        Desktop "$scen`__ext-$($ext[$scen])-youtube__desktop.png"
-      }
-      if ($scen -eq 'normal-day') {
-        Headful $prof @("chrome-extension://$extId/popup.html") @()
-        Start-Sleep -Seconds 4
-        Desktop "$scen`__ext-popup__desktop.png"
-      }
-      StopChrome
-      if ($scen -eq 'normal-day' -or $scen -eq 'blocked') {
-        $prof2 = Join-Path $env:RUNNER_TEMP ('app-' + [guid]::NewGuid().ToString('n'))
-        Start-Process -FilePath $Chrome -ArgumentList @("--user-data-dir=`"$prof2`"", '--no-first-run', '--no-default-browser-check', '--test-type',
-          '--window-position=60,40', '--window-size=1280,860', "--app=$base/#today") | Out-Null
-        $t = WaitLoaded 30; Say "app window: $t"
-        $w = ChromeWindow
-        if ($w) {
-          $r = $w[3].Split(',') | ForEach-Object { [int]$_ }
-          Region ([System.Drawing.Rectangle]::FromLTRB($r[0], $r[1], $r[2], $r[3])) "$scen`__app-window__window.png"
-        } else { Fail "$scen app window" 'no Chrome window found' }
-        StopChrome
-      }
-      Fg 'study'
-    } catch { Fail "$scen extension" $_.Exception.Message; StopChrome }
-  }
   if ($scen -eq 'normal-day') {
-    try { Fg 'idle'; Start-Sleep -Seconds 3; PromoteTray; Start-Sleep -Milliseconds 800; Region ([Shot]::Tray()) "$scen`__tray-$((TestGet 'state').tray)`__crop.png"; Fg 'study' }
+    try { Fg 'idle'; Start-Sleep -Seconds 3; TrayShots $scen '-idle'; Fg 'study' }
     catch { Fail "$scen idle tray" $_.Exception.Message }
   }
   SaveFailures
 }
+if ($Sites) { try { $Sites | Stop-Process -Force -ErrorAction SilentlyContinue } catch {} }
 
 # The uninstall confirmation, while its button waits and after.
 try {

@@ -18,6 +18,8 @@
 //	GET  /api/test/status              the last switch: running, done or error
 //	POST /api/test/fg {"fg":…}          what is in front from now on (see fgPresets)
 //	GET  /api/test/state               a short summary: buckets, blocking, windows shown, tray icon
+//	POST /api/test/realopen {"on":…}    whether Study Guard's pages really open in Chrome (off by default), so
+//	                                   a click on the tray icon can be photographed the way a person sees it
 package agent
 
 import (
@@ -402,6 +404,22 @@ func normalDay(offA, offB, offC float64) []phase {
 
 func withTail(p []phase, tail ...phase) []phase { return append(append([]phase(nil), p...), tail...) }
 
+// remindMode switches the made-up person's settings to "remind" (nothing is ever blocked) at once, as if
+// they had chosen it days ago: the engine is made again from its state, like a restart with no gap.
+func remindMode() phase {
+	return at(func(s *sim) error {
+		st := s.e.StateCopy()
+		st.Settings.Active.Mode = core.ModeRemind
+		e := core.NewEngine(&st, s.loc, nil, s.arch)
+		e.Rand = s.e.Rand
+		s.e = e
+		if s.e.StateCopy().Settings.Active.Mode != core.ModeRemind {
+			return errors.New("remind mode didn't stick")
+		}
+		return nil
+	})
+}
+
 func setRand(f float64) phase {
 	return at(func(s *sim) error { s.rnd = f; return nil })
 }
@@ -470,6 +488,8 @@ var scenarios = []scenario{
 				at(func(s *sim) error { _, err := s.e.RequestPass(); return err }), do(artQuant, 1.25),
 				at(func(s *sim) error { _, err := s.e.ConfirmPass(s.e.PassSentence()); return err }), do(artQuant, 1))
 		}},
+	{name: "over-limit-remind", about: "Remind mode (nothing is blocked): all 30 off-task minutes used and 4 more", history: true,
+		plan: func() []phase { return withTail(append([]phase{remindMode()}, normalDay(11, 8, 12)...), do(artQuant, 10)) }},
 	{name: "paused", about: "Another Windows account holds Study Guard's data: the screens say it is paused (503)", history: true, paused: true,
 		plan: func() []phase { return withTail(normalDay(5, 4, 0), do(artQuant, 10)) }},
 }
@@ -576,6 +596,7 @@ type testCtl struct {
 	tip       string
 	notes     []string
 	opened    []string
+	realOpen  bool // OpenApp really opens Chrome (POST /api/test/realopen), for the tray's own path
 }
 
 func newTestCtl() *testCtl {
@@ -644,6 +665,15 @@ func (t *testCtl) control(op, method string, body map[string]any) (any, error) {
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		return t.status, nil
+	case "realopen":
+		if method != "POST" {
+			return nil, errors.New("POST {\"on\": true|false}")
+		}
+		on, _ := body["on"].(bool)
+		t.mu.Lock()
+		t.realOpen = on
+		t.mu.Unlock()
+		return map[string]bool{"on": on}, nil
 	case "fg":
 		if method != "POST" {
 			return nil, errors.New("POST what is in front")
@@ -808,7 +838,11 @@ func (p *testPlat) OpenURL(string) {}
 func (p *testPlat) OpenApp(url string) {
 	p.t.mu.Lock()
 	p.t.opened = append(p.t.opened, url)
+	real := p.t.realOpen
 	p.t.mu.Unlock()
+	if real {
+		p.Platform.OpenApp(url)
+	}
 }
 
 func (p *testPlat) Show(w Win) {

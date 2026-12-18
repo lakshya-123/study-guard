@@ -152,9 +152,34 @@ func TestScenariosMakeTheirState(t *testing.T) {
 				if sn.PassUntil == nil || sn.Blocking {
 					t.Errorf("pass %v, blocking %v", sn.PassUntil, sn.Blocking)
 				}
+			case "over-limit-remind":
+				near("off-task used", min(sn.OffUsedMs), 34, 1.5)
+				if sn.Blocking || sn.Settings.Mode != core.ModeRemind || sn.OffLeftMin != 0 {
+					t.Errorf("blocking %v, mode %q, left %d", sn.Blocking, sn.Settings.Mode, sn.OffLeftMin)
+				}
+				// An off-task page gets the strip (the red pill), not the block page.
+				dec := e.Browser(core.BrowserReport{FocusedWindow: 1, Tabs: []core.Tab{{ID: 7, WindowID: 1, URL: "https://www.youtube.com/watch?v=1", Title: "x", Active: true}}}, f.mono)
+				if len(dec) != 1 || dec[0].Do != "strip" {
+					t.Errorf("decision %+v", dec)
+				}
 			}
 		})
 	}
+	// realopen: off by default (no Chrome window at first run); on, the tray's Open really opens.
+	a.OnMenu(MenuOpen)
+	if n := len(f.opened); n != 0 {
+		t.Errorf("opened %d windows with realopen off", n)
+	}
+	if _, err := testc.control("realopen", "POST", map[string]any{"on": true}); err != nil || !testc.realOpen {
+		t.Fatalf("realopen: %v", err)
+	}
+	later := time.Now().Add(10 * time.Second)
+	a.Clock = func() time.Time { return later } // past the double-click guard
+	a.OnMenu(MenuOpen)
+	if n := len(f.opened); n != 1 {
+		t.Errorf("opened %d windows with realopen on", n)
+	}
+	testc.control("realopen", "POST", map[string]any{"on": false})
 	// Back from paused: the next scenario takes the data again.
 	testc.run(testReq{id: 2, name: "normal-day", done: make(chan struct{})})
 	run(a, f, 3*time.Second)

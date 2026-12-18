@@ -3,7 +3,13 @@
 // rule (whole minutes, floored; left = limit - used). The background works them out; this only shows them.
 const $ = (id) => document.getElementById(id);
 const pct = (a, b) => (b > 0 ? Math.max(0, Math.min(100, (a / b) * 100)) : 0);
-const clock = (sec) => Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
+// countdown: "3:24", "12:30", "1:02:03": the app's format for timers.
+const countdown = (sec) => {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, "0");
+  return h ? h + ":" + String(m).padStart(2, "0") + ":" + x : m + ":" + x;
+};
+const minText = (m) => (m < 60 ? m + " min" : Math.floor(m / 60) + "h " + String(m % 60).padStart(2, "0") + "m");
 
 const BLOCKED = {
   limit: "Off-task sites are blocked for the rest of today. Study sites still open.",
@@ -14,7 +20,7 @@ const BLOCKED = {
 // line: one sentence for the state, or nothing on an ordinary day.
 function line(a) {
   if (a.blocking) return BLOCKED[a.blockReason] || "Off-task sites are blocked now. Study sites still open.";
-  if (a.passLeftSec > 0) return "Pass: " + clock(a.passLeftSec) + " left. Then off-task sites block again.";
+  if (a.passLeftSec > 0) return "Time on off-task sites still adds up. When the pass ends, they block again.";
   if (a.watchOnly) return "Practice day: nothing is blocked today.";
   if (a.offLeftMin > 0 && a.offLeftMin <= 10) return "When it runs out, off-task sites are blocked until the day starts.";
   return "";
@@ -25,11 +31,13 @@ function render(s) {
   const conn = $("conn");
   const port = (s && s.answer && s.answer.uiPort) || (s && s.port) || 47615;
   $("open").href = "http://127.0.0.1:" + port + "/";
+  $("focus").href = "http://127.0.0.1:" + port + "/#focus";
   if (!s || !s.ok || !s.answer) {
     conn.className = "conn off";
     $("state").textContent = "Not running";
     $("stats").hidden = true;
     $("site").hidden = true;
+    $("focus").hidden = true;
     $("detail").textContent = "Study Guard isn't answering on this laptop. Open it from the Start menu; this window updates by itself.";
     return;
   }
@@ -38,20 +46,34 @@ function render(s) {
   $("state").textContent = "Connected";
   $("stats").hidden = false;
   $("study").textContent = a.studyText;
-  $("goal").textContent = a.goalMin ? "of " + a.goalText + " goal" : "";
+  $("goal").textContent = a.goalMin ? "of " + a.goalText : "";
   $("studybar").style.width = pct(a.studyMin, a.goalMin) + "%";
   $("studybar").parentNode.hidden = !a.goalMin;
   const lvl = a.level === "amber" || a.level === "red" ? a.level : "";
-  $("left").textContent = a.offLeftMin <= 0 && a.overMin > 0 ? a.overText : a.leftText;
-  $("left").className = "v " + lvl;
-  $("used").textContent = a.usedText;
-  $("offbar").style.width = pct(a.offUsedMin, a.limitMin) + "%";
-  $("offbar").className = "fill " + lvl;
+  if (a.passLeftSec > 0 && !a.blocking) {
+    // A pass: its countdown, amber, like the pill and the app.
+    $("leftk").textContent = "Pass left";
+    $("left").textContent = countdown(a.passLeftSec);
+    $("left").className = "v amber";
+    $("used").textContent = typeof a.passesLeft === "number" ? a.passesLeft + (a.passesLeft === 1 ? " pass" : " passes") + " left today" : a.usedText;
+    $("offbar").style.width = pct(a.offUsedMin, a.limitMin) + "%";
+    $("offbar").className = "fill amber";
+  } else {
+    const over = a.offLeftMin <= 0 && a.overMin > 0;
+    $("leftk").textContent = over ? "Over the limit" : "Off-task left";
+    $("left").textContent = over ? "+" + minText(a.overMin) : minText(a.offLeftMin);
+    $("left").className = "v " + lvl;
+    $("used").textContent = a.usedText;
+    $("offbar").style.width = pct(a.offUsedMin, a.limitMin) + "%";
+    $("offbar").className = "fill " + lvl;
+  }
   $("detail").textContent = line(a);
+  // A focus block is one press away, except while something already blocks off-task sites.
+  $("focus").hidden = !!a.blocking;
   const site = s.site;
   if (!marking) {
     $("site").hidden = !(site && site.offTask && site.canMarkStudy);
-    if (site) $("siteq").textContent = site.host + " counts as off-task. Is it part of your study?";
+    if (site) $("siteq").textContent = (site.name || site.host) + " counts as off-task. Is it part of your study?";
   }
 }
 
