@@ -356,7 +356,7 @@ func (a *Agent) apply(e *core.Engine, act core.Action, fg core.Window, audio []c
 	a.lastWins = wins
 
 	// Tray icon.
-	icon, tip := trayState(act, sn)
+	icon, tip := trayState(act, sn, a.Loc)
 	a.P.SetTray(icon, tip)
 	if act.Bucket != a.lastBucket {
 		a.lastBucket = act.Bucket
@@ -563,28 +563,37 @@ func blockHint(r, ends string, passLeft bool) string {
 	return "Off-task programs are blocked " + ends + "."
 }
 
-// Tray icon states (the names win's tray tiles use).
+// Tray icon states (the names win's tray tiles use), coloured by the round-3 rule: red only when blocked;
+// indigo for focus; amber for a pass, away, the offline check and the last 10 minutes; green for study.
 const (
-	TrayIdle    = "app"     // grey: starting, paused, another account counting
+	TrayIdle    = "app"     // grey with pause bars: starting, another account counting
 	TrayStudy   = "study"   // green
 	TrayOffline = "offline" // green, offline timer running
-	TrayOffTask = "offtask" // grey with an amber dot: off-task, time left
-	TrayNear    = "near"    // amber: within 10 minutes of the off-task limit
+	TrayCheck   = "check"   // amber: the offline check waits for an answer
+	TrayOffTask = "offtask" // grey with a white dot: off-task, time left
+	TrayNear    = "near"    // amber "!": within 10 minutes of the off-task limit
+	TrayPass    = "pass"    // amber hourglass: a pass is running
+	TrayAway    = "away"    // amber: away
+	TrayFocus   = "focus"   // indigo: a focus block
 	TrayBlock   = "block"   // red: blocked
-	TrayAway    = "away"    // grey ring: away
 )
 
-func trayState(act core.Action, sn core.Snapshot) (string, string) {
-	studied := fmtMin(sn.Ms[core.BStudy])
-	off := fmtMin(sn.OffUsedMs)
-	tip := fmt.Sprintf("Study Guard\nStudied %s · Off-task %s of %d min", studied, off, sn.LimitMin)
-	limit := int64(sn.LimitMin) * 60000
-	near := sn.LimitMin > 0 && sn.OffUsedMs >= limit-10*60000
+// trayState picks the tray icon and its tooltip. The tooltip leads with what's left, as the screens do.
+func trayState(act core.Action, sn core.Snapshot, loc *time.Location) (string, string) {
+	tip := fmt.Sprintf("Study Guard\nStudied %s · %s off-task left", fmtMin(sn.Ms[core.BStudy]), minWord(sn.OffLeftMin))
+	near := sn.LimitMin > 0 && sn.OffLeftMin <= 10
 	switch {
-	case sn.Blocking:
+	case sn.Blocking && sn.BlockReason != "focus":
 		return TrayBlock, tip
+	case sn.FocusUntil != nil:
+		return TrayFocus, fmt.Sprintf("Study Guard\nFocus block: %s left, until %s", core.FmtCountdown(sn.FocusUntil.Sub(sn.Now)), core.FmtClock(*sn.FocusUntil, loc))
+	case sn.Offline != nil && sn.OfflineAnswerBy != nil:
+		return TrayCheck, fmt.Sprintf("Study Guard\nStill studying %s? Answer by %s", sn.Offline.Subject, core.FmtClock(*sn.OfflineAnswerBy, loc))
 	case sn.Offline != nil && !sn.Offline.Paused:
-		return TrayOffline, tip
+		return TrayOffline, fmt.Sprintf("Study Guard\nOffline study: %s · %s so far", sn.Offline.Subject, core.FmtCountdown(time.Duration(sn.OfflineElapsedSec)*time.Second))
+	case sn.PassUntil != nil:
+		left := max(0, sn.PassesPerDay-sn.PassesUsed)
+		return TrayPass, fmt.Sprintf("Study Guard\nPass %s left · %s", core.FmtCountdown(time.Duration(sn.PassLeftSec)*time.Second), passWord(left))
 	case act.Bucket == core.BStudy:
 		return TrayStudy, tip
 	case near:
@@ -595,6 +604,16 @@ func trayState(act core.Action, sn core.Snapshot) (string, string) {
 		return TrayAway, tip
 	}
 	return TrayIdle, tip
+}
+
+func passWord(n int) string {
+	switch n {
+	case 0:
+		return "no passes left"
+	case 1:
+		return "1 pass left"
+	}
+	return fmt.Sprintf("%d passes left", n)
 }
 
 // fmtMin is core.FmtMin: one rounding rule (whole minutes, rounded down) for every number shown.

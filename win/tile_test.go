@@ -12,9 +12,10 @@ func px(p []byte, size, x, y int) (r, g, b, a uint8) {
 
 func TestTileColoursAtSixteenPixels(t *testing.T) {
 	want := map[string][3]uint8{
-		TileIdle: {0x6B, 0x72, 0x78}, TileAway: {0x6B, 0x72, 0x78}, TileOffTask: {0x6B, 0x72, 0x78},
+		TileIdle: {0x6B, 0x72, 0x78}, TileOffTask: {0x6B, 0x72, 0x78},
 		TileStudy: {0x1E, 0x8E, 0x3E}, TileOffline: {0x1E, 0x8E, 0x3E},
-		TileNear: {0xE3, 0x8B, 0x00}, TileBlock: {0xD9, 0x30, 0x25},
+		TileNear: {0xE3, 0x8B, 0x00}, TilePass: {0xE3, 0x8B, 0x00}, TileAway: {0xE3, 0x8B, 0x00}, TileCheck: {0xE3, 0x8B, 0x00},
+		TileFocus: {0x2F, 0x5B, 0xEA}, TileBlock: {0xD9, 0x30, 0x25},
 	}
 	for _, st := range TileNames {
 		p := TilePixels(st, 16)
@@ -38,8 +39,8 @@ func TestTileColoursAtSixteenPixels(t *testing.T) {
 			t.Errorf("%s: only %d of 256 pixels solid", st, solid)
 		}
 	}
-	// Each state except plain grey has a mark big enough to see at 16 px.
-	for _, st := range []string{TileStudy, TileOffline, TileAway, TileNear, TileBlock} {
+	// Every state has a white mark big enough to see at 16 px.
+	for _, st := range TileNames {
 		p := TilePixels(st, 16)
 		white := 0
 		for i := 0; i < len(p); i += 4 {
@@ -51,8 +52,8 @@ func TestTileColoursAtSixteenPixels(t *testing.T) {
 			t.Errorf("%s: only %d white pixels at 16 px", st, white)
 		}
 	}
-	if r, g, b, _ := px(TilePixels(TileOffTask, 16), 16, 8, 8); r != 0xE3 || g != 0x8B || b != 0 {
-		t.Errorf("off-task: centre %02x%02x%02x, want the amber dot", r, g, b)
+	if r, g, b, _ := px(TilePixels(TileOffTask, 16), 16, 8, 8); r != 255 || g != 255 || b != 255 {
+		t.Errorf("off-task: centre %02x%02x%02x, want the white dot (amber means near the limit)", r, g, b)
 	}
 	if r, g, b, _ := px(TilePixels(TileBlock, 16), 16, 8, 8); r != 255 || g != 255 || b != 255 {
 		t.Errorf("block: centre %02x%02x%02x, want the white bar", r, g, b)
@@ -85,5 +86,32 @@ func TestTileICOLayout(t *testing.T) {
 		if img[mid] != 0x25 || img[mid+1] != 0x30 || img[mid+2] != 0xD9 || img[mid+3] != 255 {
 			t.Fatalf("size %d: bottom middle pixel %v", s, img[mid:mid+4])
 		}
+	}
+}
+
+// Round-3 colour rule: red only for blocked; focus is indigo, not red; no two states share colour and mark.
+func TestTileStateRule(t *testing.T) {
+	red := map[string]bool{}
+	for _, st := range TileNames {
+		if r, g, b := TileFill(st); r == 0xD9 && g == 0x30 && b == 0x25 {
+			red[st] = true
+		}
+	}
+	if len(red) != 1 || !red[TileBlock] {
+		t.Fatalf("red tiles: %v, want only block", red)
+	}
+	seen := map[string]string{}
+	for _, st := range TileNames {
+		k := string(TilePixels(st, 32))
+		if o, ok := seen[k]; ok {
+			t.Errorf("%s and %s look the same", st, o)
+		}
+		seen[k] = st
+	}
+	if a, b := TilePixels(TileOffTask, 16), TilePixels(TileNear, 16); string(a) == string(b) {
+		t.Fatal("off-task and near-limit look the same")
+	}
+	if r, _, _ := TileFill(TileOffTask); r == 0xE3 {
+		t.Fatal("off-task must not be amber (amber is near the limit)")
 	}
 }

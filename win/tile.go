@@ -8,28 +8,34 @@ import (
 	"math"
 )
 
-// Tray icon states. The fill colour says how the day stands; a small white mark says what is going on.
+// Tray icon states. The fill colour follows the one colour rule (round 3): red only when blocked, indigo
+// for a focus block, amber for a pass, being away, the offline check and the last 10 minutes; green for
+// study and offline study; grey otherwise. A small white mark tells states of one colour apart.
 const (
-	TileIdle    = "app"     // grey: starting, paused, another account counting
+	TileIdle    = "app"     // grey with two pause bars: not counting here (starting, another account)
 	TileStudy   = "study"   // green with a check mark
 	TileOffline = "offline" // green with a ring: the offline study timer
-	TileOffTask = "offtask" // grey with an amber dot: off-task, plenty of time left
+	TileCheck   = "check"   // amber with a ring and a dot: the offline check waits for an answer
+	TileOffTask = "offtask" // grey with a white dot: off-task, plenty of time left
 	TileNear    = "near"    // amber with "!": within 10 minutes of the off-task limit
+	TilePass    = "pass"    // amber with an hourglass: a pass is running
+	TileAway    = "away"    // amber with three dots: away from the laptop
+	TileFocus   = "focus"   // indigo with a ring and a dot: a focus block
 	TileBlock   = "block"   // red with a bar: off-task things are blocked
-	TileAway    = "away"    // grey with a white ring: away from the laptop
 )
 
 // TileNames lists every tray icon state.
-var TileNames = []string{TileIdle, TileStudy, TileOffline, TileOffTask, TileNear, TileBlock, TileAway}
+var TileNames = []string{TileIdle, TileStudy, TileOffline, TileCheck, TileOffTask, TileNear, TilePass, TileAway, TileFocus, TileBlock}
 
 type rgbColor struct{ R, G, B uint8 }
 
 var (
-	tileGrey  = rgbColor{0x6B, 0x72, 0x78}
-	tileGreen = rgbColor{0x1E, 0x8E, 0x3E}
-	tileAmber = rgbColor{0xE3, 0x8B, 0x00}
-	tileRed   = rgbColor{0xD9, 0x30, 0x25}
-	tileWhite = rgbColor{0xFF, 0xFF, 0xFF}
+	tileGrey   = rgbColor{0x6B, 0x72, 0x78}
+	tileGreen  = rgbColor{0x1E, 0x8E, 0x3E}
+	tileAmber  = rgbColor{0xE3, 0x8B, 0x00}
+	tileIndigo = rgbColor{0x2F, 0x5B, 0xEA} // accent (light), as the web's focus colour
+	tileRed    = rgbColor{0xD9, 0x30, 0x25}
+	tileWhite  = rgbColor{0xFF, 0xFF, 0xFF}
 )
 
 // TileFill is the fill colour of a state (exported for tests and docs).
@@ -42,8 +48,10 @@ func tileFill(state string) rgbColor {
 	switch state {
 	case TileStudy, TileOffline:
 		return tileGreen
-	case TileNear:
+	case TileNear, TilePass, TileAway, TileCheck:
 		return tileAmber
+	case TileFocus:
+		return tileIndigo
 	case TileBlock:
 		return tileRed
 	}
@@ -59,28 +67,48 @@ func segDist(px, py, ax, ay, bx, by float64) float64 {
 	return math.Hypot(x, y)
 }
 
-// mark returns the colour of the state's white or amber mark at (x, y) in 0..1, or ok=false.
+// mark returns the colour of the state's white mark at (x, y) in 0..1, or ok=false.
 func mark(state string, x, y float64) (rgbColor, bool) {
 	const w = 0.075 // half the stroke width
+	ring := func(r float64) bool { d := math.Hypot(x-0.5, y-0.5); return d > r && d < r+2*w }
 	switch state {
 	case TileStudy:
 		if segDist(x, y, 0.27, 0.53, 0.43, 0.69) < w || segDist(x, y, 0.43, 0.69, 0.75, 0.33) < w {
 			return tileWhite, true
 		}
-	case TileOffline, TileAway:
-		if d := math.Hypot(x-0.5, y-0.5); d > 0.20 && d < 0.20+2*w {
+	case TileOffline:
+		if ring(0.20) {
 			return tileWhite, true
 		}
+	case TileFocus, TileCheck:
+		if ring(0.22) || math.Hypot(x-0.5, y-0.5) < 0.09 {
+			return tileWhite, true
+		}
+	case TileAway:
+		for _, cx := range []float64{0.27, 0.5, 0.73} {
+			if math.Hypot(x-cx, y-0.5) < 0.085 {
+				return tileWhite, true
+			}
+		}
 	case TileOffTask:
-		if math.Hypot(x-0.5, y-0.5) < 0.24 {
-			return tileAmber, true
+		if math.Hypot(x-0.5, y-0.5) < 0.17 {
+			return tileWhite, true
 		}
 	case TileNear:
 		if segDist(x, y, 0.5, 0.24, 0.5, 0.56) < w || math.Hypot(x-0.5, y-0.76) < w*1.15 {
 			return tileWhite, true
 		}
+	case TilePass: // an hourglass: top and bottom bars joined by an X
+		if segDist(x, y, 0.3, 0.25, 0.7, 0.25) < w || segDist(x, y, 0.3, 0.75, 0.7, 0.75) < w ||
+			segDist(x, y, 0.33, 0.25, 0.67, 0.75) < w*0.85 || segDist(x, y, 0.67, 0.25, 0.33, 0.75) < w*0.85 {
+			return tileWhite, true
+		}
 	case TileBlock:
 		if segDist(x, y, 0.27, 0.5, 0.73, 0.5) < w*1.2 {
+			return tileWhite, true
+		}
+	case TileIdle: // two pause bars
+		if segDist(x, y, 0.38, 0.3, 0.38, 0.7) < w || segDist(x, y, 0.62, 0.3, 0.62, 0.7) < w {
 			return tileWhite, true
 		}
 	}

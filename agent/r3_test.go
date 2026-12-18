@@ -83,3 +83,38 @@ func TestR3OfflineCheckYes(t *testing.T) {
 		t.Fatalf("running window %+v", f.shown)
 	}
 }
+
+// Tray icons follow the round-3 colour rule; the tooltip leads with what's left.
+func TestR3TrayStates(t *testing.T) {
+	now := start
+	tp := func(d time.Duration) *time.Time { x := now.Add(d); return &x }
+	base := core.Snapshot{Now: now, LimitMin: 30, OffLeftMin: 18, PassesPerDay: 3, PassesUsed: 1, Ms: map[core.Bucket]int64{core.BStudy: 3 * 3600_000}}
+	off := &core.Offline{Active: true, Subject: "Quant"}
+	cases := []struct {
+		name string
+		act  core.Bucket
+		mod  func(s *core.Snapshot)
+		want string
+		tip  string
+	}{
+		{"study", core.BStudy, nil, TrayStudy, "18 min off-task left"},
+		{"off-task", core.BOffTask, nil, TrayOffTask, "18 min off-task left"},
+		{"near", core.BOffTask, func(s *core.Snapshot) { s.OffLeftMin = 9 }, TrayNear, "9 min off-task left"},
+		{"away", core.BAway, nil, TrayAway, ""},
+		{"blocked", core.BOffTask, func(s *core.Snapshot) { s.Blocking, s.BlockReason, s.OffLeftMin = true, "limit", 0 }, TrayBlock, "0 min off-task left"},
+		{"focus", core.BOffTask, func(s *core.Snapshot) { s.Blocking, s.BlockReason, s.FocusUntil = true, "focus", tp(37*time.Minute+15*time.Second) }, TrayFocus, "37:15 left"},
+		{"pass", core.BOffTask, func(s *core.Snapshot) { s.PassUntil, s.PassLeftSec = tp(204*time.Second), 204 }, TrayPass, "Pass 03:24 left · 2 passes left"},
+		{"offline", core.BStudy, func(s *core.Snapshot) { s.Offline, s.OfflineElapsedSec = off, 2700 }, TrayOffline, "45:00 so far"},
+		{"check", core.BAway, func(s *core.Snapshot) { s.Offline, s.OfflineAnswerBy = off, tp(15*time.Minute) }, TrayCheck, "Still studying Quant?"},
+	}
+	for _, c := range cases {
+		sn := base
+		if c.mod != nil {
+			c.mod(&sn)
+		}
+		icon, tip := trayState(core.Action{Bucket: c.act}, sn, ist)
+		if icon != c.want || !strings.Contains(tip, c.tip) {
+			t.Errorf("%s: %s %q, want %s with %q", c.name, icon, tip, c.want, c.tip)
+		}
+	}
+}
