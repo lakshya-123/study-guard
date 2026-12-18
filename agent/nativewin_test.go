@@ -133,9 +133,9 @@ func TestPausedOfflineWindow(t *testing.T) {
 	f.idle = time.Second
 	run(a, f, 3*time.Minute)
 	clock := f.shown["offline"].Stats[0].Value
-	a.OnButton("offline", 1, "") // Pause
+	a.OnButton(WinOffline, 0, "") // Pause
 	run(a, f, 2*time.Minute)
-	w := f.shown["offline"]
+	w := f.shown[WinOfflinePaused]
 	if w.Buttons[0] != "Resume" || w.Styles[0] != "primary" || w.Styles[1] != "quiet" || w.Stats[0].Tone != "muted" {
 		t.Fatalf("paused window %+v", w)
 	}

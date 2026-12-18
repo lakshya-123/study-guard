@@ -309,16 +309,19 @@ func TestOfflineWindowButtons(t *testing.T) {
 	if _, ok := f.shown["offline"]; !ok {
 		t.Fatal("offline window not shown")
 	}
-	a.OnButton("offline", 1, "") // Pause
+	a.OnButton(WinOffline, 0, "") // Pause
 	run(a, f, time.Second)
-	if w := f.shown["offline"]; !strings.Contains(w.Title, "paused") {
+	if w := f.shown[WinOfflinePaused]; !strings.Contains(w.Title, "paused") {
 		t.Fatalf("not paused: %+v", w)
 	}
-	a.OnButton("offline", 0, "") // Resume
+	a.OnButton(WinOfflinePaused, 0, "") // Resume
 	run(a, f, time.Second)
-	a.OnButton("offline", 2, "") // Stop
+	if _, ok := f.shown[WinOffline]; !ok {
+		t.Fatal("not running again")
+	}
+	a.OnButton(WinOffline, 1, "") // Stop
 	run(a, f, time.Second)
-	if _, ok := f.shown["offline"]; ok {
+	if len(f.shown[WinOffline].Title)+len(f.shown[WinOfflinePaused].Title)+len(f.shown[WinOfflineCheck].Title) > 0 {
 		t.Fatal("offline window still shown after stop")
 	}
 	if a.Engine().Snap(f.mono).Offline != nil {

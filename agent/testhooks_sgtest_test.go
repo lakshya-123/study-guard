@@ -131,7 +131,7 @@ func TestScenariosMakeTheirState(t *testing.T) {
 					t.Errorf("offline %+v, window %+v", sn.Offline, f.shown["offline"])
 				}
 			case "offline-check":
-				if sn.Offline == nil || f.shown["offline"].Title != "Still studying Quant?" {
+				if sn.Offline == nil || f.shown[WinOfflineCheck].Title != "Still studying Quant?" {
 					t.Errorf("offline %+v, window %+v", sn.Offline, f.shown["offline"])
 				}
 			case "away-prompt":

@@ -34,11 +34,12 @@ var (
 
 // Window states: what a window is about. The 4px bar at the top of the card says it by colour.
 const (
-	StateBlock   = "block"   // off-task things are blocked: red
-	StateFocus   = "focus"   // a focus block: indigo accent
-	StateOffline = "offline" // offline study: green
-	StateAway    = "away"    // "were you studying while away?": amber
-	StateWarn    = "warn"    // near the limit, a pass, the uninstall check: amber
+	StateBlock   = "block"         // off-task things are blocked: red
+	StateFocus   = "focus"         // a focus block: indigo accent
+	StateOffline = "offline"       // offline study: green
+	StateAway    = "away"          // "were you studying while away?": amber
+	StateWarn    = "warn"          // near the limit, a pass, the uninstall check: amber
+	StateCheck   = "offline-check" // the offline check waits for an answer (with a deadline): amber
 )
 
 // StateColor is the bar colour of a window state. Red is used for blocked and nothing else; an unknown
@@ -51,7 +52,7 @@ func StateColor(state string) Color {
 		return ColAccent
 	case StateOffline:
 		return ColStudyBar
-	case StateAway, StateWarn:
+	case StateAway, StateWarn, StateCheck:
 		return ColWarnBar
 	}
 	return ColCtlBorder

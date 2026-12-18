@@ -30,7 +30,7 @@ type Win struct {
 	Body       string
 	Buttons    []string
 	Styles     []string // per button: "primary" (one at most), "secondary", "quiet" (a text button), "danger"
-	State      string   // the colour of the window's bar: "block" (red), "focus", "offline", "away", "warn"
+	State      string   // the colour of the window's bar: "block" (red), "focus", "offline", "offline-check", "away", "warn"
 	Esc        string   // the button Esc presses, only where that is the safe choice ("" = none)
 	Edit       bool
 	Emph       string // a line in bold just above the text box (the sentence to type)
@@ -332,8 +332,9 @@ func (a *Agent) apply(e *core.Engine, act core.Action, fg core.Window, audio []c
 	switch act.Overlay {
 	case "offline", "offline-check":
 		if sn.Offline != nil {
-			a.P.Show(a.offlineWin(sn, act.Overlay == "offline-check"))
-			wins["offline"] = true
+			w := a.offlineWin(sn, act.Overlay == "offline-check")
+			a.P.Show(w)
+			wins[w.Name] = true
 		}
 	}
 
@@ -403,28 +404,39 @@ func (a *Agent) blockWin(act core.Action, sn core.Snapshot, bi core.BlockInfo) W
 		Buttons: []string{"Back to study", "Open Study Guard"}, Styles: []string{"primary", "secondary"}, Esc: "Back to study"}
 }
 
-// offlineWin is the offline study timer, its check, or the paused timer.
+// The offline timer's three windows. Each has its own name, so a button press always means what the
+// window that was pressed showed, even if the timer changed state a moment before (N2).
+const (
+	WinOffline       = "offline"        // the timer running: Pause, Stop
+	WinOfflinePaused = "offline-paused" // paused: Resume, Stop
+	WinOfflineCheck  = "offline-check"  // the check: Yes, still studying / No, I stopped
+)
+
+// offlineWin is the offline study timer, its check, or the paused timer. While the check waits, the time
+// so far stands still (the engine counts nothing until the answer) and the window says so.
 func (a *Agent) offlineWin(sn core.Snapshot, check bool) Win {
 	o := sn.Offline
 	so := Stat{Label: "Offline study so far", Value: clockDur(offlineElapsed(sn)), Tone: "study"}
-	w := Win{Name: "offline", State: "offline", Stats: []Stat{so}, Title: "Offline study: " + o.Subject,
-		Body:    fmt.Sprintf("Next check at %s. If you use the laptop, the timer pauses.", a.clock(o.NextCheck)),
-		Buttons: []string{"Still studying", "Pause", "Stop"}, Styles: []string{"primary", "secondary", "quiet"}}
-	if check {
-		w.Title = "Still studying " + o.Subject + "?"
+	switch {
+	case o.Paused:
+		so.Tone = "muted"
+		return Win{Name: WinOfflinePaused, State: "offline", Stats: []Stat{so}, Title: "Offline study paused: " + o.Subject,
+			Body:    "Resume when you're back with your books.",
+			Buttons: []string{"Resume", "Stop"}, Styles: []string{"primary", "quiet"}}
+	case check:
 		by := o.NextCheck.Add(core.OfflineGrace)
 		if sn.OfflineAnswerBy != nil {
 			by = *sn.OfflineAnswerBy
 		}
-		w.Body = fmt.Sprintf("Answer by %s, or the timer stops.", a.clock(by))
+		so.Tone = "warn"
+		return Win{Name: WinOfflineCheck, State: "offline-check", Stats: []Stat{so}, Title: "Still studying " + o.Subject + "?",
+			Body: fmt.Sprintf("The timer waits for your answer. Answer by %s, or it stops.\nIf you stopped, the %s counted so far stays.",
+				a.clock(by), minWord(offlineMinutes(sn))),
+			Buttons: []string{"Yes, still studying", "No, I stopped"}, Styles: []string{"primary", "secondary"}}
 	}
-	if o.Paused {
-		w.Title = "Offline study paused: " + o.Subject
-		w.Stats[0].Tone = "muted"
-		w.Body = "Resume when you're back with your books."
-		w.Buttons, w.Styles = []string{"Resume", "Stop"}, []string{"primary", "quiet"}
-	}
-	return w
+	return Win{Name: WinOffline, State: "offline", Stats: []Stat{so}, Title: "Offline study: " + o.Subject,
+		Body:    fmt.Sprintf("Next check at about %s. If you use the laptop, the timer pauses.", a.clock(o.NextCheck)),
+		Buttons: []string{"Pause", "Stop"}, Styles: []string{"secondary", "quiet"}}
 }
 
 // awayWin asks whether time away from the laptop was study.
@@ -660,32 +672,36 @@ func (a *Agent) OnButton(name string, i int, text string) {
 			}
 		}
 		a.P.Hide("away")
-	case "offline":
+	case WinOffline, WinOfflinePaused, WinOfflineCheck:
 		sn := e.Snap(a.P.Mono())
 		if sn.Offline == nil {
-			a.P.Hide("offline")
+			a.P.Hide(name)
 			return
 		}
-		// Closing the window pauses the timer; only the Stop button stops it.
-		if sn.Offline.Paused {
+		switch name {
+		case WinOffline: // closing the window pauses the timer; only Stop stops it
+			switch i {
+			case 0, ButtonClosed:
+				e.PauseOffline(true)
+			case 1:
+				e.StopOffline()
+			}
+		case WinOfflinePaused:
 			switch i {
 			case 0:
 				e.PauseOffline(false)
 			case 1:
 				e.StopOffline()
-				a.P.Hide("offline")
 			}
-			return
+		case WinOfflineCheck: // closing it answers nothing: the check keeps waiting until its time is up
+			switch i {
+			case 0:
+				e.ConfirmOffline()
+			case 1:
+				e.StopOffline() // the time counted up to the check stays
+			}
 		}
-		switch i {
-		case 0:
-			e.ConfirmOffline()
-		case 1, ButtonClosed:
-			e.PauseOffline(true)
-		case 2:
-			e.StopOffline()
-			a.P.Hide("offline")
-		}
+		a.P.Hide(name)
 	}
 }
 

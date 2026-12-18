@@ -136,29 +136,43 @@ func TestOfflineWindowTexts(t *testing.T) {
 		(!strings.HasPrefix(w.Stats[0].Value, "07:") && !strings.HasPrefix(w.Stats[0].Value, "06:")) {
 		t.Fatalf("offline stats = %+v, want the time so far as a clock", w.Stats)
 	}
-	if w.State != "offline" || w.Styles[0] != "primary" || w.Buttons[0] != "Still studying" {
+	// No check is due: no "Still studying" and no primary button, just Pause and Stop (N2).
+	if w.State != "offline" || strings.Join(w.Buttons, "|") != "Pause|Stop" || strings.Join(w.Styles, "|") != "secondary|quiet" {
 		t.Fatalf("offline window = %+v", w)
-	}
-	if len(w.Buttons) != 3 {
-		t.Fatalf("buttons = %v", w.Buttons)
 	}
 	// At the check: the answer is due OfflineGrace (15 min) after the check time, and the window says so.
 	nc := a.Engine().Snap(f.mono).Offline.NextCheck
 	run(a, f, nc.Sub(f.wall)+5*time.Second)
-	w = f.shown["offline"]
-	due := nc.Add(core.OfflineGrace).In(ist).Format("3:04 PM")
+	w = f.shown[WinOfflineCheck]
+	if _, still := f.shown[WinOffline]; still {
+		t.Fatal("the timer window stays up beside the check")
+	}
+	due := core.FmtClock(nc.Add(core.OfflineGrace), ist)
 	if !strings.HasPrefix(w.Title, "Still studying") || !strings.Contains(w.Body, "Answer by "+due) {
 		t.Fatalf("check window = %q / %q, want the answer due at %s", w.Title, w.Body, due)
 	}
-	// Closing the window pauses the timer; it never stops it.
-	a.OnButton("offline", ButtonClosed, "")
+	if w.State != "offline-check" || strings.Join(w.Buttons, "|") != "Yes, still studying|No, I stopped" || w.Styles[0] != "primary" || w.Esc != "" {
+		t.Fatalf("check window = %+v", w)
+	}
+	// Closing the check answers nothing: it keeps waiting.
+	a.OnButton(WinOfflineCheck, ButtonClosed, "")
+	run(a, f, time.Second)
+	if sn := a.Engine().Snap(f.mono); sn.Offline == nil || sn.OfflineAnswerBy == nil {
+		t.Fatalf("closing the check: %+v", sn.Offline)
+	}
+	// Closing the running timer's window pauses it; it never stops it.
+	if err := a.Engine().ConfirmOffline(); err != nil {
+		t.Fatal(err)
+	}
+	run(a, f, time.Second)
+	a.OnButton(WinOffline, ButtonClosed, "")
 	run(a, f, time.Second)
 	sn := a.Engine().Snap(f.mono)
 	if sn.Offline == nil || !sn.Offline.Paused {
 		t.Fatalf("closing the offline window: %+v, want paused", sn.Offline)
 	}
 	// Closing it again while paused does nothing.
-	a.OnButton("offline", ButtonClosed, "")
+	a.OnButton(WinOfflinePaused, ButtonClosed, "")
 	if a.Engine().Snap(f.mono).Offline == nil {
 		t.Fatal("closing the paused window stopped the timer")
 	}
