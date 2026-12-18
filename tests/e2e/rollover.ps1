@@ -134,7 +134,9 @@ Test 'R08' 'Away: after time away from the laptop the "Were you studying?" windo
   $s = WaitFor 30 { [E2E]::Jiggle() | Out-Null; $x = Snap; if ($x.prompt) { $x } } 'the away prompt'
   Assert ($s.prompt.ms -ge 5 * 60000) "prompt for $($s.prompt.ms) ms"
   $o = WaitFor 15 { $global:Seen = OverlayLabels; Overlay 'Yes, I was studying' } 'the away window'
-  Assert ($o.Labels -eq 'No, I was on a break / Yes, I was studying' -or $o.Labels -eq 'Yes, I was studying / No, I was on a break') "buttons [$($o.Labels)]"
+  # The two answers, plus the caption's own Close (x) button since round 3.
+  $ans = @($o.Labels -split ' / ' | Where-Object { $_ -ne 'Close' } | Sort-Object)
+  Assert (($ans -join ' / ') -eq 'No, I was on a break / Yes, I was studying') "buttons [$($o.Labels)]"
   $b = Snap
   PressButton 'Yes, I was studying' '^Yes' | Out-Null
   $c = WaitFor 15 { $x = Snap; if (-not $x.prompt) { $x } } 'the prompt to be answered'

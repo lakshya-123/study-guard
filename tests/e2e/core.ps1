@@ -28,7 +28,12 @@ $NCERT = 'https://ncert.nic.in/textbook/class12-maths'
 # ---------------- watch-only first day ----------------
 Test 'C01' 'The extension in Chrome connects to the installed program' {
   $s = WaitFor 60 { $x = Snap; $global:Seen = "extConnected=$($x.extConnected)"; if ($x.extConnected) { $x } } 'the extension to connect'
-  "extConnected, everSeen=$($s.extEverSeen), watch-only=$($s.watchOnly)"
+  # The first run opens Setup by itself. Since round 3 the program checks that the page loaded and, if its
+  # own window stays blank, opens it in a normal tab instead, which can take a few seconds on a fresh Chrome:
+  # wait for it here, so it doesn't take the front from the programs the next tests open.
+  $w = WaitFor 30 { $x = SGAppWindow; $global:Seen = "$($x.Title)"; if ($x -and $x.Title -match 'Study Guard') { $x } } 'the first-run Setup page'
+  Start-Sleep -Seconds 2
+  "extConnected, everSeen=$($s.extEverSeen), watch-only=$($s.watchOnly); Setup showed as '$($w.Title)'"
 }
 
 $global:np = $null; $global:vlc = $null
