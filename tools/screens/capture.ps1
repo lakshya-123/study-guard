@@ -309,7 +309,19 @@ function ExtChrome($url) {
     '--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,HttpsFirstModeV2ForTypicallySecureUsers,PrivacySandboxSettings4,Translate',
     "`"$url`"")
   Start-Process -FilePath $Chrome -ArgumentList $a | Out-Null
-  for ($i = 0; $i -lt 60; $i++) { try { Cdp targets | Out-Null; return } catch { Start-Sleep -Milliseconds 500 } }
+  $answered = $false
+  for ($i = 0; $i -lt 60; $i++) {
+    try {
+      $ts = @(Cdp targets)
+      # The first address of a freshly started Chrome can stay at about:blank and never load (seen on the
+      # runner, like the blank app window): navigate the first tab there through the DevTools protocol.
+      $first = $ts | Where-Object { $_.type -eq 'page' -and $_.url -notmatch '^chrome' } | Select-Object -First 1
+      $answered = $true
+      if ($first) { Start-Sleep -Milliseconds 800; Cdp navigate $first.id $url | Out-Null; return }
+    } catch {}
+    Start-Sleep -Milliseconds 500
+  }
+  if ($answered) { return }
   throw 'Chrome for Testing did not answer on its debugging port'
 }
 # Page waits for a loaded tab whose address has $part (and puts it in front): its id.
