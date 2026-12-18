@@ -124,6 +124,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tests/e2e
       - uses: actions/download-artifact@v4
         with:
           pattern: e2e-out-*
@@ -146,11 +149,16 @@ jobs:
           printf '%s\n' "$RUN_ID" > pub/run.txt
           cat pub/latest.txt
           { echo '```'; cat pub/latest.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          cd pub
-          git init -q -b e2e-results
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -q -m "End-to-end results of run $RUN_ID ($SHA)"
-          git push -f "https://x-access-token:${TOKEN}@github.com/${REPO}.git" e2e-results:e2e-results
-          if grep -q '^FAIL' results.txt; then echo "some end-to-end tests failed" >&2; exit 1; fi
+          # Push through the REST API (git push to github.com has failed to connect from some runners);
+          # fall back to git push if the API refuses.
+          if ! GITHUB_TOKEN="$TOKEN" python3 tests/e2e/publish.py "$REPO" e2e-results pub "End-to-end results of run $RUN_ID ($SHA)"; then
+            cd pub
+            git init -q -b e2e-results
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -q -m "End-to-end results of run $RUN_ID ($SHA)"
+            for i in 1 2 3; do git push -f "https://x-access-token:${TOKEN}@github.com/${REPO}.git" e2e-results:e2e-results && break; sleep 15; done
+            cd ..
+          fi
+          if grep -q '^FAIL' pub/results.txt; then echo "some end-to-end tests failed" >&2; exit 1; fi
