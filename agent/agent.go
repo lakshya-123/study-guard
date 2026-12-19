@@ -708,7 +708,7 @@ func blockBody(label, r, ends string, passLeft bool, left int) string {
 // passed in remind mode (nothing is blocked); green for study. No two states share an icon.
 const (
 	TrayIdle      = "app"       // grey with pause bars: starting, paused (another account is using Study Guard)
-	TrayEssential = "essential" // a plain grey round dot: essential or not-yet-known time (counts for nothing)
+	TrayEssential = "essential" // a dark dot on a light grey badge: essential or not-yet-known time (counts for nothing)
 	TrayPractice  = "practice"  // a white shield on a grey badge: the practice day, nothing study or off-task in front
 	TrayStudy     = "study"     // green
 	TrayOffline   = "offline"   // green, offline timer running

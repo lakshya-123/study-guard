@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// B8: essential time has its own neutral icon (a plain grey round dot), the practice day a plain grey
+// B8: essential time has its own neutral icon (a dark dot on a light grey badge since round 7), the practice day a plain grey
 // shield, and the pause bars stay for paused only; over the limit in remind mode is amber ("!!"), never the
 // near "!" or red.
 func TestR5TrayShapes(t *testing.T) {
@@ -25,11 +25,16 @@ func TestR5TrayShapes(t *testing.T) {
 	if white(ess) != 0 {
 		t.Errorf("essential has %d white pixels: it is a plain dot", white(ess))
 	}
-	// The dot is round: the tile corners and the middle of each edge's ends are see-through.
-	for _, xy := range [][2]int{{1, 1}, {14, 1}, {1, 14}, {14, 14}} {
-		if _, _, _, a := px(ess, 16, xy[0], xy[1]); a > 60 {
-			t.Errorf("essential dot pixel %v alpha %d: not round", xy, a)
-		}
+	// Round 7: essential time is a badge like the others (light grey, #BDC1C6) with a dark dot (#5F6368),
+	// told from off-task's darker grey badge with a white dot by tone.
+	if r, g, b, _ := px(ess, 16, 8, 1); [3]uint8{r, g, b} != [3]uint8{0xBD, 0xC1, 0xC6} {
+		t.Errorf("essential badge %02x%02x%02x, want BDC1C6", r, g, b)
+	}
+	if r, g, b, _ := px(ess, 16, 8, 8); [3]uint8{r, g, b} != [3]uint8{0x5F, 0x63, 0x68} {
+		t.Errorf("essential dot %02x%02x%02x, want 5F6368", r, g, b)
+	}
+	if string(ess) == string(TilePixels(TileOffTask, 16)) {
+		t.Error("essential looks like off-task")
 	}
 	// The practice day (round 6): a white shield on a rounded-square badge like the other states.
 	if white(prac) < 12 {

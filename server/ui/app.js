@@ -345,7 +345,7 @@ function stateOf(s) {
     // and says so; "Another subject…" opens the chips for the odd time it was something else.
     const sub = String(s.prompt.subject || "").trim();
     if (sub) {
-      return { tone: "warn", icon: "info", html: `<b>Were you studying while away?</b> <span class="sub">You were away for ${esc(fmtMs(s.prompt.ms))}. A yes counts it as ${SELF} in ${esc(sub)}, the subject you studied last. Breaks don't use off-task time.${by}</span>`,
+      return { tone: "warn", icon: "info", html: `<b>Were you studying while away?</b> <span class="sub">You were away for ${esc(fmtMs(s.prompt.ms))}. A yes counts it as ${esc(sub)} (${SELF}).${by}</span>`,
         acts: [{ act: "awayYes", label: "Another subject\u2026", style: "tertiary" }, { act: "awayNo", label: "No, I was on a break" }, { act: "awayYesSub", label: "Yes, I was studying", primary: true }] };
     }
     return { tone: "warn", icon: "info", html: `<b>Were you studying while away?</b> <span class="sub">You were away for ${esc(fmtMs(s.prompt.ms))}.${by} Books and paper count as ${SELF}; breaks don't use off-task time.</span>`,
@@ -1118,7 +1118,7 @@ function weekHtml(days, s, prevDays) {
     const dd = dayDate(r.d.day);
     // A practice day blocks nothing: its off-task time "would have counted", as in the table below.
     const practice = (r.today && s.watchOnly) || r.d.watchOnly === true;
-    const off = !r.has ? "&nbsp;" : practice ? `<span>${esc(fmtMin(r.off))} would have counted</span>` : `<span class="${r.under || r.today ? "" : "over"}">${esc(fmtMin(r.off))} off-task</span>`;
+    const off = !r.has ? "&nbsp;" : practice ? `<span>${esc(fmtMin(r.off))} would count</span>` : `<span class="${r.under || r.today ? "" : "over"}">${esc(fmtMin(r.off))} off-task</span>`;
     return `<div class="${r.today ? "today" : ""}"><b>${r.today ? "Today" : dd ? WD[dd.getDay()] : ""}</b>${dd ? dd.getDate() + " " + MO[dd.getMonth()] : ""}<br>${off}</div>`;
   }).join("");
   const dd = () => `of ${st.daysDone} full ${st.daysDone === 1 ? "day" : "days"}`;
@@ -1332,7 +1332,7 @@ function markCtl(x, key) {
     return lockChip(how, "Chrome's pages can't be marked one by one until the extension is connected.", `<a href="#setup">Connect Chrome</a>`);
   }
   // A file counts by its folder or its name (Rules → PDF files); "N more items" stands for many rows.
-  if (x.kind === "file") return lockChip(bucketName(x.bucket), "A file counts by its folder or its name. Change that on Rules.", `<a href="#rules">Change on Rules</a>`);
+  if (x.kind === "file") return lockChip(bucketName(x.bucket), "A file counts by its folder or its name. Change that on Rules.", `<a href="#rules/pdf">Change on Rules</a>`);
   if (x.kind === "more") return lockChip(bucketName(x.bucket), "Too many to list here. Record lists each one.", "");
   if (x.kind !== "site" && x.kind !== "app") return "";
   const mine = x.marked || (s.marked || []).includes(x.name);
@@ -1392,7 +1392,8 @@ function recordHtml(d, rv, day, msg) {
   const chip = today ? (s.watchOnly ? `<span class="pill accent" title="${esc(`From tomorrow you get ${MARKS_A_DAY} a day.`)}">Marks are free today</span>` : `<span class="pill accent">${esc(plural(s.marksLeft || 0, "mark", "marks"))} left today</span>`) : "";
   const mode = recMode === "time" ? "time" : "site";
   const groups = siteGroups(segs, today ? rv : null, today, legendMins(ms, { studyMin: study, usedMin: off, selfMs: d.selfMs }));
-  const titles = (d.titles || []).slice().sort((a, b) => b.ms - a.ms).map((t) => `<li><div class="l"><span>${esc(t.t)} <span class="muted">· ${esc(t.l)}</span></span><b>${esc(fmtMs(t.ms))}</b></div></li>`).join("");
+  // Titles under a minute (a page seen in passing, or an address Chrome showed while loading) add nothing to read.
+  const titles = (d.titles || []).filter((t) => (t.ms || 0) >= 60000).sort((a, b) => b.ms - a.ms).map((t) => `<li><div class="l"><span>${esc(t.t)} <span class="muted">· ${esc(t.l)}</span></span><b>${esc(fmtMs(t.ms))}</b></div></li>`).join("");
   const evs = (d.events || []).slice(-60).reverse().map(eventText).map((e) => `<li><span class="t">${esc(e.t)}</span><span>${esc(e.text)}</span></li>`).join("");
   const next = addDays(day, 1);
   // The day picker in the app's own words: "‹ Thu 17 Dec ›". The date field under the label only opens

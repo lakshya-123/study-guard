@@ -381,7 +381,7 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   ui.setAwayPick(0);
   const sq = Object.assign({}, s, { prompt: Object.assign({}, s.prompt, { subject: "Quant" }) });
   const q = ui.todayHtml(sq);
-  check("away: Yes names the subject", text(q).includes("A yes counts it as Offline study in Quant, the subject you studied last.") && text(q).includes("Answer by"), text(q).slice(0, 400));
+  check("away: Yes names the subject", text(q).includes("A yes counts it as Quant (Offline study).") && text(q).includes("Answer by"), text(q).slice(0, 400));
   check("away: one-click Yes and Another subject", /class="primary" data-act="awayYesSub"[^>]*>Yes, I was studying</.test(q) && /class="tertiary" data-act="awayYes"[^>]*>Another subject\u2026</.test(q), q.slice(0, 1200));
   clean("away picker", p);
   ui.setAwayPick(0);
@@ -721,7 +721,7 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   const w = ui.weekHtml(days, s);
   check("week practice: would have counted", text(w).includes("0 min would have counted") && !w.includes("0 / 30 min"), text(w).slice(-600));
   const lbl = w.slice(w.indexOf('class="days"'), w.indexOf('class="chart-foot'));
-  check("week practice: the label under today's bar says would have counted", text(lbl).includes("Today 15 Dec 0 min would have counted") && !text(lbl).includes("off-task"), text(lbl));
+  check("week practice: the label under today's bar says would count (one line)", text(lbl).includes("Today 15 Dec 0 min would count") && !text(lbl).includes("off-task"), text(lbl));
   check("week: no-record days in one row", (text(w).match(/No record/g) || []).length === 1 && text(w).includes("Wed 9 Dec to Mon 14 Dec"), text(w).slice(-600));
 }
 {

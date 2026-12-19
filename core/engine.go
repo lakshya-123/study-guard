@@ -866,10 +866,42 @@ func (e *Engine) studyMediaPlaying(o Obs, fgIsChrome bool) bool {
 // titleOf is the title study time is logged under: the focused tab's, else the window's.
 func (e *Engine) titleOf(o Obs) string {
 	title := o.Fg.Title
+	url := ""
 	if t := e.focusedTab(); t != nil {
-		title = t.Title
+		title, url = t.Title, t.URL
 	}
-	return strings.TrimSpace(title)
+	title = strings.TrimSpace(title)
+	if loadingTitle(title, url) {
+		return "" // Chrome shows the address as the title while the page loads: no page title yet
+	}
+	return title
+}
+
+// loadingTitle: a "title" that is only the tab's address (or an address at all), as Chrome shows it for the
+// few seconds before the page's own title arrives. Logging it would make a second row for the same page.
+func loadingTitle(title, url string) bool {
+	if title == "" {
+		return false
+	}
+	bare := func(s string) string {
+		s = strings.TrimSpace(strings.ToLower(s))
+		for _, p := range []string{"https://", "http://"} {
+			s = strings.TrimPrefix(s, p)
+		}
+		s = strings.TrimPrefix(s, "www.")
+		return strings.TrimRight(s, "/")
+	}
+	t := bare(title)
+	if url != "" && (t == bare(url) || strings.HasPrefix(bare(url), t) && strings.Contains(t, "/")) {
+		return true
+	}
+	// No spaces, a dot in the first part and a slash or scheme: an address, not a title.
+	low := strings.ToLower(title)
+	if !strings.ContainsAny(title, " \t") && (strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") ||
+		(strings.Contains(title, "/") && strings.Contains(strings.SplitN(title, "/", 2)[0], "."))) {
+		return true
+	}
+	return false
 }
 
 // bookTitle adds ms (negative to take it back) to a page title in the day's title log. A title whose time

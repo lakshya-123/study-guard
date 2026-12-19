@@ -13,7 +13,7 @@ import (
 // blocked, indigo for a focus block, amber for a pass, being away, a question waiting, the last 10 minutes
 // and the limit passed in remind mode (nothing is blocked then); green for study and offline study; grey
 // otherwise. No two states look alike: a small white mark (a white shield on a lighter grey badge for the
-// practice day), or the shape (a plain round dot for essential time), tells states of one colour apart. A
+// practice day, a dark dot on the lightest grey badge for essential time), tells states of one colour apart. A
 // state may carry a corner dot ("study+near"): amber when 10 minutes or less of off-task time are left, a
 // solid darker amber with a white keyline when the limit is passed in remind mode, whatever is in front.
 const (
@@ -29,7 +29,7 @@ const (
 	TileBlock   = "block"   // red with a bar: off-task things are blocked
 	TileAsk     = "ask"     // amber with "?": "Were you studying?" waits for an answer
 	TileOver    = "over"    // amber with "!!": off-task past the limit in remind mode (nothing is blocked)
-	// TileEssential is a plain grey round dot: essential or not-yet-known time, which counts for nothing.
+	// TileEssential is a light grey badge with a dark dot: essential or not-yet-known time, which counts for nothing.
 	TileEssential = "essential"
 	// TilePractice is a white shield on a #80868B rounded-square badge, like every other state's badge: the
 	// practice (watch-only) day, with nothing study or off-task in front.
@@ -73,6 +73,8 @@ var (
 	tileIndigo = rgbColor{0x2F, 0x5B, 0xEA} // accent (light), as the web's focus colour
 	tileRed    = rgbColor{0xD9, 0x30, 0x25}
 	tilePrac   = rgbColor{0x80, 0x86, 0x8B} // the practice day's badge: a lighter grey than off-task's
+	tileLight  = rgbColor{0xBD, 0xC1, 0xC6} // essential time's badge: the lightest grey, told from off-task by tone
+	tileDark   = rgbColor{0x5F, 0x63, 0x68} // essential time's mark: a dark dot (no white mark, so it reads as quiet)
 	tileWhite  = rgbColor{0xFF, 0xFF, 0xFF}
 	dotAmber   = rgbColor{0xF5, 0xA5, 0x24} // warn bar #F5A524
 	dotOver    = rgbColor{0xE3, 0x74, 0x00} // warn bar (light) #E37400, solid, with a white keyline
@@ -102,6 +104,8 @@ func tileFill(state string) rgbColor {
 		return tileRed
 	case TilePractice:
 		return tilePrac
+	case TileEssential:
+		return tileLight
 	}
 	return tileGrey
 }
@@ -165,6 +169,10 @@ func mark(state string, x, y float64) (rgbColor, bool) {
 		if math.Hypot(x-0.5, y-0.5) < 0.17 {
 			return tileWhite, true
 		}
+	case TileEssential: // a dark dot on the light badge
+		if math.Hypot(x-0.5, y-0.5) < 0.17 {
+			return tileDark, true
+		}
 	case TileNear:
 		if segDist(x, y, 0.5, 0.24, 0.5, 0.56) < w || math.Hypot(x-0.5, y-0.76) < w*1.15 {
 			return tileWhite, true
@@ -206,18 +214,11 @@ func mark(state string, x, y float64) (rgbColor, bool) {
 	return rgbColor{}, false
 }
 
-// inShape: inside the state's shape. Every state is a rounded square except essential time, a plain round
-// dot, so it never passes for a paused or off-task tile.
+// inShape: inside the state's shape. Every state is the same rounded-square badge (round 7: essential time
+// too, as a light badge with a dark dot, so the family reads as one).
 func inShape(state string, x, y float64) bool {
-	state, _ = splitDot(state)
-	if state == TileEssential {
-		return math.Hypot(x-0.5, y-0.5) <= essentialR
-	}
 	return inTile(x, y)
 }
-
-// essentialR is the radius of the essential dot, in units of the tile size.
-const essentialR = 0.40
 
 // inShield (in the shield's own unit square): a shield with a flat top and slightly rounded top corners, straight sides down to the middle,
 // and sides curving in to a point at the bottom.
