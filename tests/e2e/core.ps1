@@ -419,7 +419,7 @@ Test 'C25' 'Tray menu: status line and items; "Open Study Guard" opens its windo
   $s = Snap
   $status = $m.Items[0]
   Close-TrayMenu
-  Assert ($status.Grayed -and $status.Text -match "^Studied .+ · Off-task $($s.offUsedMin) of $($s.limitMin) min used") "status line '$($status.Text)' grayed=$($status.Grayed)"
+  Assert ($status.Grayed -and $status.Text -match "(^|· )Studied .+ · Off-task $($s.offUsedMin) of $($s.limitMin) min used$") "status line '$($status.Text)' grayed=$($status.Grayed)"
   Close-AppWindows
   $m = Open-TrayMenu
   Click-MenuItem $m 'Open Study Guard' | Out-Null
