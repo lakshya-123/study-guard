@@ -22,7 +22,7 @@ import (
 )
 
 // Version of Study Guard.
-const Version = "1.1.0"
+const Version = "1.2.0"
 
 // Win is a window Study Guard shows itself.
 type Win struct {

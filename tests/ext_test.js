@@ -1316,7 +1316,7 @@ async function test(name, fn) {
   await test("manifest is valid and its key gives the ID the program expects", async () => {
     const m = JSON.parse(fs.readFileSync(path.join(EXT, "manifest.json"), "utf8"));
     assert.strictEqual(m.manifest_version, 3);
-    assert.strictEqual(m.version, "1.1.0");
+    assert.strictEqual(m.version, fs.readFileSync(path.join(EXT, "..", "installer", "VERSION"), "utf8").trim(), "the extension's version is the program's");
     assert.ok(!m.content_security_policy, "default MV3 policy: no remote code");
     for (const f of fs.readdirSync(EXT).filter((f) => f.endsWith(".html"))) {
       const html = fs.readFileSync(path.join(EXT, f), "utf8");
