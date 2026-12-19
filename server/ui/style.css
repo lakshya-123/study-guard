@@ -138,10 +138,15 @@ input[type=checkbox], input[type=radio] { width: 18px; height: 18px; min-height:
 .suffix { display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 8px; background: var(--field); overflow: hidden; height: 40px; }
 .suffix:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .suffix input { border: 0; border-radius: 0; width: 64px; text-align: right; padding: 0 6px 0 8px; outline: none; min-height: 0; height: 38px; background: transparent; }
-/* Rules: every number field is one 112px box, the unit right-aligned inside, so the column has one edge. */
+/* Rules: every number field is one 112px box: the number right-aligned in its own part, the unit in a fixed
+   64px slot after it ("min", "a day", "seconds", "hours"), so every number ends at the same x. No spin arrows:
+   they would push the number left on hover (the arrow keys still step it). */
 .field .suffix { width: 112px; flex: none; }
-.field .suffix input { flex: 1 1 auto; width: 0; min-width: 0; }
+.field .suffix input { flex: 1 1 auto; width: 0; min-width: 0; font-variant-numeric: tabular-nums; }
 .suffix span { padding: 0 10px 0 0; color: var(--text-2); font-size: 14px; white-space: nowrap; }
+.field .suffix span { flex: none; width: 64px; box-sizing: border-box; padding: 0 6px 0 2px; text-align: left; overflow: hidden; }
+.suffix input[type=number] { -moz-appearance: textfield; appearance: textfield; }
+.suffix input[type=number]::-webkit-inner-spin-button, .suffix input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .check-label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 
 /* ---------- pills, chips ---------- */
@@ -194,7 +199,6 @@ input[type=checkbox], input[type=radio] { width: 18px; height: 18px; min-height:
 .hero.reached .hero-num .n { color: var(--study-text); }
 .badge { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 10px 0 6px; border-radius: 999px; background: var(--study-soft); color: var(--study-text); font: 600 13px/18px var(--font); }
 .badge svg { width: 16px; height: 16px; color: var(--study); }
-.hero-num .of .bonus { color: var(--study-text); font-weight: 600; }
 .ladder { position: relative; display: flex; gap: 2px; height: 12px; margin-top: 16px; }
 .ladder i { flex: 1 1 0; background: var(--track); border-radius: 3px; overflow: hidden; position: relative; }
 .ladder i b { position: absolute; top: 0; bottom: 0; left: 0; background: var(--study); }

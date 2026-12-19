@@ -67,9 +67,10 @@ let backURL = "";
 
 function sentence(s) { s = String(s || "").trim(); return s ? s.charAt(0).toUpperCase() + s.slice(1) : ""; }
 
-// clocks: the app's clock format in a text: "4:00 AM" -> "4 AM"; "9:27 pm" -> "9:27 PM".
+// clocks: the app's clock format in a text: "4:00 AM" -> "4 AM"; "9:27 pm" -> "9:27 PM". The time and its
+// AM/PM are joined by a no-break space (U+00A0), so "9:29" never ends a line with "PM." on the next.
 function clocks(text) {
-  return String(text || "").replace(/\b(\d{1,2})(?::(\d{2}))?\s*([AaPp])\.?\s*[Mm]\b\.?/g, (m, h, mm, ap) => h + (mm && mm !== "00" ? ":" + mm : "") + " " + ap.toUpperCase() + "M");
+  return String(text || "").replace(/\b(\d{1,2})(?::(\d{2}))?\s*([AaPp])\.?\s*[Mm]\b\.?/g, (m, h, mm, ap) => h + (mm && mm !== "00" ? ":" + mm : "") + "\u00a0" + ap.toUpperCase() + "M");
 }
 // endAt: the time of day in an end text ("…ends at 9:27 PM") as a Date within the next 12 hours, or null.
 function endAt(text, now) {

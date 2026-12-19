@@ -40,6 +40,8 @@ function clean(name, html) {
   check(name + " has no undefined/NaN/null", !/undefined|NaN|\bnull\b|\[object Object\]/.test(html), (html.match(/.{0,80}(undefined|NaN|\bnull\b|\[object Object\]).{0,40}/) || [])[0]);
   // Never Go durations, ISO stamps or the 24-hour clock on a screen.
   const bad = /\b\d+m\d+s\b|\b\d{4}-\d{2}-\d{2}T\d|>\s*(1[3-9]|2[0-3]):\d{2}\b/;
+  // B17: a clock time never wraps away from its AM/PM: always joined by U+00A0.
+  check(name + " joins every clock time to its AM/PM", !/\d[ \t]+[AP]M\b/.test(html), (html.match(/.{0,60}\d[ \t]+[AP]M\b.{0,20}/) || [])[0]);
   check(name + " has no raw durations or ISO times", !bad.test(html), (html.match(/.{0,60}(\b\d+m\d+s\b|\b\d{4}-\d{2}-\d{2}T\d|>\s*(1[3-9]|2[0-3]):\d{2}).{0,30}/) || [])[0]);
 }
 const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/\s+/g, " ");
@@ -54,38 +56,40 @@ eq("fmtMs 4h 59m 59s", ui.fmtMs(299 * 60000 + 59999), "4h 59m");
 eq("fmtMs 5h", ui.fmtMs(300 * 60000), "5h 00m");
 eq("fmtGoal 12h", ui.fmtGoal(720), "12h");
 eq("fmtGoal 7h 30m", ui.fmtGoal(450), "7h 30m");
-check("fmtHour", ui.fmtHour(4) === "4 AM" && ui.fmtHour(0) === "12 AM" && ui.fmtHour(12) === "12 PM" && ui.fmtHour(23) === "11 PM");
-eq("fmtClock evening", ui.fmtClock(new Date(2026, 11, 15, 20, 5)), "8:05 PM");
-eq("fmtClock after midnight", ui.fmtClock(new Date(2026, 11, 15, 0, 5)), "12:05 AM");
+check("fmtHour", ui.fmtHour(4) === "4\u00a0AM" && ui.fmtHour(0) === "12\u00a0AM" && ui.fmtHour(12) === "12\u00a0PM" && ui.fmtHour(23) === "11\u00a0PM");
+eq("fmtClock evening", ui.fmtClock(new Date(2026, 11, 15, 20, 5)), "8:05\u00a0PM");
+eq("fmtClock after midnight", ui.fmtClock(new Date(2026, 11, 15, 0, 5)), "12:05\u00a0AM");
+eq("B17 engine text gets the no-break space", ui.esc("blocked until 4 AM, ends at 9:29 pm or 9:29 PM."), "blocked until 4\u00a0AM, ends at 9:29 pm or 9:29\u00a0PM.");
 eq("fmtClock bad input", ui.fmtClock("nonsense"), "");
-eq("fmtClockMin", ui.fmtClockMin(1380), "11 PM");
+eq("fmtClockMin", ui.fmtClockMin(1380), "11\u00a0PM");
 eq("fmtCountdown", ui.fmtCountdown(1694), "28:14");
 eq("fmtCountdown m:ss, no leading zero", ui.fmtCountdown(204), "3:24");
 eq("fmtCountdown pass 3:01", ui.fmtCountdown(181), "3:01");
 eq("fmtCountdown under a minute", ui.fmtCountdown(9), "0:09");
 eq("fmtCountdown 12:05", ui.fmtCountdown(725), "12:05");
 eq("fmtCountdown hours pad minutes", ui.fmtCountdown(3600 + 65), "1:01:05");
-eq("fmtClock on the hour drops :00", ui.fmtClock(new Date(2026, 11, 15, 21, 0)), "9 PM");
-eq("fmtClock 4 AM", ui.fmtClock(new Date(2026, 11, 15, 4, 0)), "4 AM");
+eq("fmtClock on the hour drops :00", ui.fmtClock(new Date(2026, 11, 15, 21, 0)), "9\u00a0PM");
+eq("fmtClock 4 AM", ui.fmtClock(new Date(2026, 11, 15, 4, 0)), "4\u00a0AM");
 eq("fmtCountdown hours", ui.fmtCountdown(3723), "1:02:03");
 eq("fmtDay", ui.fmtDay("2026-12-15"), "Tue 15 Dec");
 eq("goDur 6m0s", ui.goDur("6m0s"), "6 min");
 eq("goDur 1h2m0s", ui.goDur("1h2m0s"), "1h 02m");
 eq("goDur 45s", ui.goDur("45s"), "under 1 min");
-eq("fmtStamp", ui.fmtStamp("2026-12-15 20:58"), "Tue 15 Dec, 8:58 PM");
-eq("fmtStamp on the hour", ui.fmtStamp("2026-12-15 20:00"), "Tue 15 Dec, 8 PM");
-eq("event on the hour", ui.eventText("20:00 pass 1 of 2 used").t, "8 PM");
+eq("fmtStamp", ui.fmtStamp("2026-12-15 20:58"), "Tue 15 Dec, 8:58\u00a0PM");
+eq("fmtStamp on the hour", ui.fmtStamp("2026-12-15 20:00"), "Tue 15 Dec, 8\u00a0PM");
+eq("event on the hour", ui.eventText("20:00 pass 1 of 2 used").t, "8\u00a0PM");
 {
   // Time fields: the app's own 12-hour words, never "05:00 AM".
   const o = ui.timeOptions(300);
-  check("time field 5 AM selected", /<option value="300" selected>5 AM<\/option>/.test(o), o.slice(0, 200));
-  check("time field 11:30 PM", o.includes(">11:30 PM<") && !/>0\d:/.test(o));
-  check("time field keeps an off-grid time", ui.timeOptions(1387).includes('value="1387" selected>11:07 PM'));
+  check("time field 5\u00a0AM selected", /<option value="300" selected>5\u00a0AM<\/option>/.test(o), o.slice(0, 200));
+  check("time field 11:30\u00a0PM", o.includes(">11:30\u00a0PM<") && !/>0\d:/.test(o));
+  check("time field keeps an off-grid time", ui.timeOptions(1387).includes('value="1387" selected>11:07\u00a0PM'));
 }
-// Friendly program names: the engine's display name wins, else no ".exe" and a capital.
+// Friendly program names: the engine's display name wins, else its name for the file, else no ".exe" and a capital.
 eq("showName display", ui.showName("vlc.exe", "VLC media player"), "VLC media player");
-eq("showName exe", ui.showName("calculatorapp.exe"), "Calculatorapp");
-eq("showName bare program", ui.showName("vlc"), "Vlc");
+eq("showName exe", ui.showName("calculatorapp.exe"), "Calculator");
+eq("showName bare program", ui.showName("vlc"), "VLC media player");
+eq("showName unknown program", ui.showName("sumthing.exe"), "Sumthing");
 eq("showName site unchanged", ui.showName("youtube.com"), "youtube.com");
 eq("showName offline study", ui.showName("Offline (self-reported)"), "Offline study");
 {
@@ -98,13 +102,13 @@ eq("showName offline study", ui.showName("Offline (self-reported)"), "Offline st
 eq("one name for self-reported time", ui.cleanLabel("Offline (self-reported)"), "Offline study");
 {
   const e1 = ui.eventText("20:05 Study Guard stopped working for 6m0s: not counted (its own fault)");
-  eq("old event clock", e1.t, "8:05 PM");
+  eq("old event clock", e1.t, "8:05\u00a0PM");
   check("old event words", e1.text.includes("6 min") && !e1.text.includes("6m0s") && e1.text.includes("Not charged to you"), e1.text);
   const e2 = ui.eventText("4:28 PM away time counted as offline study (your report): 20 min");
-  eq("12-hour event clock kept", e2.t, "4:28 PM");
+  eq("12-hour event clock kept", e2.t, "4:28\u00a0PM");
   eq("event in the app's words", e2.text, "Away time counted as Offline study: 20 min");
-  eq("12 AM event", ui.eventText("12:10 AM pass 1 of 2 used").t, "12:10 AM");
-  eq("12 PM event", ui.eventText("12:10 PM pass 1 of 2 used").t, "12:10 PM");
+  eq("12 AM event", ui.eventText("12:10 AM pass 1 of 2 used").t, "12:10\u00a0AM");
+  eq("12 PM event", ui.eventText("12:10 PM pass 1 of 2 used").t, "12:10\u00a0PM");
 }
 check("pdf is not a site", !ui.isSiteName("ncert maths.pdf") && !ui.isSiteName("notes.pdf") && !ui.isSiteName("vlc.exe"));
 check("host is a site", ui.isSiteName("thehindu.com") && ui.isSiteName("m.youtube.com"));
@@ -256,6 +260,8 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   const h = ui.todayHtml(s);
   check("goal reached: hero", h.includes("hero reached") && text(h).includes("Goal reached") && text(h).includes("Day 3 in a row"), text(h).slice(0, 300));
   check("goal reached: no pace line", !text(h).includes("On pace"));
+  // Round 5: no "+40m" on the hero; the extra time in plain words on the pace line.
+  check("goal reached: no '+40m'", !/\+\d|\d+m\b(?!in)/.test(text(ui.heroHtml(s)).replace(/\d+h \d+m/g, "")) && text(h).includes("12h goal reached. 40 min over your goal. Day 3 in a row."), text(ui.heroHtml(s)));
 }
 {
   // Pace line: never discouraging.
@@ -364,13 +370,19 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   ui.setSnap(s);
   ui.setAwayPick(0);
   const h = ui.todayHtml(s);
-  check("away: answer-by time shown", text(h).includes("Answer by " + ui.fmtClock(s.prompt.until) + "."), text(h).slice(0, 300));
+  check("away: answer-by time shown", text(h).includes("Answer by " + text(ui.fmtClock(s.prompt.until)) + "."), text(h).slice(0, 300));
   check("away: wording matches native", text(h).includes("Yes, I was studying") && text(h).includes("No, I was on a break"));
   ui.setAwayPick(9, "Reasoning");
   const p = ui.todayHtml(s);
   check("away: Yes opens subject chips", /name="awaySub" value="Quant"/.test(p) && /name="awaySub" value="Reasoning"[^>]*checked/.test(p) && /name="awaySub" value="General"/.test(p), p.slice(0, 900));
   check("away: picker confirms as offline study", /class="primary" data-act="awayYesGo"[^>]*>Count as Offline study</.test(p) && p.includes('data-act="awayBack"'));
   check("away: picker keeps the answer-by", text(p).includes("Answer by"));
+  // Round 6: the subject studied last is named on "Yes", as in the native window; "Another subject…" opens the chips.
+  ui.setAwayPick(0);
+  const sq = Object.assign({}, s, { prompt: Object.assign({}, s.prompt, { subject: "Quant" }) });
+  const q = ui.todayHtml(sq);
+  check("away: Yes names the subject", text(q).includes("A yes counts it as Offline study in Quant, the subject you studied last.") && text(q).includes("Answer by"), text(q).slice(0, 400));
+  check("away: one-click Yes and Another subject", /class="primary" data-act="awayYesSub"[^>]*>Yes, I was studying</.test(q) && /class="tertiary" data-act="awayYes"[^>]*>Another subject\u2026</.test(q), q.slice(0, 1200));
   clean("away picker", p);
   ui.setAwayPick(0);
   eq("subject list ends with General once", ui.subjectList().join(","), "Quant,Reasoning,General");
@@ -464,7 +476,7 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   check("record: programs can be marked too", t.includes('data-host="vlc.exe"'));
   check("record: essential rows say where to change", text(t).includes("Essential Change on Rules") && !t.includes('data-host="notepad.exe"'));
   check("record: no Counted-as column", !t.includes(">Counted as<"));
-  check("record: friendly program names", text(t).includes("Vlc") && text(t).includes("Notepad") && !text(t).includes("vlc.exe"));
+  check("record: friendly program names", text(t).includes("VLC media player") && text(t).includes("Notepad") && !text(t).includes("vlc.exe"));
   {
     const u = ui.siteGroups([{ s: iso(-20), e: iso(-10), b: "untracked", l: "Study Guard was not running", w: "Untracked counts as off-task" }], [], true)[0];
     check("record: not tracked named so (N3)", u.name === "Not tracked" && /Counts toward the off-task limit/.test(u.why), JSON.stringify([u.name, u.why]));
@@ -508,12 +520,21 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   check("rules: switched-off rule dimmed", /class="rule disabled"/.test(h));
   check("rules: units as suffixes", h.includes('<span class="suffix"><input type="number" id="s-limitMin"'));
   check("rules: section cards with titles", (h.match(/class="card-title"/g) || []).length === 5);
-  check("rules: no native time fields", !h.includes('type="time"') && h.includes("11 PM"));
+  check("rules: no native time fields", !h.includes('type="time"') && h.includes("11\u00a0PM"));
+  // B16: the PDF-name rule has its own checkbox under PDF files; an engine that doesn't send it reads as on.
+  const pdf = h.slice(h.indexOf('id="pdf"'));
+  check("B16 PDF-name checkbox under PDF files", /<input type="checkbox" id="pdfName" checked> A PDF named after a subject counts as study/.test(pdf), pdf.slice(0, 1200));
+  const off = ui.rulesHtml(Object.assign(JSON.parse(JSON.stringify(s.settings)), { pdfNameStudy: false }), s);
+  check("B16 off stays off", /id="pdfName" >/.test(off));
+  check("B16 switching it back on starts tomorrow", ui.looser("pdfNameStudy", false, true) && !ui.looser("pdfNameStudy", true, false) && !ui.looser("pdfNameStudy", undefined, true));
+  // Number fields: the unit in a fixed slot, the number right-aligned against it.
+  const css = fs.readFileSync(require("path").join(require("path").dirname(process.argv[2]), "style.css"), "utf8");
+  check("rules: unit in a fixed slot", /\.field \.suffix span \{[^}]*width: 64px/.test(css) && /\.suffix input \{[^}]*text-align: right/.test(css));
   // N6: Claude study pages sit inside the off-task claude.ai/* rule but keep their own row under Study.
   const cl = [
     { id: "claude-artifact", kind: "site", pattern: "claude.ai/artifact/*", cat: "study", enabled: true, note: "Your Claude study pages" },
     { id: "claude-chat", kind: "site", pattern: "claude.ai/*", cat: "offtask", enabled: true, note: "Claude chat" },
-    { id: "bhaskar", kind: "site", pattern: "*.bhaskar.com/*", cat: "study", subject: "Newspaper", enabled: false, note: "Hindi newspaper, 60 min a day (switch on in Setup)" },
+    { id: "bhaskar", kind: "site", pattern: "*.bhaskar.com/*", cat: "study", subject: "Newspaper", capMin: 60, enabled: false, note: "Hindi newspaper, 60 min a day (switch on in Setup)" },
     { id: "bhaskar-ent", kind: "site", pattern: "*.bhaskar.com/entertainment/*", cat: "offtask", enabled: true, note: "Entertainment pages of the newspaper" },
   ];
   eq("parentOf: study page not folded under off-task", ui.parentOf(cl, cl[0]), -1);
@@ -523,9 +544,30 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   check("rules: one header per kind, Study · count", text(lh).includes("Study · 2") && text(lh).includes("Off-task · 1") && !lh.includes('<span class="pill study">Study</span>'), text(lh).slice(0, 200));
   check("rules: claude study pages listed under Study", studyGroup.includes("Your Claude study pages"), text(lh));
   check("rules: off-task claude.ai says except", text(lh).includes("Except claude.ai/artifact: study"), text(lh));
-  check("rules: Hindi rows say tick to switch on", text(lh).includes("(tick to switch on)") && !text(lh).includes("in Setup"));
+  check("rules: Hindi rows say tick to switch on, once, without the cap again", text(lh).includes("Dainik Bhaskar (Hindi) Hindi newspaper \u00b7 tick to switch on Newspaper 60 min a day") && !text(lh).includes("in Setup") && (text(lh).match(/60 min a day/g) || []).length === 1, text(lh));
+  // Programs: the friendly name in bold, the program file as the mono subline.
+  const ap = [
+    { id: "calc", kind: "app", pattern: "calculatorapp.exe", cat: "essential", enabled: true, note: "Calculator" },
+    { id: "calc-old", kind: "app", pattern: "calc.exe", cat: "essential", enabled: true, note: "Calculator" },
+    { id: "phone-link", kind: "app", pattern: "phoneexperiencehost.exe", cat: "essential", enabled: true, note: "Phone Link, for calls" },
+    { id: "", kind: "app", pattern: "mytool.exe", cat: "offtask", enabled: true },
+  ];
+  const ah = ui.ruleListHtml({ rules: ap });
+  check("rules: programs by friendly name, file as subline", ah.includes('<b>Calculator</b><span class="mono">calculatorapp.exe</span>') && ah.includes('<b>Calculator</b><span class="mono">calc.exe</span>')
+    && ah.includes('<b>Phone Link</b><span class="mono">phoneexperiencehost.exe</span>') && ah.includes('<b>Mytool</b><span class="mono">mytool.exe</span>'), ah);
 }
 
+{
+  // The web's friendly program names are the engine's (core/format.go friendlyNames), entry for entry.
+  const pth = require("path"), go = pth.join(pth.dirname(process.argv[2]), "..", "..", "core", "format.go");
+  if (fs.existsSync(go)) {
+    const src = fs.readFileSync(go, "utf8");
+    const blk = src.slice(src.indexOf("var friendlyNames = "), src.indexOf("\n}\n", src.indexOf("var friendlyNames = ")));
+    const want = {};
+    for (const m of blk.matchAll(/^\s*"([^"]+)":\s*"([^"]+)",/gm)) want[m[1]] = m[2];
+    eq("APP_NAMES equal core friendlyNames", JSON.stringify(Object.entries(ui.APP_NAMES).sort()), JSON.stringify(Object.entries(want).sort()));
+  }
+}
 // ---------- Real engine output ----------
 // ---------- Round 5 ----------
 {
@@ -564,8 +606,9 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
     check("B7 " + row.kind + ": no mark buttons", !ours.includes('data-act="mark"'));
   }
   // A past day's segment of our own window says the same.
-  const pg = ui.siteGroups([{ s: iso(-20), e: iso(-10), b: "essential", l: "Study Guard", w: "Study Guard's own window" }], null, false);
+  const pg = ui.siteGroups([{ s: iso(-20), e: iso(-10), b: "essential", l: "Study Guard", w: "Study Guard's own window \u00b7 always essential" }], null, false);
   eq("B7 past day reason", pg[0].why, "Study Guard's own window \u00b7 always essential");
+  eq("B7 past day reason from an engine that gave none", ui.siteGroups([{ s: iso(-20), e: iso(-10), b: "essential", l: "Study Guard" }], null, false)[0].why, "Study Guard's own window \u00b7 always essential");
   check("B7 past day: no link", !ui.siteTable(pg, false).includes("<a "));
 }
 {
@@ -593,9 +636,52 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
       if (sum !== lm[b].min) { check("B9 random rows add up", false, JSON.stringify([b, sum, lm[b], rv.filter((x) => x.bucket === b)])); k = 1e9; break; }
     }
   }
-  // A minute no row can take becomes one "Other" row, so the table still adds up.
+  // B15: minutes no row's leftover can explain go to no one: no made-up "Other" row, no site inflated.
   const g2 = ui.siteGroups([], [{ name: "a.com", kind: "site", bucket: "offtask", seconds: 60 }], true, ui.legendMins({ offtask: 3 * 60000 }, {}));
-  check("B9 Other row", g2.length === 2 && g2[1].name === "Other" && g2[1].min === 2 && g2[0].min === 1, JSON.stringify(g2));
+  check("B15 no Other row", g2.length === 1 && g2[0].min === 1 && !JSON.stringify(g2).includes("Other"), JSON.stringify(g2));
+  // A row never gets more than its own time rounded up, and only one minute.
+  for (let k = 0; k < 300; k++) {
+    const rv = [];
+    let tot = 0;
+    for (let i = 0; i < 1 + Math.floor(Math.random() * 6); i++) { const ms = Math.floor(Math.random() * 1500000); tot += ms; rv.push({ name: "s" + i + ".com", kind: "site", bucket: "study", seconds: Math.floor(ms / 1000), ms }); }
+    const g = ui.siteGroups([], rv, true, ui.legendMins({ study: tot + Math.floor(Math.random() * 30 * 60000) }, {}));
+    if (g.some((x) => x.min > Math.ceil(x.ms / 60000) || x.min < Math.floor(x.ms / 60000))) { check("B15 one number per item", false, JSON.stringify(g)); break; }
+  }
+}
+{
+  // B15: the watch-only review lists PDF files like Record (a locked chip: a file counts by its folder or
+  // its name), the engine's "N more items" row, and Where time went shows the table's own minutes.
+  const s = Object.assign(base(), { watchOnly: true, ms: { study: 62 * 60000 + 5000, offtask: 0 }, studyMin: 62,
+    studyTop: [{ label: "claude.ai", ms: 50 * 60000 + 20000 }, { label: "Polity notes.pdf", ms: 11 * 60000 + 45000 }] });
+  ui.setSnap(s);
+  ui.setReview([
+    { name: "claude.ai", kind: "site", display: "claude.ai", bucket: "study", seconds: 3020, ms: 50 * 60000 + 20000, canMarkStudy: false, why: "matches claude.ai/artifact/*" },
+    { name: "Polity notes.pdf", kind: "file", display: "Polity notes.pdf", bucket: "study", seconds: 705, ms: 11 * 60000 + 45000, canMarkStudy: false, why: "a PDF named after a study subject (Polity)" },
+    { name: "", kind: "more", display: "3 more items", bucket: "study", seconds: 0, ms: 0, count: 3, why: "too many to list here: see Record" },
+  ]);
+  const h = ui.todayHtml(s);
+  const t = text(h);
+  check("B15 no Other row on Today", !/\bOther\b/.test(t) && !t.includes("Short visits"), t);
+  check("B15 PDF row with the engine's reason", t.includes("Polity notes.pdf A PDF named after a study subject (Polity)"), t);
+  check("B15 PDF row has a locked chip and a Rules link", /Polity notes\.pdf[\s\S]*?class="pill locked"[^]*?Change on Rules/.test(h.slice(h.indexOf("Polity notes.pdf"))), h.slice(h.indexOf("Polity notes.pdf"), h.indexOf("Polity notes.pdf") + 900));
+  const g = ui.siteGroups([], [
+    { name: "claude.ai", kind: "site", bucket: "study", seconds: 3020, ms: 50 * 60000 + 20000 },
+    { name: "Polity notes.pdf", kind: "file", bucket: "study", seconds: 705, ms: 11 * 60000 + 45000 }], true, ui.legendMins(s.ms, { studyMin: 62 }));
+  eq("B15 rows add up to the legend", g.map((x) => x.min).join("+"), "50+12");
+  check("B15 Where time went says the table's number", t.includes("claude.ai 50 min") && t.includes("Polity notes.pdf 12 min"), t.slice(t.indexOf("Where time went")));
+}
+{
+  // One reason per row: Today's review and Record show the engine's words as given (only a capital letter).
+  const s = Object.assign(base(), { watchOnly: true });
+  ui.setSnap(s);
+  const rv = [{ name: "explorer.exe", kind: "app", display: "File Explorer", bucket: "essential", seconds: 120, ms: 120000, why: "part of Windows" },
+    { name: "youtube.com", kind: "site", bucket: "offtask", seconds: 600, ms: 600000, canMarkStudy: false, why: "on your off-task list" }];
+  const segs = [{ s: iso(-30), e: iso(-28), b: "essential", l: "explorer.exe", display: "File Explorer", w: "part of Windows" }, { s: iso(-20), e: iso(-10), b: "offtask", l: "youtube.com", w: "on your off-task list" }];
+  const today = ui.siteGroups([], rv, true), rec = ui.siteGroups(segs, rv, true), past = ui.siteGroups(segs, null, false);
+  for (const name of ["explorer.exe", "youtube.com"]) {
+    const w = [today, rec, past].map((g) => g.find((x) => x.name === name).why);
+    check("one why for " + name, w[0] === w[1] && w[1] === w[2] && w[0] === (name === "youtube.com" ? "On your off-task list" : "Part of Windows"), JSON.stringify(w));
+  }
 }
 {
   // Watch-only: an off-task-list row says so, not "Not on your study list".
@@ -604,23 +690,27 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   const g = ui.siteGroups([], [{ name: "youtube.com", kind: "site", bucket: "offtask", seconds: 600, canMarkStudy: false }, { name: "example.org", kind: "site", bucket: "offtask", seconds: 60, canMarkStudy: true }], true);
   eq("watch-only: off-task list reason", g[0].why, "On your off-task list");
   eq("watch-only: other sites keep the plain reason", g[1].why, "Not on your study list");
-  // Calculator's note is its name: no "Essential: Calculator" beside "Calculator".
-  const c = ui.siteGroups([{ s: iso(-20), e: iso(-10), b: "essential", l: "calculatorapp.exe", display: "Calculator", w: "Essential: Calculator" }], null, false);
-  eq("record: no name twice", c[0].why, "Essential: on your list");
+  // The engine's reason is shown as given, the same in the site table and the time table.
+  const c = ui.siteGroups([{ s: iso(-20), e: iso(-10), b: "essential", l: "calculatorapp.exe", display: "Calculator", w: "Essential: on your list" }], null, false);
+  eq("record: the engine's reason as given", c[0].why, "Essential: on your list");
 }
 {
   // Over the limit in remind mode: amber everywhere on the web, with "nothing is blocked".
+  const r0 = (x) => ui.recordHtml({ day: x.day, ms: { offtask: 40 * 60000 }, segments: [] }, [], x.day, "");
   const s = Object.assign(base(), { mode: "remind", offUsedMin: 40, offLeftMin: 0 });
   ui.setSnap(s);
   const h = ui.todayHtml(s);
   check("remind over: hero amber, never red", h.includes('class="stat warn">10 min') && h.includes('class="meter warn"') && !/stat bad|meter bad|strip bad/.test(h));
   check("remind over: nothing is blocked", text(h).includes("Nothing is blocked"));
   const r = ui.recordHtml({ day: s.day, ms: { offtask: 40 * 60000 }, segments: [] }, [], s.day, "");
+  check("remind: off-task amber in the timeline and legend (calm)", h.startsWith('<div class="stack calm">') && r0(s).startsWith('<div class="stack calm">'));
+  check("remind: a focus block blocks, so not calm", !ui.calmOf(Object.assign({}, s, { blocking: true, blockReason: "focus" })) && ui.calmOf({ watchOnly: true }) && !ui.calmOf({ mode: "block" }));
   check("remind over: Record amber with nothing is blocked", r.includes('class="over remind"') && text(r).includes("nothing is blocked"), r.slice(0, 900));
   const w = ui.weekHtml([{ day: s.day, saved: false, studyMin: 300, offUsedMin: 40, goalMin: 720, limitMin: 30, ms: {} }], s);
   check("remind over: Week today amber", /class="r num over remind"[^>]*>40 \/ 30 min/.test(w), w.match(/r num over[^<]*/));
   const sb = Object.assign(base(), { mode: "block", offUsedMin: 40, offLeftMin: 0 });
   ui.setSnap(sb);
+  check("block mode: off-task stays red (not calm)", !ui.todayHtml(sb).startsWith('<div class="stack calm">'));
   check("block mode over: Record stays red", /class="over">40 min/.test(ui.recordHtml({ day: sb.day, ms: { offtask: 40 * 60000 }, segments: [] }, [], sb.day, "")));
 }
 {
@@ -630,6 +720,8 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   const days = ["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14"].map((day) => ({ day, saved: false, ms: {} })).concat([{ day: "2026-12-15", saved: false, ms: {}, goalMin: 720, limitMin: 30 }]);
   const w = ui.weekHtml(days, s);
   check("week practice: would have counted", text(w).includes("0 min would have counted") && !w.includes("0 / 30 min"), text(w).slice(-600));
+  const lbl = w.slice(w.indexOf('class="days"'), w.indexOf('class="chart-foot'));
+  check("week practice: the label under today's bar says would have counted", text(lbl).includes("Today 15 Dec 0 min would have counted") && !text(lbl).includes("off-task"), text(lbl));
   check("week: no-record days in one row", (text(w).match(/No record/g) || []).length === 1 && text(w).includes("Wed 9 Dec to Mon 14 Dec"), text(w).slice(-600));
 }
 {
@@ -638,6 +730,9 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   ui.setSnap(s);
   const r = ui.recordHtml({ day: s.day, ms: {}, segments: [] }, [], s.day, "");
   check("review head on Record", /<div class="review-head"><h2 class="sec-title" id="rcT">Is each one right\?<\/h2>[\s\S]*?<p class="meta">\u201cStudy\u201d stops/.test(r) && !r.includes('style="margin-bottom:8px"'));
+  // A past day is read-only: a plain title, no question nothing can answer.
+  const past = ui.recordHtml({ day: "2026-12-14", ms: {}, segments: [] }, null, "2026-12-14", "");
+  check("past day: 'Each site and program', no question", past.includes('id="rcT">Each site and program</h2>') && !past.includes("Is each one right"));
   ui.setSnap(Object.assign(base(), { watchOnly: true }));
   ui.setReview([]);
   const t = ui.todayHtml(Object.assign(base(), { watchOnly: true }));

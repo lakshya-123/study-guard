@@ -164,11 +164,14 @@ function fmtDur(min) {
   const m = Math.max(0, Math.floor(num(min) || 0));
   return m < 60 ? m + " min" : Math.floor(m / 60) + "h " + String(m % 60).padStart(2, "0") + "m";
 }
-// clockText: an hour of the day as the app writes it: "4 AM", "12 PM".
+// clockText: an hour of the day as the app writes it: "4 AM", "12 PM", with a no-break space (U+00A0) so
+// the time never wraps away from its AM/PM.
 function clockText(h) {
   h = ((Math.floor(h) % 24) + 24) % 24;
-  return (h % 12 || 12) + (h < 12 ? " AM" : " PM");
+  return (h % 12 || 12) + (h < 12 ? "\u00a0AM" : "\u00a0PM");
 }
+// joinClock: the program's own words with each clock time joined to its AM/PM by U+00A0 ("(4 AM)").
+const joinClock = (t) => String(t || "").replace(/\b(\d{1,2}(?::\d{2})?)[ \t]+([AP]M)\b/g, "$1\u00a0$2");
 // dayStart: the hour the day starts (and the limit's block ends). The program's own number when it sends
 // one; else the hour an earlier block page named ("until 4 AM"); else the program's default, 4 AM.
 let seenDayStart = null;
@@ -344,7 +347,7 @@ async function blockInfo(hint, site) {
     if (!a.ok) return { ok: false, text: String(a.data.error).slice(0, 300), port: p };
     const d = a.data;
     // The limit's block ends when the day starts: remember that hour for the popup ("until 4 AM").
-    const ends = /^until (\d{1,2})(?::00)? ?([AP])M$/i.exec(pick(d, "endsText", "EndsText").trim());
+    const ends = /^until (\d{1,2})(?::00)?\s?([AP])M$/i.exec(pick(d, "endsText", "EndsText").trim());
     if (pick(d, "reason", "Reason") === "limit" && ends) seenDayStart = (+ends[1] % 12) + (/p/i.test(ends[2]) ? 12 : 0);
     const backURL = cutBytes(pick(d, "backURL", "backUrl", "BackURL"), MAX_BYTES);
     // Numbers the block page shows beside the reason: the program's own when it sends them, else the last report's.
@@ -399,8 +402,8 @@ async function mark(msg, sender) {
   for (const p of portsToTry(msg.port)) {
     const a = await call(p, "/api/mark", { method: "POST", headers: { "Content-Type": "application/json", "X-SG": "1" }, body });
     if (!a) continue;
-    if (!a.ok) return { ok: false, text: String(a.data.error).slice(0, 300) };
-    const said = pick(a.data, "message", "text");
+    if (!a.ok) return { ok: false, text: joinClock(String(a.data.error)).slice(0, 300) };
+    const said = joinClock(pick(a.data, "message", "text"));
     setTimeout(report, 0);
     return { ok: true, text: (said || (study ? "Saved: you marked " + host + " as study." : "Saved: you marked " + host + " as not study.")).slice(0, 300) };
   }
