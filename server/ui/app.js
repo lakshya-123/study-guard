@@ -115,10 +115,7 @@ const cleanLabel = (l) => String(l || "").replace(/^Offline \(self-reported\)$/,
 function showName(raw, display) {
   if (display && String(display).trim()) return String(display).trim();
   const l = cleanLabel(raw);
-  if (/\.exe$/i.test(l) || /^[a-z][a-z0-9_-]*$/.test(l)) {
-    const b = l.replace(/\.exe$/i, "");
-    return b.charAt(0).toUpperCase() + b.slice(1);
-  }
+  if (/\.exe$/i.test(l) || /^[a-z][a-z0-9_-]*$/.test(l)) return appName(l);
   return l;
 }
 const dispOf = (x) => (x && (x.display || x.displayName || x.dn)) || "";
@@ -756,6 +753,7 @@ function pendingChips(s) {
   ch("nightEnabled", "Night lock", (v) => (v ? "on" : "off"));
   ch("earnedEnabled", "Earned time", (v) => (v ? "on" : "off"));
   ch("anyPdfStudy", "Any PDF as study", (v) => (v ? "on" : "off"));
+  if (b.pdfNameStudy !== undefined && (a.pdfNameStudy !== false) !== (b.pdfNameStudy !== false)) out.push(["PDFs named after a subject", a.pdfNameStudy !== false ? "on" : "off", b.pdfNameStudy !== false ? "on" : "off"]);
   if (JSON.stringify(a.studyFolders || []) !== JSON.stringify(b.studyFolders || [])) out.push(["Study folders", "", "changed"]);
   const old = new Map((a.rules || []).map((r) => [r.kind + "|" + r.pattern, r]));
   for (const r of b.rules || []) {
@@ -1420,12 +1418,62 @@ const SETTING_KEYS = ["limitMin", "mode", "passesPerDay", "passMin", "passWaitSe
 const CAT = { study: "Study", essential: "Essential", offtask: "Off-task" };
 const PAPERS = { thehindu: "The Hindu", indianexpress: "The Indian Express", bhaskar: "Dainik Bhaskar (Hindi)", patrika: "Rajasthan Patrika (Hindi)", jagran: "Dainik Jagran (Hindi)", amarujala: "Amar Ujala (Hindi)" };
 function cloneSettings() { return JSON.parse(JSON.stringify(snap.pending || snap.settings)); }
+// APP_NAMES: the engine's friendly program names (core/format.go friendlyNames, kept equal by ui_check.cjs),
+// so a program rule reads "Calculator" with "calculatorapp.exe" under it.
+const APP_NAMES = {
+  "vlc": "VLC media player", "calculatorapp": "Calculator", "calculator": "Calculator", "calc": "Calculator", "win32calc": "Calculator",
+  "notepad": "Notepad", "notepad++": "Notepad++", "explorer": "File Explorer", "msedge": "Microsoft Edge",
+  "chrome": "Google Chrome", "firefox": "Firefox", "brave": "Brave", "opera": "Opera", "winword": "Word",
+  "excel": "Excel", "powerpnt": "PowerPoint", "onenote": "OneNote", "outlook": "Outlook", "olk": "Outlook",
+  "acrord32": "Adobe Acrobat", "acrobat": "Adobe Acrobat", "sumatrapdf": "SumatraPDF", "code": "Visual Studio Code",
+  "devenv": "Visual Studio", "whatsapp": "WhatsApp", "whatsapp.root": "WhatsApp", "telegram": "Telegram",
+  "spotify": "Spotify", "zoom": "Zoom", "ms-teams": "Microsoft Teams", "teams": "Microsoft Teams", "steam": "Steam",
+  "steamwebhelper": "Steam", "discord": "Discord", "slack": "Slack", "netflix": "Netflix",
+  "wmplayer": "Windows Media Player", "microsoft.media.player": "Media Player", "photos": "Photos",
+  "microsoft.photos": "Photos", "mspaint": "Paint", "snippingtool": "Snipping Tool",
+  "windowsterminal": "Windows Terminal", "cmd": "Command Prompt", "powershell": "PowerShell", "pwsh": "PowerShell",
+  "taskmgr": "Task Manager", "systemsettings": "Settings", "applicationframehost": "Windows app",
+  "searchhost": "Windows Search", "startmenuexperiencehost": "Start menu", "shellexperiencehost": "Windows",
+  "lockapp": "Lock screen", "studyguard": "Study Guard", "epicgameslauncher": "Epic Games",
+  "riotclientservices": "Riot Client", "minecraft": "Minecraft", "minecraftlauncher": "Minecraft",
+  "robloxplayerbeta": "Roblox", "potplayermini64": "PotPlayer", "mpc-hc64": "MPC-HC", "obs64": "OBS Studio",
+  "anki": "Anki", "obsidian": "Obsidian", "notion": "Notion", "kindle": "Kindle", "foxitpdfreader": "Foxit PDF Reader",
+  "msaccess": "Access", "wordpad": "WordPad", "skype": "Skype", "microsoft.msn.weather": "Weather",
+  "video.ui": "Movies & TV", "gamebar": "Xbox Game Bar", "xboxapp": "Xbox", "xbox": "Xbox", "idea64": "IntelliJ IDEA",
+  "pycharm64": "PyCharm", "winrar": "WinRAR", "7zfm": "7-Zip", "googledrivefs": "Google Drive", "onedrive": "OneDrive",
+  "msteams": "Microsoft Teams", "zoom.us": "Zoom", "instagram": "Instagram", "youtube": "YouTube",
+  "primevideo": "Prime Video", "hotstar": "Disney+ Hotstar", "disneyplus": "Disney+", "jiocinema": "JioCinema",
+  "mxplayer": "MX Player", "pdfxedit": "PDF-XChange Editor", "geogebra": "GeoGebra", "texstudio": "TeXstudio",
+  "libreoffice": "LibreOffice", "soffice": "LibreOffice", "zotero": "Zotero",
+  "msedgewebview2": "Microsoft Edge WebView", "microsoftedge": "Microsoft Edge",
+  "internet explorer": "Internet Explorer", "iexplore": "Internet Explorer", "chromium": "Chromium",
+  "vivaldi": "Vivaldi", "thunderbird": "Thunderbird", "bittorrent": "BitTorrent", "qbittorrent": "qBittorrent",
+  "utorrent": "uTorrent", "messenger": "Messenger", "signal": "Signal", "battle.net": "Battle.net", "origin": "Origin",
+  "eadesktop": "EA app", "ubisoftconnect": "Ubisoft Connect", "gog galaxy": "GOG Galaxy", "galaxyclient": "GOG Galaxy",
+  "leagueclient": "League of Legends", "valorant": "Valorant", "fortniteclient-win64-shipping": "Fortnite"};
+// appName: a program file's friendly name: the engine's own word for it, else the file name without ".exe"
+// with a capital (as core.DisplayName).
+function appName(exe) {
+  const b = String(exe || "").trim().replace(/\\/g, "/").split("/").pop().replace(/\.exe$/i, "");
+  return APP_NAMES[b.toLowerCase()] || (b ? b.charAt(0).toUpperCase() + b.slice(1) : String(exe || ""));
+}
 // ruleName: what a rule is about, in short: "The Hindu", "claude.ai/artifact", "vlc.exe".
 function ruleName(r) {
   if (PAPERS[r.id]) return PAPERS[r.id];
   const p = String(r.pattern || "").trim();
   if (!p) return r.kind === "app" ? "New program" : "New site";
+  if (r.kind === "app") return ruleAppName(r);
   return p.replace(/^\*\./, "").replace(/\/\*$/, "").replace(/\*$/, "");
+}
+// ruleAppName: a program rule's title: the engine's friendly name for its file ("Calculator"); for a file it
+// doesn't know, the rule's own short name from its note ("Phone Link" from "Phone Link, for calls"); else the
+// file name without ".exe". The file itself is the row's mono subline.
+function ruleAppName(r) {
+  const p = String(r.pattern || "").trim();
+  const b = p.replace(/\\/g, "/").split("/").pop().replace(/\.exe$/i, "").toLowerCase();
+  if (APP_NAMES[b]) return APP_NAMES[b];
+  const n = String(r.note || "").split(/[,;(·]/)[0].trim();
+  return n && n.length <= 28 ? n : appName(p);
 }
 // capText: a study rule's daily cap; 0 means no limit (never "0 min").
 const capText = (r) => (r && r.cat === "study" ? (r.capMin > 0 ? r.capMin + " min a day" : "No limit") : "");
@@ -1449,8 +1497,20 @@ function parentOf(rules, r) {
   const i = nestOf(rules, r);
   return i >= 0 && r.cat === "offtask" && rules[i].cat !== "offtask" ? i : -1;
 }
-// noteText: a rule's note as shown. Setup is no longer a tab, so its old pointer becomes what to do here.
-const noteText = (n) => String(n || "").replace(/\(switch on in Setup\)/i, "(tick to switch on)");
+// noteText: a rule's note as shown, without what the row already says beside it. Setup is no longer a tab,
+// so its old pointer becomes what to do here: "Hindi newspaper, 60 min a day (switch on in Setup)" beside
+// "60 min a day" reads "Hindi newspaper · tick to switch on".
+function noteText(n, r) {
+  let t = String(n || "").trim();
+  const tick = /\s*\((?:switch on in Setup|tick to switch on)\)\s*$/i.test(t);
+  t = t.replace(/\s*\((?:switch on in Setup|tick to switch on)\)\s*$/i, "");
+  if (r) {
+    const norm = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const said = [r.subject, r.cat === "study" ? capText(r) : ""].filter(Boolean).map(norm);
+    t = t.split(/\s*[,;·]\s*/).filter((p) => p && !said.includes(norm(p))).join(", ");
+  }
+  return tick ? (t ? t + " \u00b7 tick to switch on" : "Tick to switch on") : t;
+}
 // noteRepeats: the note only says what the chips beside it already say ("Newspaper, 60 min a day" next to
 // the Newspaper chip and "60 min a day"): the row shows the site address instead.
 function noteRepeats(r) {
@@ -1467,6 +1527,9 @@ function looser(k, a, b) {
     case "mode": return a === "block" && b === "remind";
     case "nightEnabled": return !!a && !b;
     case "earnedEnabled": return !a && !!b;
+    // More PDFs counting as study is looser. A missing pdfNameStudy (an older engine) reads as on.
+    case "anyPdfStudy": return !a && !!b;
+    case "pdfNameStudy": return a === false && b !== false;
   }
   return false;
 }
@@ -1488,7 +1551,7 @@ function rulesHtml(d, s) {
   const chk = (k, lbl) => `<label class="check-label"><input type="checkbox" id="s-${k}" data-s="${k}" ${d[k] ? "checked" : ""}> ${esc(lbl)}</label>`;
   // Times in the app's own 12-hour words ("5 AM", "11:30 PM"), every 15 minutes, never the browser's "05:00 AM".
   const time = (k, lbl) => `<select id="s-${k}" data-t="${k}" aria-label="${esc(lbl)}">${timeOptions(d[k])}</select>`;
-  const pend = pendingDiffers(SETTING_KEYS.concat(["rules", "studyFolders", "anyPdfStudy"]));
+  const pend = pendingDiffers(SETTING_KEYS.concat(["rules", "studyFolders", "anyPdfStudy", "pdfNameStudy"]));
   return `<div class="stack">
     <div class="page-head"><h1 class="page-title">Rules</h1><span class="meta">${s.watchOnly ? "Practice day: every change applies at once." : "Stricter changes apply now. Looser ones start tomorrow at " + esc(dayStartTxt(s)) + "."}</span></div>
     ${pend ? `<div class="notice warn">${icon("info")}<div class="txt"><b>You're editing tomorrow's rules.</b> <span class="muted">Today still uses the old ones.</span><div class="chips">${pendingChips(s)}</div></div><button class="small" data-act="cancelPending" data-key="cancelPending2">Cancel tomorrow's changes</button></div>` : ""}
@@ -1521,7 +1584,8 @@ function rulesHtml(d, s) {
     </section>
     <section class="card group" id="pdf" aria-labelledby="pdT"><div class="sec-head"><h2 class="card-title" id="pdT">PDF files</h2></div>
       <div class="field"><label class="lbl" for="folders">Study folders</label><div class="ctl"><textarea id="folders" rows="3" placeholder="C:\\Users\\you\\Documents\\Study">${esc((d.studyFolders || []).join("\n"))}</textarea></div><div class="hint">PDFs in these folders count as study in Chrome, Edge and PDF readers. One folder per line.</div></div>
-      <div class="field"><span class="lbl">Any PDF</span><div class="ctl"><label class="check-label"><input type="checkbox" id="anyPdf" ${d.anyPdfStudy ? "checked" : ""}> Count any PDF anywhere as study</label></div></div>
+      <div class="field"><span class="lbl">Any PDF</span><div class="ctl"><label class="check-label"><input type="checkbox" id="anyPdf" ${d.anyPdfStudy ? "checked" : ""}> Count any PDF anywhere as study</label>${tomorrowChip("anyPdfStudy")}</div></div>
+      <div class="field"><span class="lbl">PDF names</span><div class="ctl"><label class="check-label"><input type="checkbox" id="pdfName" ${d.pdfNameStudy !== false ? "checked" : ""}> A PDF named after a subject counts as study</label>${tomorrowChip("pdfNameStudy")}</div><div class="hint">For example “Polity notes.pdf” counts as GA, wherever it is.</div></div>
     </section>
     <div class="savebar" id="saveBar" ${dirty ? "" : "hidden"}><div class="in"><div class="txt"><b>Unsaved changes.</b> <span class="muted">${s.watchOnly ? "They apply at once today." : "Looser ones start tomorrow."}</span></div><button id="resetSet">Undo edits</button><button class="primary" id="saveSet">Save changes</button></div></div></div>`;
 }
@@ -1554,7 +1618,7 @@ function ruleRow(r, i, d, kids, except) {
       <div class="acts"><button class="primary small" data-done="${i}">Done</button><button class="danger small" data-del="${i}">Remove</button></div></div>` : "";
   return `<div class="rule${r.enabled ? "" : " disabled"}" data-row="${i}">
     <input type="checkbox" data-i="${i}" data-k="enabled" ${r.enabled ? "checked" : ""} aria-label="${esc("Use the rule for " + ruleName(r))}">
-    <div class="name"><b>${esc(ruleName(r))}</b>${r.note && !noteRepeats(r) ? `<span class="meta">${esc(noteText(r.note))}</span>` : `<span class="mono">${esc(r.pattern)}</span>`}${r.enabled ? kidTxt : ""}</div>
+    <div class="name"><b>${esc(ruleName(r))}</b>${r.kind !== "app" && r.note && !noteRepeats(r) ? `<span class="meta">${esc(noteText(r.note, r))}</span>` : `<span class="mono">${esc(r.pattern)}</span>`}${r.enabled ? kidTxt : ""}</div>
     <div class="facts">${facts.join("")}<button class="tertiary small flush" data-edit="${i}" aria-expanded="${open}" aria-label="${esc("Edit " + ruleName(r))}">${open ? "Close" : "Edit"}</button></div>${editor}</div>`;
 }
 function ruleListHtml(d) {
@@ -1632,6 +1696,7 @@ function renderRules(scrollTo) {
     if (g) g.oninput = () => { d.studyGoalMin = Math.round(+g.value * 60); setDirty(); };
     $("#folders").oninput = () => { d.studyFolders = $("#folders").value.split("\n").map((x) => x.trim()).filter(Boolean); setDirty(); };
     $("#anyPdf").onchange = () => { d.anyPdfStudy = $("#anyPdf").checked; setDirty(); };
+    $("#pdfName").onchange = () => { d.pdfNameStudy = $("#pdfName").checked; setDirty(); };
     $("#ruleQ").oninput = () => { ruleSearch = $("#ruleQ").value; drawList(); };
     bind("#addSite", () => addRule("site"));
     bind("#addApp", () => addRule("app"));
@@ -2062,7 +2127,7 @@ if (typeof module === "object" && module.exports) {
   module.exports = {
     todayHtml, todayKey, weekHtml, weekStats, trendText, recordHtml, rulesHtml, ruleListHtml, subgroupOf, helpHtml, stateOf, nextStep, backLink, paceInfo, nums, siteGroups, siteTable, markCtl, canStudy,
     noStudyMark, legendMins, ourOwn, looser, capText, ruleName, parentOf, nestOf, pendingChips, offParts, usedLine, splitLine, usedMeta, chromeOnly, subjectList, showName, timeOptions, legendHtml, timelineHtml, heroHtml, nowHtml, streak,
-    esc, joinClock, fmtMin, fmtMs, fmtSmall, fmtGoal, fmtHour, fmtClock, fmtClockMin, fmtCountdown, fmtDay, fmtStamp, goDur, eventText, cleanLabel, cmpOf, isSiteName, hostOnly,
+    esc, joinClock, APP_NAMES, appName, fmtMin, fmtMs, fmtSmall, fmtGoal, fmtHour, fmtClock, fmtClockMin, fmtCountdown, fmtDay, fmtStamp, goDur, eventText, cleanLabel, cmpOf, isSiteName, hostOnly,
     setSnap: (s) => { snap = s; snapAt = Date.now(); }, setReview: (r) => { review = r; }, setWeek: (d) => { week = d && { day: snap && snap.day, at: Date.now(), days: d }; },
     setBlockInfo: (b) => { blockInfo = b; }, setupChecksHtml, setInfo: (i) => { info = i; }, placeholderHtml, setConn: (c, n) => { conn = c; fails = n || 0; }, setAwayPick: (id, sub) => { awayPick = id; awaySubject = sub || ""; },
   };

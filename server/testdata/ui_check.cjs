@@ -85,10 +85,11 @@ eq("event on the hour", ui.eventText("20:00 pass 1 of 2 used").t, "8\u00a0PM");
   check("time field 11:30\u00a0PM", o.includes(">11:30\u00a0PM<") && !/>0\d:/.test(o));
   check("time field keeps an off-grid time", ui.timeOptions(1387).includes('value="1387" selected>11:07\u00a0PM'));
 }
-// Friendly program names: the engine's display name wins, else no ".exe" and a capital.
+// Friendly program names: the engine's display name wins, else its name for the file, else no ".exe" and a capital.
 eq("showName display", ui.showName("vlc.exe", "VLC media player"), "VLC media player");
-eq("showName exe", ui.showName("calculatorapp.exe"), "Calculatorapp");
-eq("showName bare program", ui.showName("vlc"), "Vlc");
+eq("showName exe", ui.showName("calculatorapp.exe"), "Calculator");
+eq("showName bare program", ui.showName("vlc"), "VLC media player");
+eq("showName unknown program", ui.showName("sumthing.exe"), "Sumthing");
 eq("showName site unchanged", ui.showName("youtube.com"), "youtube.com");
 eq("showName offline study", ui.showName("Offline (self-reported)"), "Offline study");
 {
@@ -469,7 +470,7 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   check("record: programs can be marked too", t.includes('data-host="vlc.exe"'));
   check("record: essential rows say where to change", text(t).includes("Essential Change on Rules") && !t.includes('data-host="notepad.exe"'));
   check("record: no Counted-as column", !t.includes(">Counted as<"));
-  check("record: friendly program names", text(t).includes("Vlc") && text(t).includes("Notepad") && !text(t).includes("vlc.exe"));
+  check("record: friendly program names", text(t).includes("VLC media player") && text(t).includes("Notepad") && !text(t).includes("vlc.exe"));
   {
     const u = ui.siteGroups([{ s: iso(-20), e: iso(-10), b: "untracked", l: "Study Guard was not running", w: "Untracked counts as off-task" }], [], true)[0];
     check("record: not tracked named so (N3)", u.name === "Not tracked" && /Counts toward the off-task limit/.test(u.why), JSON.stringify([u.name, u.why]));
@@ -514,11 +515,20 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   check("rules: units as suffixes", h.includes('<span class="suffix"><input type="number" id="s-limitMin"'));
   check("rules: section cards with titles", (h.match(/class="card-title"/g) || []).length === 5);
   check("rules: no native time fields", !h.includes('type="time"') && h.includes("11\u00a0PM"));
+  // B16: the PDF-name rule has its own checkbox under PDF files; an engine that doesn't send it reads as on.
+  const pdf = h.slice(h.indexOf('id="pdf"'));
+  check("B16 PDF-name checkbox under PDF files", /<input type="checkbox" id="pdfName" checked> A PDF named after a subject counts as study/.test(pdf), pdf.slice(0, 1200));
+  const off = ui.rulesHtml(Object.assign(JSON.parse(JSON.stringify(s.settings)), { pdfNameStudy: false }), s);
+  check("B16 off stays off", /id="pdfName" >/.test(off));
+  check("B16 switching it back on starts tomorrow", ui.looser("pdfNameStudy", false, true) && !ui.looser("pdfNameStudy", true, false) && !ui.looser("pdfNameStudy", undefined, true));
+  // Number fields: the unit in a fixed slot, the number right-aligned against it.
+  const css = fs.readFileSync(require("path").join(require("path").dirname(process.argv[2]), "style.css"), "utf8");
+  check("rules: unit in a fixed slot", /\.field \.suffix span \{[^}]*width: 64px/.test(css) && /\.suffix input \{[^}]*text-align: right/.test(css));
   // N6: Claude study pages sit inside the off-task claude.ai/* rule but keep their own row under Study.
   const cl = [
     { id: "claude-artifact", kind: "site", pattern: "claude.ai/artifact/*", cat: "study", enabled: true, note: "Your Claude study pages" },
     { id: "claude-chat", kind: "site", pattern: "claude.ai/*", cat: "offtask", enabled: true, note: "Claude chat" },
-    { id: "bhaskar", kind: "site", pattern: "*.bhaskar.com/*", cat: "study", subject: "Newspaper", enabled: false, note: "Hindi newspaper, 60 min a day (switch on in Setup)" },
+    { id: "bhaskar", kind: "site", pattern: "*.bhaskar.com/*", cat: "study", subject: "Newspaper", capMin: 60, enabled: false, note: "Hindi newspaper, 60 min a day (switch on in Setup)" },
     { id: "bhaskar-ent", kind: "site", pattern: "*.bhaskar.com/entertainment/*", cat: "offtask", enabled: true, note: "Entertainment pages of the newspaper" },
   ];
   eq("parentOf: study page not folded under off-task", ui.parentOf(cl, cl[0]), -1);
@@ -528,9 +538,30 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   check("rules: one header per kind, Study · count", text(lh).includes("Study · 2") && text(lh).includes("Off-task · 1") && !lh.includes('<span class="pill study">Study</span>'), text(lh).slice(0, 200));
   check("rules: claude study pages listed under Study", studyGroup.includes("Your Claude study pages"), text(lh));
   check("rules: off-task claude.ai says except", text(lh).includes("Except claude.ai/artifact: study"), text(lh));
-  check("rules: Hindi rows say tick to switch on", text(lh).includes("(tick to switch on)") && !text(lh).includes("in Setup"));
+  check("rules: Hindi rows say tick to switch on, once, without the cap again", text(lh).includes("Dainik Bhaskar (Hindi) Hindi newspaper \u00b7 tick to switch on Newspaper 60 min a day") && !text(lh).includes("in Setup") && (text(lh).match(/60 min a day/g) || []).length === 1, text(lh));
+  // Programs: the friendly name in bold, the program file as the mono subline.
+  const ap = [
+    { id: "calc", kind: "app", pattern: "calculatorapp.exe", cat: "essential", enabled: true, note: "Calculator" },
+    { id: "calc-old", kind: "app", pattern: "calc.exe", cat: "essential", enabled: true, note: "Calculator" },
+    { id: "phone-link", kind: "app", pattern: "phoneexperiencehost.exe", cat: "essential", enabled: true, note: "Phone Link, for calls" },
+    { id: "", kind: "app", pattern: "mytool.exe", cat: "offtask", enabled: true },
+  ];
+  const ah = ui.ruleListHtml({ rules: ap });
+  check("rules: programs by friendly name, file as subline", ah.includes('<b>Calculator</b><span class="mono">calculatorapp.exe</span>') && ah.includes('<b>Calculator</b><span class="mono">calc.exe</span>')
+    && ah.includes('<b>Phone Link</b><span class="mono">phoneexperiencehost.exe</span>') && ah.includes('<b>Mytool</b><span class="mono">mytool.exe</span>'), ah);
 }
 
+{
+  // The web's friendly program names are the engine's (core/format.go friendlyNames), entry for entry.
+  const pth = require("path"), go = pth.join(pth.dirname(process.argv[2]), "..", "..", "core", "format.go");
+  if (fs.existsSync(go)) {
+    const src = fs.readFileSync(go, "utf8");
+    const blk = src.slice(src.indexOf("var friendlyNames = "), src.indexOf("\n}\n", src.indexOf("var friendlyNames = ")));
+    const want = {};
+    for (const m of blk.matchAll(/^\s*"([^"]+)":\s*"([^"]+)",/gm)) want[m[1]] = m[2];
+    eq("APP_NAMES equal core friendlyNames", JSON.stringify(Object.entries(ui.APP_NAMES).sort()), JSON.stringify(Object.entries(want).sort()));
+  }
+}
 // ---------- Real engine output ----------
 // ---------- Round 5 ----------
 {
