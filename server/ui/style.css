@@ -15,6 +15,7 @@
   --untracked: repeating-linear-gradient(45deg, #5B6570 0 2px, #F1F3F5 2px 6px);
   --sgoff: repeating-linear-gradient(45deg, #C3CAD1 0 2px, #FFFFFF 2px 6px);
   --self: #8FC7A7;
+  --chip-locked: #F1F3F4; --subj-on: #E6F4EC;
   --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%235B6570' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
   --shadow-dlg: 0 8px 24px rgba(0, 0, 0, .12);
   --font: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -36,6 +37,7 @@
     --untracked: repeating-linear-gradient(45deg, #A6AEB6 0 2px, #1E2327 2px 6px);
     --sgoff: repeating-linear-gradient(45deg, #4A535C 0 2px, #171B1F 2px 6px);
     --self: #2B6B47;
+    --chip-locked: #262C32; --subj-on: #12291D;
     --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23A6AEB6' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
     --shadow-dlg: 0 8px 24px rgba(0, 0, 0, .4);
   }
@@ -78,9 +80,18 @@ main { max-width: 1120px; margin: 0 auto; padding: 24px 24px 96px; }
 .sec-title { font: 600 13px/18px var(--font); color: var(--text-2); }
 .card-title { font: 600 17px/24px var(--font-display); color: var(--text); }
 .card { scroll-margin-top: 72px; }
+/* A review table's head (Today's "Review your day", Record's "Is each one right?"): title, 8px, helper, 16px,
+   the table's column header. The title's 32px line box matches the toggle beside it (its 18px text box sits
+   7px inside), so 1px more puts the helper 8px under the title's text. */
+.review-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; align-items: center; margin-bottom: 16px; }
+.review-head > h2 { grid-row: 1; grid-column: 1; line-height: 32px; }
+.review-head > .seg { grid-row: 1; grid-column: 2; }
+.review-head > .meta { grid-row: 2; grid-column: 1; margin-top: 1px; }
+.review-msg { margin-bottom: 16px; }
 .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; min-height: 32px; }
 .page-title { font: 600 22px/28px var(--font-display); }
-.page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+/* Every tab's title row is 40px, with or without a button in it, so the title never moves between tabs. */
+.page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; min-height: 40px; }
 .meta { font: 400 13px/18px var(--font); color: var(--text-2); }
 .cap { font: 400 12px/16px var(--font); color: var(--text-3); }
 .muted { color: var(--text-2); }
@@ -110,8 +121,10 @@ button:disabled { opacity: .5; cursor: default; filter: none; }
 .seg button.is-study[aria-pressed="true"] { color: var(--study-text); }
 .seg button.is-off[aria-pressed="true"] { color: var(--off-text); }
 .lock { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-3); white-space: nowrap; }
-.lock svg { width: 14px; height: 14px; }
 .lock a { color: var(--text-2); }
+/* A kind that changes on Rules (or never): the grey chip, a 12px lock inside it. */
+.pill.locked { gap: 4px; background: var(--chip-locked); color: var(--text-2); }
+.pill.locked svg { width: 12px; height: 12px; color: var(--text-3); }
 
 /* ---------- inputs ---------- */
 input, select, textarea { font: 400 15px/22px var(--font); color: var(--text); background: var(--field); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; min-height: 40px; }
@@ -125,6 +138,9 @@ input[type=checkbox], input[type=radio] { width: 18px; height: 18px; min-height:
 .suffix { display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 8px; background: var(--field); overflow: hidden; height: 40px; }
 .suffix:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .suffix input { border: 0; border-radius: 0; width: 64px; text-align: right; padding: 0 6px 0 8px; outline: none; min-height: 0; height: 38px; background: transparent; }
+/* Rules: every number field is one 112px box, the unit right-aligned inside, so the column has one edge. */
+.field .suffix { width: 112px; flex: none; }
+.field .suffix input { flex: 1 1 auto; width: 0; min-width: 0; }
 .suffix span { padding: 0 10px 0 0; color: var(--text-2); font-size: 14px; white-space: nowrap; }
 .check-label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 
@@ -140,7 +156,8 @@ input[type=checkbox], input[type=radio] { width: 18px; height: 18px; min-height:
 .chip .arrow { color: var(--text-3); font-weight: 400; }
 
 /* ---------- state strip (one line, coloured by meaning) ---------- */
-.strip { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 6px 6px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
+/* 64px high with 12px all round: a 40px button sits 12px from every edge, as on the away question. */
+.strip { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 12px 12px 12px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
 .strip .ic { width: 20px; height: 20px; flex: none; color: var(--text-3); }
 .strip .txt { flex: 1; min-width: 0; padding: 4px 0; }
 .strip b { font-weight: 600; }
@@ -300,6 +317,8 @@ tr.link:hover td { background: var(--surface-2); }
 tr.link td:first-child a { color: var(--text); text-decoration: none; font-weight: 600; }
 tr.link td:first-child a:hover { text-decoration: underline; }
 .over { color: var(--off-text); font-weight: 600; }
+/* Over the limit with "only remind me": nothing is blocked, so amber, never red. */
+.over.remind { color: var(--warn-text); }
 svg.chev { width: 12px; height: 12px; flex: none; transition: transform .15s; }
 details[open] > summary svg.chev { transform: rotate(180deg); }
 details.more-info { margin-top: 12px; }
@@ -327,10 +346,11 @@ details.stretch ul { list-style: none; padding: 4px 0 0; margin: 0; font-size: 1
 .chart .goal span { position: absolute; left: -40px; top: -9px; width: 32px; text-align: right; font: 600 12px/16px var(--font); color: var(--accent); }
 .bars { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); align-items: end; }
 .bars .col { position: relative; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
-.bars .bar { width: 32px; background: var(--study); border-radius: 6px 6px 0 0; }
+/* flex: none: a bar over the goal keeps its true height; its number rises into the chart's top margin. */
+.bars .bar { width: 32px; flex: none; background: var(--study); border-radius: 6px 6px 0 0; }
 .bars .today-dot { position: absolute; bottom: -7px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--accent); }
 /* A bar's number sits on its own patch of card, so the goal line passes behind it, never through it. */
-.bars .val { position: relative; z-index: 3; font: 600 12px/16px var(--font); color: var(--text); margin-bottom: 2px; padding: 1px 4px; border-radius: 4px; background: var(--surface); white-space: nowrap; display: inline-flex; align-items: center; gap: 2px; }
+.bars .val { flex: none; position: relative; z-index: 3; font: 600 12px/16px var(--font); color: var(--text); margin-bottom: 2px; padding: 1px 4px; border-radius: 4px; background: var(--surface); white-space: nowrap; display: inline-flex; align-items: center; gap: 2px; }
 .gtick { width: 12px; height: 12px; flex: none; color: var(--study-text); }
 .bars .val.none { color: var(--text-3); font-weight: 400; }
 .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin: 10px 0 0 40px; text-align: center; }
@@ -453,8 +473,11 @@ dialog input.wide { margin-top: 8px; }
 .subj legend { font: 600 14px/20px var(--font); color: var(--text); margin-bottom: 8px; padding: 0; }
 .subj label { position: relative; }
 .subj input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.subj span { display: inline-flex; align-items: center; height: 32px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--border); font: 600 13px/18px var(--font); cursor: pointer; }
-.subj input:checked + span { background: var(--study-soft); color: var(--study-text); border-color: var(--study); }
+.subj span { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--border); font: 600 13px/18px var(--font); cursor: pointer; }
+.subj span svg { display: none; width: 14px; height: 14px; flex: none; margin-left: -2px; }
+/* The picked subject: a check before its name, a 1.5px green edge and a green fill. */
+.subj input:checked + span { background: var(--subj-on); color: var(--study-text); border: 1.5px solid var(--study); padding: 0 13.5px; }
+.subj input:checked + span svg { display: block; }
 /* The ring shows only once he moves with the keyboard (dialog.kb), not on the chip picked for him. */
 dialog.kb .subj input:focus + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 .err { color: var(--off-text); font-weight: 600; min-height: 22px; margin-top: 8px; }

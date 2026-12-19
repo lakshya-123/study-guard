@@ -96,7 +96,11 @@ function fmtStamp(s) {
 const SELF = "Offline study"; // one name for self-reported time
 // One reason for "Not tracked" everywhere (Record rows, events, legend, Rules): never "couldn't see", which
 // sounds like Study Guard's own fault (that is "Study Guard was off", and never charged).
-const NOT_TRACKED_WHY = "Study Guard wasn't running. Counts toward the off-task limit.";
+const NOT_TRACKED_WHY = "Study Guard wasn't running (closed or stopped). Counts toward the off-task limit.";
+// "Study Guard was off": it stopped by itself, so the time is never charged.
+const SG_OFF_WHY = "Study Guard stopped by itself (its own fault). Not charged to you.";
+// Study Guard's own window: always Essential, never marked, never a Chrome page.
+const OURS_WHY = "Study Guard's own window \u00b7 always essential";
 const MARKS_A_DAY = 3; // core.MaxMarksPerDay
 // cleanLabel: the engine's old name for self-reported time, in the app's one name.
 const cleanLabel = (l) => String(l || "").replace(/^Offline \(self-reported\)$/, SELF).replace(/^Playing: /, "");
@@ -331,7 +335,7 @@ function stateOf(s) {
       const subs = subjectList();
       const pick = subs.includes(awaySubject) ? awaySubject : subs[0];
       return { tone: "warn", icon: "book", pick: true, html: `<b>Which subject?</b> <span class="sub">${esc(fmtMs(s.prompt.ms))} counts as ${SELF}.${by}</span>
-        <div class="subj inline-subj" role="radiogroup" aria-label="Subject">${subs.map((x, i) => `<label><input type="radio" name="awaySub" value="${esc(x)}" data-key="awaySub${i}" ${x === pick ? "checked" : ""}><span>${esc(x)}</span></label>`).join("")}</div>`,
+        <div class="subj inline-subj" role="radiogroup" aria-label="Subject">${subs.map((x, i) => `<label><input type="radio" name="awaySub" value="${esc(x)}" data-key="awaySub${i}" ${x === pick ? "checked" : ""}><span>${icon("tick", "")}${esc(x)}</span></label>`).join("")}</div>`,
         acts: [{ act: "awayBack", label: "Back" }, { act: "awayYesGo", label: `Count as ${SELF}`, primary: true }] };
     }
     return { tone: "warn", icon: "info", html: `<b>Were you studying while away?</b> <span class="sub">You were away for ${esc(fmtMs(s.prompt.ms))}.${by} Books and paper count as ${SELF}; breaks don't use off-task time.</span>`,
@@ -646,19 +650,33 @@ function timelineHtml(segs, opt) {
 }
 // legendHtml: every colour the bar can show, with its time. ms: bucket times; x: { studyMin, usedMin, selfMs,
 // faultMs, hasOff }. With usedMin, off-task and not tracked are offParts of it, so they add up to the hero.
-function legendHtml(ms, x) {
+// legendMins: the minutes the legend shows for each bucket (the one source the rows below it add up to).
+function legendMins(ms, x) {
   ms = ms || {};
   x = x || {};
-  const parts = [];
   const p = num(x.usedMin) !== null ? offParts(ms, x.usedMin) : null;
-  // A bucket with time below a minute says "under 1 min", never "0 min" beside a sliver of colour.
-  const val = (min, raw) => (min === 0 && raw > 0 ? "under 1 min" : fmtMin(min));
-  for (const [b, name] of BUCKETS) {
-    if (b !== "study" && b !== "offtask" && !(ms[b] > 0)) continue;
+  const out = {};
+  for (const [b] of BUCKETS) {
     let min = floorMin(ms[b]);
     if (b === "study" && num(x.studyMin) !== null) min = x.studyMin;
     if (p && b === "offtask") min = p.off;
     if (p && b === "untracked") min = p.unt;
+    out[b] = { min, ms: Math.max(0, Number(ms[b]) || 0) };
+  }
+  // Offline study is part of study but not a site or program: a table of sites alone leaves it out.
+  out.study.selfMs = Math.max(0, Number(x.selfMs) || 0);
+  return out;
+}
+function legendHtml(ms, x) {
+  ms = ms || {};
+  x = x || {};
+  const parts = [];
+  const mins = legendMins(ms, x);
+  // A bucket with time below a minute says "under 1 min", never "0 min" beside a sliver of colour.
+  const val = (min, raw) => (min === 0 && raw > 0 ? "under 1 min" : fmtMin(min));
+  for (const [b, name] of BUCKETS) {
+    if (b !== "study" && b !== "offtask" && !(ms[b] > 0)) continue;
+    const min = mins[b].min;
     const v = val(min, ms[b] || 0);
     // Offline study is part of study, drawn a lighter green on the bar: its own swatch inside the study entry.
     const self = b === "study" && floorMin(x.selfMs) > 0 ? ` <span class="tail">· <i class="sw b-study self"></i>${esc(fmtMs(x.selfMs))} offline</span>` : "";
@@ -667,7 +685,7 @@ function legendHtml(ms, x) {
   }
   if (x.faultMs > 0 || x.hasOff) {
     const t = floorMin(x.faultMs) > 0 ? ` <b>${esc(fmtMs(x.faultMs))}</b>` : x.faultMs > 0 ? ` <b>under 1 min</b>` : "";
-    parts.push(`<span title="Time lost while Study Guard itself was off or restarting. It isn't charged to you."><i class="sw b-off"></i>Study Guard was off${t} <span class="tail">· not charged</span></span>`);
+    parts.push(`<span title="${esc(SG_OFF_WHY)}"><i class="sw b-off"></i>Study Guard was off${t} <span class="tail">· not charged</span></span>`);
   }
   return `<div class="legend">${parts.join("")}</div>`;
 }
@@ -751,10 +769,11 @@ function todayHtml(s) {
     ${timelineHtml(s.timeline, { now: nowAt() })}
     ${legendHtml(ms, { studyMin: n.studyMin, usedMin: n.usedMin, selfMs: s.selfMs, faultMs: s.faultMs, hasOff })}</section>`);
   if (s.watchOnly) {
-    parts.push(`<section class="card" aria-labelledby="rvT"><div class="sec-head"><h2 class="sec-title" id="rvT">Review your day</h2></div>
-      <p class="meta">Is each site counted the right way? What you mark applies at once today.</p>
-      ${markMsg ? `<p class="notice" role="status" style="margin-top:12px">${esc(markMsg)}</p>` : ""}
-      <div style="margin-top:8px">${review === null ? `<p class="empty">Loading…</p>` : siteTable(siteGroups([], review, true), true)}</div></section>`);
+    // Title, 8px, helper, 16px, the table's header: one rhythm with Record's "Is each one right?".
+    parts.push(`<section class="card" aria-labelledby="rvT"><div class="review-head"><h2 class="sec-title" id="rvT">Review your day</h2>
+      <p class="meta">Is each site counted the right way? What you mark applies at once today.</p></div>
+      ${markMsg ? `<p class="notice review-msg" role="status">${esc(markMsg)}</p>` : ""}
+      ${review === null ? `<p class="empty">Loading…</p>` : siteTable(siteGroups([], review, true, legendMins(ms, { studyMin: n.studyMin, usedMin: n.usedMin, selfMs: s.selfMs })), true)}</section>`);
   }
   const tab = whereTab === "off" ? "off" : "study";
   parts.push(`<div class="cols">
@@ -974,7 +993,7 @@ function openOffline() {
   if (!(snap.settings || {}).offlineEnabled) { toast(SELF + " is turned off on Rules."); return; }
   const subs = subjectList();
   const pick = defaultSubject();
-  $("#offSubject").innerHTML = `<legend>Subject</legend>` + subs.map((x, i) => `<label><input type="radio" name="offSub" value="${esc(x)}" id="offSub${i}" ${x === pick ? "checked" : ""}><span>${esc(x)}</span></label>`).join("");
+  $("#offSubject").innerHTML = `<legend>Subject</legend>` + subs.map((x, i) => `<label><input type="radio" name="offSub" value="${esc(x)}" id="offSub${i}" ${x === pick ? "checked" : ""}><span>${icon("tick", "")}${esc(x)}</span></label>`).join("");
   $("#offErr").textContent = "";
   $("#offDlg").classList.remove("kb");
   $("#offDlg").showModal();
@@ -1078,11 +1097,28 @@ function weekHtml(days, s, prevDays) {
   if (st.underRow >= 2) foot.push(`Within the off-task limit: <b>${st.underRow} days in a row</b>`);
   const anyMet = st.rows.some((r) => r.met);
   const anyPass = st.rows.some((r) => r.d.passes > 0);
-  const trs = st.rows.slice().reverse().map((r) => {
+  // Days with no record next to each other share one row ("Wed 9 Dec to Sat 12 Dec").
+  const runs = [];
+  for (const r of st.rows.slice().reverse()) {
+    const last = runs[runs.length - 1];
+    if (!r.has && last && !last.has) last.first = r; else runs.push(r.has ? r : { has: false, d: r.d, first: r });
+  }
+  const remind = s.mode !== "block";
+  const trs = runs.map((r) => {
+    if (!r.has) {
+      const when = r.first.d.day === r.d.day ? fmtDay(r.d.day) : fmtDay(r.first.d.day) + " to " + fmtDay(r.d.day);
+      return `<tr><td class="num">${esc(when)}</td><td class="r muted" colspan="${anyPass ? 4 : 3}">No record</td><td class="tops"></td><td class="go"></td></tr>`;
+    }
     const subj = (r.d.subjects || []).slice(0, 3).map((x) => esc(cleanLabel(x.label))).join(", ");
-    if (!r.has) return `<tr><td>${esc(fmtDay(r.d.day))}</td><td class="r muted" colspan="${anyPass ? 4 : 3}">No record</td><td class="tops"></td><td class="go"></td></tr>`;
     const self = r.d.selfMs > 0 ? `<span class="why">${esc(fmtMs(r.d.selfMs))} offline</span>` : "";
-    return `<tr class="link" data-href="#check/${esc(r.today ? "" : r.d.day)}"><td><a href="#check/${esc(r.today ? "" : r.d.day)}">${r.today ? "Today" : esc(fmtDay(r.d.day))}</a></td><td class="r num">${esc(fmtMin(r.study))}${self}</td><td class="r num${r.under ? "" : " over"}">${esc(r.off)} / ${esc(r.limit)} min</td><td class="r num">${esc(fmtMs((r.d.ms || {}).away || 0))}</td>${anyPass ? `<td class="r num">${r.d.passes || 0}</td>` : ""}<td class="tops muted">${subj}</td><td class="go" aria-hidden="true">›</td></tr>`;
+    // A practice day blocks nothing: its off-task time "would have counted", never "0 / 30 min".
+    // Today over the limit in remind mode is amber: nothing is blocked.
+    const offCell = r.today && s.watchOnly
+      ? `<td class="r num">${esc(fmtMin(r.off))} <span class="muted">would have counted</span></td>`
+      : r.today && !r.under && remind
+        ? `<td class="r num over remind" title="Over the limit. Nothing is blocked: reminders only.">${esc(r.off)} / ${esc(r.limit)} min</td>`
+        : `<td class="r num${r.under ? "" : " over"}">${esc(r.off)} / ${esc(r.limit)} min</td>`;
+    return `<tr class="link" data-href="#check/${esc(r.today ? "" : r.d.day)}"><td><a href="#check/${esc(r.today ? "" : r.d.day)}">${r.today ? "Today" : esc(fmtDay(r.d.day))}</a></td><td class="r num">${esc(fmtMin(r.study))}${self}</td>${offCell}<td class="r num">${esc(fmtMs((r.d.ms || {}).away || 0))}</td>${anyPass ? `<td class="r num">${r.d.passes || 0}</td>` : ""}<td class="tops muted">${subj}</td><td class="go" aria-hidden="true">›</td></tr>`;
   }).join("");
   return `<div class="stack${s.watchOnly ? " calm" : ""}">
     <div class="page-head"><h1 class="page-title">Week</h1><span class="meta">Last 7 days</span></div>
@@ -1127,7 +1163,7 @@ function whyOf(g, s) {
     case "offtask": return "Not on your study list";
     case "essential": return "Essential: counts as neither study nor off-task";
     case "away": return `No keyboard or mouse for ${idle} min`;
-    case "off": return "Study Guard was off. Not charged to you.";
+    case "off": return SG_OFF_WHY;
   }
   return "";
 }
@@ -1147,7 +1183,11 @@ function noStudyMark(name, s) {
 // review rows (rv) give the sites and programs with their exact time and whether "Study" may be offered;
 // the stretches attach to them, and everything else (away, offline study, not tracked) is added from the
 // stretches, so the rows add up to the day's summary.
-function siteGroups(segs, rv, today) {
+//
+// tot (legendMins of the same day) makes the rows add up to the legend above them: each bucket's rows are
+// floored, then the minutes still missing go one each to the rows with the largest leftover seconds
+// (largest remainder). Minutes no row can take (items too short or too many to list) become one "Other" row.
+function siteGroups(segs, rv, today, tot) {
   segs = (segs || []).filter((g) => g.b !== "off");
   const groups = [];
   const find = (name, b) => groups.find((x) => normName(x.name) === normName(name) && x.bucket === b);
@@ -1174,11 +1214,46 @@ function siteGroups(segs, rv, today) {
     if (twin) x.part = x.bucket === "study" ? "study pages" : x.bucket === "essential" ? "essential pages" : "other pages";
   }
   for (const x of groups) {
+    x.ours = ourOwn(x);
     const w = x.segs.find((g) => g.w);
     x.why = whyOf(w || x.segs[0] || { b: x.bucket, l: x.name, self: x.self }, snap);
-    if (chromeOnly(x) && !w) x.why = "The Chrome extension wasn't connected, so the page in front isn't known";
+    if (x.ours) x.why = OURS_WHY;
+    else if (chromeOnly(x) && !w) x.why = "The Chrome extension wasn't connected, so the page in front isn't known";
+    // An off-task row "Study" isn't offered for is on the off-task list: say that, not "not on your study list".
+    else if (!w && x.bucket === "offtask" && x.kind !== "other" && !canStudy(x, snap)) x.why = "On your off-task list";
+    // "Calculator: Essential: Calculator" says the name twice: the rule's note is only the name again.
+    const m = /^Essential: (.+)$/.exec(x.why);
+    if (m && normName(m[1]) === normName(showName(x.name, x.display))) x.why = "Essential: on your list";
   }
-  return groups.filter((x) => x.ms > 0 || x.segs.length).sort((a, b) => b.ms - a.ms);
+  const out = groups.filter((x) => x.ms > 0 || x.segs.length).sort((a, b) => b.ms - a.ms);
+  if (tot) {
+    for (const [b] of BUCKETS) {
+      const rows = out.filter((x) => x.bucket === b);
+      if (!rows.length || !tot[b]) continue;
+      // Offline study with no row of its own (Today's review lists sites and programs only) isn't owed to the rows.
+      const skip = b === "study" && !rows.some((x) => x.self) ? tot[b].selfMs || 0 : 0;
+      const target = Math.max(0, tot[b].min - floorMin(skip));
+      let need = target;
+      for (const x of rows) { x.min = floorMin(x.ms); need -= x.min; }
+      const cand = rows.filter((x) => x.ms % 60000 > 0).sort((p, q) => (q.ms % 60000) - (p.ms % 60000));
+      for (let i = 0; i < cand.length && need > 0; i++, need--) cand[i].min++;
+      // Rows over the legend (seconds counted twice at an edge): take back from the smallest leftovers.
+      const back = rows.filter((x) => x.min > 0).sort((p, q) => (p.ms % 60000) - (q.ms % 60000));
+      for (let i = 0; i < back.length && need < 0; i++, need++) back[i].min--;
+      if (need > 0) out.push({ name: "Other", kind: "other", bucket: b, ms: need * 60000, min: need, segs: [], other: true, why: "Short visits, too small to list one by one" });
+    }
+  }
+  return out;
+}
+// ourOwn: Study Guard's own window (the engine's Chrome row "Study Guard", or the program studyguard.exe).
+function ourOwn(x) {
+  const n = normName(x && x.name);
+  return n === "study guard" || n === "studyguard" || (!!x && x.kind !== "site" && /^study guard$/i.test(String(x.display || "").trim()));
+}
+// rowTime: a row's minutes as shown (its share after rounding, when the rows were made to add up).
+function rowTime(x) {
+  if (num(x.min) === null) return fmtSmall(x.ms);
+  return x.min === 0 && x.ms > 0 ? "under 1 min" : fmtMin(x.min);
 }
 // canStudy: may "Study" be offered for this row today? The engine says so on review rows (canMarkStudy);
 // otherwise its noStudyMark list (or, from an older engine, the off-task rules) decides.
@@ -1191,15 +1266,23 @@ function canStudy(x, s) {
 // was in front ("Chrome (other pages)", or the engine's "browser" row). Marking it would mark every page at
 // once, so its mark is locked and the way out is connecting the extension.
 function chromeOnly(x) {
+  if (ourOwn(x)) return false;
   if (x.kind === "browser") return true;
   return x.kind === "app" && /^(google )?chrome(\.exe)?$/i.test(cleanLabel(x.name).replace(/\s*\(.*\)$/, ""));
 }
 // markCtl: Study / Not study for one site or program today, or why it can't change here.
+// lockChip: how a row counts when it can't be changed here: a grey chip with a 12px lock, then where to
+// change it (if anywhere). The same chip shape as the bucket chips, so the column reads as one list of chips.
+function lockChip(how, title, link) {
+  return `<span class="lock" title="${esc(title)}"><span class="pill locked">${icon("lock", "")}${esc(how)}</span>${link ? ` ${link}` : ""}</span>`;
+}
 function markCtl(x, key) {
   const s = snap || {};
+  // Study Guard's own window is always Essential: nothing to change, nothing to connect.
+  if (x.ours) return lockChip("Essential", "Study Guard's own window always counts as essential.", "");
   if (chromeOnly(x)) {
     const how = x.bucket === "offtask" ? "Off-task" : bucketName(x.bucket);
-    return `<span class="lock" title="Chrome's pages can't be marked one by one until the extension is connected.">${icon("lock", "")}${esc(how)} · <a href="#setup">Connect Chrome</a></span>`;
+    return lockChip(how, "Chrome's pages can't be marked one by one until the extension is connected.", `<a href="#setup">Connect Chrome</a>`);
   }
   if (x.kind !== "site" && x.kind !== "app") return "";
   const mine = x.marked || (s.marked || []).includes(x.name);
@@ -1207,7 +1290,7 @@ function markCtl(x, key) {
   // Essential rows, and sites an off-task rule covers, change on Rules only: say how they count and where.
   if (!study && (x.bucket === "essential" || !canStudy(x, s))) {
     const how = x.bucket === "offtask" ? "Off-task" : bucketName(x.bucket);
-    return `<span class="lock" title="${esc("\u201cStudy\u201d isn't offered for " + showName(x.name, x.display) + " here. Change it on Rules.")}">${icon("lock", "")}${esc(how)} · <a href="#rules">Change on Rules</a></span>`;
+    return lockChip(how, "\u201cStudy\u201d isn't offered for " + showName(x.name, x.display) + " here. Change it on Rules.", `<a href="#rules">Change on Rules</a>`);
   }
   const noMarks = !s.watchOnly && (s.marksLeft || 0) <= 0;
   const offOn = !study && x.bucket === "offtask";
@@ -1224,9 +1307,10 @@ function siteTable(groups, today) {
     const stretches = x.segs.length ? `<details class="stretch"><summary>${plural(x.segs.length, "stretch", "stretches")}</summary><ul>${x.segs.slice(0, 40).map((g) => `<li>${esc(fmtClock(g.s))} to ${esc(fmtClock(g.e))}, ${esc(fmtSmall(new Date(g.e) - new Date(g.s)))}</li>`).join("")}</ul></details>` : "";
     const mine = x.marked || ((snap || {}).marked || []).includes(x.name);
     const name = x.kind === "other" ? cleanLabel(x.name) : showName(x.name, x.display);
-    const how = today && x.kind !== "other" ? markCtl(x, "m" + i) || `<span class="pill ${esc(x.bucket)}">${esc(bucketName(x.bucket))}</span>` : `<span class="pill ${esc(x.bucket)}">${esc(bucketName(x.bucket))}</span>`;
+    const chip = `<span class="pill ${esc(x.bucket)}">${esc(bucketName(x.bucket))}</span>`;
+    const how = x.ours ? markCtl(x) : today && x.kind !== "other" ? markCtl(x, "m" + i) || chip : chip;
     return `<tr><td class="name"><b>${esc(name)}</b>${x.part ? ` <span class="muted">(${esc(x.part)})</span>` : ""}${mine ? ` <span class="pill accent">Marked by you</span>` : ""}<span class="why">${esc(x.why)}</span>${stretches}</td>
-      <td class="r num">${esc(fmtSmall(x.ms))}</td>
+      <td class="r num">${esc(rowTime(x))}</td>
       <td class="acts">${how}</td></tr>`;
   }).join("");
   return `<div class="tbl-wrap"><table class="site-tbl"><thead><tr><th scope="col">Site or program</th><th scope="col" class="r">Time</th><th scope="col" class="r">Counts as</th></tr></thead><tbody>${body}</tbody></table></div>`;
@@ -1252,10 +1336,12 @@ function recordHtml(d, rv, day, msg) {
   const goal = d.goalMin || nums(s).goalMin;
   const limit = d.limitMin || nums(s).limitMin;
   const off = today ? nums(s).usedMin : floorMin((ms.offtask || 0) + (ms.untracked || 0));
+  // Today over the limit with "only remind me" (or on a practice day): amber, and said plainly.
+  const remindOver = today && off > limit && (s.watchOnly || s.mode !== "block");
   const goalTxt = goal ? (study >= goal ? `<span class="pill study">Goal met</span>` : today ? "" : `<span class="pill">Goal not met</span>`) : "";
   const chip = today ? (s.watchOnly ? `<span class="pill accent" title="${esc(`From tomorrow you get ${MARKS_A_DAY} a day.`)}">Marks are free today</span>` : `<span class="pill accent">${esc(plural(s.marksLeft || 0, "mark", "marks"))} left today</span>`) : "";
   const mode = recMode === "time" ? "time" : "site";
-  const groups = siteGroups(segs, today ? rv : null, today);
+  const groups = siteGroups(segs, today ? rv : null, today, legendMins(ms, { studyMin: study, usedMin: off, selfMs: d.selfMs }));
   const titles = (d.titles || []).slice().sort((a, b) => b.ms - a.ms).map((t) => `<li><div class="l"><span>${esc(t.t)} <span class="muted">· ${esc(t.l)}</span></span><b>${esc(fmtMs(t.ms))}</b></div></li>`).join("");
   const evs = (d.events || []).slice(-60).reverse().map(eventText).map((e) => `<li><span class="t">${esc(e.t)}</span><span>${esc(e.text)}</span></li>`).join("");
   const next = addDays(day, 1);
@@ -1265,13 +1351,13 @@ function recordHtml(d, rv, day, msg) {
   return `<div class="stack${today && s.watchOnly ? " calm" : ""}">
     <div class="page-head"><h1 class="page-title">Record</h1>
       <div class="daynav"><a class="btn small nav-arrow" href="#check/${esc(addDays(day, -1))}" aria-label="The day before">‹</a><span class="daypick"><button class="small" id="dayBtn" aria-label="${esc("Pick a day. Showing " + fmtDay(day))}">${esc(fmtDay(day))}</button><input type="date" id="chkDay" tabindex="-1" aria-hidden="true" value="${esc(day)}" max="${esc(s.day || "")}"></span>${later}</div></div>
-    <section class="card"><div class="sec-head"><div class="summary"><span>Studied <b>${esc(fmtMin(study))}</b>${goal ? ` of ${esc(fmtGoal(goal))}` : ""}</span><span>Off-task <b class="${off > limit ? "over" : ""}">${esc(fmtMin(off))}</b> of ${esc(String(limit))} min</span>${goalTxt}</div>${chip}</div>
+    <section class="card"><div class="sec-head"><div class="summary"><span>Studied <b>${esc(fmtMin(study))}</b>${goal ? ` of ${esc(fmtGoal(goal))}` : ""}</span><span>Off-task <b class="${off > limit ? (remindOver ? "over remind" : "over") : ""}">${esc(fmtMin(off))}</b> of ${esc(String(limit))} min${remindOver ? `, nothing is blocked` : ""}</span>${goalTxt}</div>${chip}</div>
       ${timelineHtml(segs, { now: today ? nowAt() : null })}
       ${legendHtml(ms, { studyMin: study, usedMin: off, selfMs: d.selfMs, faultMs: d.faultMs, hasOff: segs.some((g) => g.b === "off") })}</section>
-    <section class="card" aria-labelledby="rcT"><div class="sec-head"><h2 class="sec-title" id="rcT">Is each one right?</h2>
-      <div class="seg" role="group" aria-label="Show the record"><button aria-pressed="${mode === "site"}" data-act="recMode" data-mode="site" data-key="rmS">By site</button><button aria-pressed="${mode === "time"}" data-act="recMode" data-mode="time" data-key="rmT">By time</button></div></div>
-      ${today && mode === "site" ? `<p class="meta" style="margin-bottom:8px">${s.watchOnly ? "What you mark applies at once today." : "\u201cStudy\u201d stops the charge for the rest of today and counts the site as study from tomorrow. \u201cNot study\u201d applies at once."}</p>` : ""}
-      ${msg ? `<p class="notice" role="status" style="margin-bottom:12px">${esc(msg)}</p>` : ""}
+    <section class="card" aria-labelledby="rcT"><div class="review-head"><h2 class="sec-title" id="rcT">Is each one right?</h2>
+      <div class="seg" role="group" aria-label="Show the record"><button aria-pressed="${mode === "site"}" data-act="recMode" data-mode="site" data-key="rmS">By site</button><button aria-pressed="${mode === "time"}" data-act="recMode" data-mode="time" data-key="rmT">By time</button></div>
+      ${today && mode === "site" ? `<p class="meta">${s.watchOnly ? "What you mark applies at once today." : "\u201cStudy\u201d stops the charge for the rest of today and counts the site as study from tomorrow. \u201cNot study\u201d applies at once."}</p>` : ""}</div>
+      ${msg ? `<p class="notice review-msg" role="status">${esc(msg)}</p>` : ""}
       ${mode === "site" ? siteTable(groups, today) : timeTable(segs)}
       ${today ? "" : `<p class="meta" style="margin-top:12px">Something wrong on a past day? Change the site on <a href="#rules">Rules</a>, or tell us on <a href="#help">Help</a>.</p>`}</section>
     ${titles ? `<section class="card" aria-labelledby="ptT"><div class="sec-head"><h2 class="sec-title" id="ptT">Page titles</h2><span class="meta">Claude pages and Gemini</span></div><ul class="rows">${titles}</ul></section>` : ""}
@@ -1328,6 +1414,14 @@ function parentOf(rules, r) {
 }
 // noteText: a rule's note as shown. Setup is no longer a tab, so its old pointer becomes what to do here.
 const noteText = (n) => String(n || "").replace(/\(switch on in Setup\)/i, "(tick to switch on)");
+// noteRepeats: the note only says what the chips beside it already say ("Newspaper, 60 min a day" next to
+// the Newspaper chip and "60 min a day"): the row shows the site address instead.
+function noteRepeats(r) {
+  const norm = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const said = [r.subject, r.cat === "study" ? capText(r) : ""].filter(Boolean).map(norm);
+  const left = String(r.note || "").split(/[,;·]/).map(norm).filter((p) => p && !said.includes(p));
+  return !!said.length && !left.length;
+}
 // looser: whether a new value loosens today's rule (it then starts tomorrow).
 function looser(k, a, b) {
   switch (k) {
@@ -1423,7 +1517,7 @@ function ruleRow(r, i, d, kids, except) {
       <div class="acts"><button class="primary small" data-done="${i}">Done</button><button class="danger small" data-del="${i}">Remove</button></div></div>` : "";
   return `<div class="rule${r.enabled ? "" : " disabled"}" data-row="${i}">
     <input type="checkbox" data-i="${i}" data-k="enabled" ${r.enabled ? "checked" : ""} aria-label="${esc("Use the rule for " + ruleName(r))}">
-    <div class="name"><b>${esc(ruleName(r))}</b>${r.note ? `<span class="meta">${esc(noteText(r.note))}</span>` : `<span class="mono">${esc(r.pattern)}</span>`}${r.enabled ? kidTxt : ""}</div>
+    <div class="name"><b>${esc(ruleName(r))}</b>${r.note && !noteRepeats(r) ? `<span class="meta">${esc(noteText(r.note))}</span>` : `<span class="mono">${esc(r.pattern)}</span>`}${r.enabled ? kidTxt : ""}</div>
     <div class="facts">${facts.join("")}<button class="tertiary small flush" data-edit="${i}" aria-expanded="${open}" aria-label="${esc("Edit " + ruleName(r))}">${open ? "Close" : "Edit"}</button></div>${editor}</div>`;
 }
 function ruleListHtml(d) {
@@ -1639,7 +1733,7 @@ async function renderSetup(step) {
   // Once every check passes, Setup is a summary to come back to, not a "Step 1 of 3" wizard.
   const allSet = setupChecks().every((c) => c[1] === true);
   const head = allSet
-    ? `<div class="page-head"><h1 class="page-title">Setup</h1><span class="badge">${icon("okc", "")}All set</span></div>`
+    ? `<div class="page-head"><h1 class="page-title">Setup</h1></div>`
     : `<div class="page-head"><h1 class="page-title">Set up Study Guard</h1><div class="row"><span class="meta">Step ${setupStep} of 3</span><span class="progress-dots" aria-hidden="true">${[1, 2, 3].map((k) => `<i class="${k <= setupStep ? "on" : ""}"></i>`).join("")}</span></div></div>`;
   let body;
   if (setupStep === 1) {
@@ -1789,7 +1883,7 @@ function helpHtml(inf, probs) {
     <section class="card" aria-labelledby="hpT"><div class="sec-head"><h2 class="card-title" id="hpT">Report a problem</h2></div>
       <p class="muted">If time was counted wrongly, say when and what you were doing. It's saved with today's record in the data folder.</p>
       <label for="probText" class="sr">What went wrong</label>
-      <textarea id="probText" rows="4" style="margin-top:12px;font-family:var(--font);font-size:15px;line-height:22px"></textarea>
+      <textarea id="probText" rows="4" placeholder="For example: 3:10 PM, Calculator counted as essential" style="margin-top:12px;font-family:var(--font);font-size:15px;line-height:22px"></textarea>
       <div class="row" style="margin-top:12px;justify-content:flex-end"><button class="primary" id="probSend">Save the report</button></div>
       ${probs.length ? `<h3 class="sec-title" style="margin-top:20px">Saved reports</h3><ul class="events reports" style="margin-top:8px">${probs.map((p) => `<li><span class="t">${esc(fmtStamp(p.time))}</span><span>${esc(p.text)}</span></li>`).join("")}</ul>` : ""}</section>
     <section class="card" aria-labelledby="haT"><div class="sec-head"><h2 class="card-title" id="haT">About</h2></div>
@@ -1930,7 +2024,7 @@ if (typeof module === "object" && module.exports) {
   // node (server/testdata/ui_check.cjs): the pure parts.
   module.exports = {
     todayHtml, todayKey, weekHtml, weekStats, trendText, recordHtml, rulesHtml, ruleListHtml, subgroupOf, helpHtml, stateOf, nextStep, backLink, paceInfo, nums, siteGroups, siteTable, markCtl, canStudy,
-    noStudyMark, looser, capText, ruleName, parentOf, nestOf, pendingChips, offParts, usedLine, splitLine, usedMeta, chromeOnly, subjectList, showName, timeOptions, legendHtml, timelineHtml, heroHtml, nowHtml, streak,
+    noStudyMark, legendMins, ourOwn, looser, capText, ruleName, parentOf, nestOf, pendingChips, offParts, usedLine, splitLine, usedMeta, chromeOnly, subjectList, showName, timeOptions, legendHtml, timelineHtml, heroHtml, nowHtml, streak,
     fmtMin, fmtMs, fmtSmall, fmtGoal, fmtHour, fmtClock, fmtClockMin, fmtCountdown, fmtDay, fmtStamp, goDur, eventText, cleanLabel, cmpOf, isSiteName, hostOnly,
     setSnap: (s) => { snap = s; snapAt = Date.now(); }, setReview: (r) => { review = r; }, setWeek: (d) => { week = d && { day: snap && snap.day, at: Date.now(), days: d }; },
     setBlockInfo: (b) => { blockInfo = b; }, setupChecksHtml, setInfo: (i) => { info = i; }, placeholderHtml, setConn: (c, n) => { conn = c; fails = n || 0; }, setAwayPick: (id, sub) => { awayPick = id; awaySubject = sub || ""; },
