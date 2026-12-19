@@ -15,19 +15,18 @@
     <div class="num" id="studiedbox"><span class="k">Studied today</span><span class="v study" id="studied"></span></div>
     <div class="num" id="untilbox"><span class="k" id="untilk">Back at</span><span class="v" id="until" role="timer" aria-live="off"></span></div>
   </div>
-  <p class="body"><span id="what"><code id="url"></code> is off-task. </span><span id="ends">Asking Study Guard why…</span></p>
-  <p class="meta" id="pass">A pass, if you have one left, is in Study Guard. After you use it, press "Try this page again".</p>
+  <p class="page" id="page" hidden></p>
+  <p class="body"><span id="what"><span class="site" id="url"></span><span id="tail"> is off-task.</span> </span><span id="ends">Asking Study Guard why…</span></p>
+  <p class="meta" id="pass"><span id="passtext">If you have a pass left, get it in Study Guard, then </span><a id="again" class="link">try this page again</a><span id="passend">.</span></p>
   <div class="foot">
-    <a id="again" class="btn quiet">Try this page again</a>
-    <span class="grow"></span>
     <a id="open" class="btn" target="_blank" rel="noopener">Open Study Guard</a>
     <button id="back" class="primary" type="button">Back to study</button>
   </div>
   <section id="markbox" class="mark" aria-labelledby="markq">
     <p id="markq">Is this page part of your study?</p>
-    <div class="pair" role="group" aria-labelledby="markq">
+    <p class="meta" id="markhelp">It opens now, isn't counted today, and counts as study from tomorrow.</p>
+    <div class="pair">
       <button id="study" type="button">This is study</button>
-      <button id="notstudy" type="button">Not study</button>
     </div>
     <p class="meta" id="marknote" role="status"></p>
   </section>

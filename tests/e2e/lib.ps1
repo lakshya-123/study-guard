@@ -445,7 +445,7 @@ function Wait-Pill([string]$id, [scriptblock]$cond, [string]$what, [double]$sec 
 }
 $global:BlockPage = "chrome-extension://$($global:ExtId)/block.html"
 function BlockPageInfo([string]$id) {
-  $v = Js $id "JSON.stringify({url: location.href, cls: document.body.className, reason: document.getElementById('reason').textContent, ends: document.getElementById('ends').textContent, studied: document.getElementById('studied').textContent, untilk: document.getElementById('untilk').textContent, until: document.getElementById('until').textContent, pass: document.getElementById('pass').textContent, passShown: getComputedStyle(document.getElementById('pass')).display !== 'none', back: document.getElementById('back').textContent, mark: getComputedStyle(document.getElementById('markbox')).display !== 'none', host: document.getElementById('url').textContent})"
+  $v = Js $id "JSON.stringify({url: location.href, cls: document.body.className, reason: document.getElementById('reason').textContent, what: document.getElementById('what').textContent, ends: document.getElementById('ends').textContent, studied: document.getElementById('studied').textContent, untilk: document.getElementById('untilk').textContent, until: document.getElementById('until').textContent, pass: document.getElementById('pass').textContent, passShown: getComputedStyle(document.getElementById('pass')).display !== 'none', back: document.getElementById('back').textContent, mark: getComputedStyle(document.getElementById('markbox')).display !== 'none', host: document.getElementById('url').textContent})"
   return $v | ConvertFrom-Json
 }
 # ExtNumbers: what the extension itself gets back from Study Guard for the tabs it reports now
