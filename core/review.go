@@ -206,6 +206,10 @@ func (e *Engine) noStudyMark() []string {
 	}
 	for k := range e.S.Day.Items {
 		parts := strings.SplitN(k, "|", 3)
+		if len(parts) == 3 && parts[1] == ItemOurs {
+			add(OursItem) // Study Guard's own window is never study
+			continue
+		}
 		if len(parts) != 3 || (parts[1] != ItemSite && parts[1] != ItemApp) || seen[parts[2]] {
 			continue
 		}

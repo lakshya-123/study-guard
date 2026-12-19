@@ -921,7 +921,7 @@ func (e *Engine) Browser(rep BrowserReport, mono time.Duration) []TabDecision {
 			case e.passActive(now):
 				d.Do, d.Text = "strip", fmt.Sprintf("Pass: %s left, ends %s", FmtCountdown(e.S.PassUntil.Sub(now)), clockAt(e.S.PassUntil, e.zone()))
 			case s.Mode == ModeRemind && left <= 0:
-				d.Do, d.Text = "strip", fmt.Sprintf("Past your off-task limit: %s used", fmtMin(e.S.Day.OffUsedMs()))
+				d.Do, d.Text = "strip", remindOverText(FloorMin(e.S.Day.OffUsedMs())-e.effLimitMin())
 			default:
 				d.Do, d.Text = "strip", fmt.Sprintf("Off-task: %s left today", FmtMin(int64(LeftMin(e.effLimitMin(), e.S.Day.OffUsedMs()))*60000))
 			}
@@ -929,6 +929,15 @@ func (e *Engine) Browser(rep BrowserReport, mono time.Duration) []TabDecision {
 		out = append(out, d)
 	}
 	return out
+}
+
+// remindOverText words the limit passed in remind mode, where nothing is blocked (amber, never red):
+// "4 min over your off-task limit · nothing is blocked", or "Off-task limit reached · nothing is blocked".
+func remindOverText(overMin int) string {
+	if overMin <= 0 {
+		return "Off-task limit reached · nothing is blocked"
+	}
+	return FmtMin(int64(overMin)*60000) + " over your off-task limit · nothing is blocked"
 }
 
 func blockText(why string) string {

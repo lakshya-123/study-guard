@@ -87,7 +87,7 @@ func (e *Engine) notices(now time.Time, o Obs, fgIsChrome bool) []Note {
 		if s.Mode == ModeBlock && !e.watchOnly() {
 			once("used", "Off-task time is used up", "Off-task sites and apps are blocked until the day resets.")
 		} else if s.Mode == ModeRemind && o.IdleFor < time.Minute && e.lastAction.Bucket == BOffTask {
-			every("remind", remindEvery, "You're past your off-task limit", fmt.Sprintf("%s off-task today. Time to get back to study.", fmtMin(used)))
+			every("remind", remindEvery, "You're past your off-task limit", fmt.Sprintf("%s off-task today. Nothing is blocked; time to get back to study.", fmtMin(used)))
 		}
 	}
 	if fgIsChrome && e.browserStale(o) && !e.extGrace && !e.fgOurs {

@@ -36,10 +36,15 @@ func TestR5OwnWindowIsOurs(t *testing.T) {
 	if err := s.e.MarkSite(OursItem, true, s.wall); err == nil {
 		t.Fatal("Study Guard's own window could be marked as study")
 	}
+	ours := false
 	for _, x := range s.e.Snap(s.mono).NoStudyMark {
 		if x == ChromeItem {
 			t.Fatalf("noStudyMark lists Chrome: %v", s.e.Snap(s.mono).NoStudyMark)
 		}
+		ours = ours || x == OursItem
+	}
+	if !ours {
+		t.Fatalf("noStudyMark lacks Study Guard: %v", s.e.Snap(s.mono).NoStudyMark)
 	}
 
 	c := Classifier{S: DefaultSettings(), UIPorts: []int{47615}}
@@ -148,6 +153,16 @@ func TestR5AwayPromptSubject(t *testing.T) {
 			if s.e.S.Day.SubjectMs[c.want] < 22*60000 {
 				t.Errorf("%q: %s has %d ms after the yes", c.title, c.want, s.e.S.Day.SubjectMs[c.want])
 			}
+		}
+	}
+}
+
+// Over the limit in remind mode, nothing is blocked, and the words say so ("4 min over", "1h 13m over").
+func TestR5RemindOverText(t *testing.T) {
+	for over, want := range map[int]string{0: "Off-task limit reached · nothing is blocked", 4: "4 min over your off-task limit · nothing is blocked",
+		73: "1h 13m over your off-task limit · nothing is blocked"} {
+		if got := remindOverText(over); got != want {
+			t.Errorf("remindOverText(%d) = %q, want %q", over, got, want)
 		}
 	}
 }
