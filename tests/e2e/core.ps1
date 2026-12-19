@@ -411,7 +411,7 @@ Test 'C25' 'Tray menu: status line and items; "Open Study Guard" opens its windo
   $m = Open-TrayMenu
   $texts = @($m.Items | ForEach-Object Text)
   # Items named like the app's tabs; "Open Study Guard" is the bold default item (MF_DEFAULT 0x1000).
-  $want = 'Open Study Guard', 'Start a focus block', 'Offline study…', 'Today', 'Week', 'Record', 'Rules', 'Setup', 'Help'
+  $want = 'Open Study Guard', 'Start a focus block…', 'Offline study…', 'Today', 'Week', 'Record', 'Rules', 'Setup', 'Help'
   foreach ($w in $want) { Assert ($texts -contains $w) "menu lacks '$w' (items: $($texts -join ' | '))" }
   foreach ($old in 'Check the record', 'Settings', 'Setup and help') { Assert (-not ($texts -contains $old)) "old menu item '$old' still there" }
   $open = $m.Items | Where-Object { $_.Text -eq 'Open Study Guard' } | Select-Object -First 1

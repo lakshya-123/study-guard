@@ -15,10 +15,18 @@ func TestTileColoursAtSixteenPixels(t *testing.T) {
 		TileIdle: {0x6B, 0x72, 0x78}, TileOffTask: {0x6B, 0x72, 0x78},
 		TileStudy: {0x1E, 0x8E, 0x3E}, TileOffline: {0x1E, 0x8E, 0x3E},
 		TileNear: {0xE3, 0x8B, 0x00}, TilePass: {0xE3, 0x8B, 0x00}, TileAway: {0xE3, 0x8B, 0x00}, TileCheck: {0xE3, 0x8B, 0x00},
-		TileFocus: {0x2F, 0x5B, 0xEA}, TileBlock: {0xD9, 0x30, 0x25}, TileAsk: {0xE3, 0x8B, 0x00}, TileOver: {0xD9, 0x30, 0x25},
+		TileFocus: {0x2F, 0x5B, 0xEA}, TileBlock: {0xD9, 0x30, 0x25}, TileAsk: {0xE3, 0x8B, 0x00}, TileOver: {0xE3, 0x8B, 0x00},
+		TileEssential: {0x6B, 0x72, 0x78}, TilePractice: {0x6B, 0x72, 0x78},
 	}
 	for _, st := range TileNames {
 		p := TilePixels(st, 16)
+		if st == TileEssential || st == TilePractice {
+			// Their own shapes (a round dot, a shield): plain grey, checked in TestR5TrayShapes.
+			if r, g, b, a := px(p, 16, 8, 8); a != 255 || [3]uint8{r, g, b} != want[st] {
+				t.Errorf("%s: centre %02x%02x%02x/%d", st, r, g, b, a)
+			}
+			continue
+		}
 		// Corners are see-through; the top edge in the middle is solid fill colour.
 		if _, _, _, a := px(p, 16, 0, 0); a > 100 {
 			t.Errorf("%s: corner alpha %d", st, a)
@@ -39,8 +47,11 @@ func TestTileColoursAtSixteenPixels(t *testing.T) {
 			t.Errorf("%s: only %d of 256 pixels solid", st, solid)
 		}
 	}
-	// Every state has a white mark big enough to see at 16 px.
+	// Every tile state has a white mark big enough to see at 16 px.
 	for _, st := range TileNames {
+		if st == TileEssential || st == TilePractice {
+			continue
+		}
 		p := TilePixels(st, 16)
 		white := 0
 		for i := 0; i < len(p); i += 4 {
@@ -89,8 +100,8 @@ func TestTileICOLayout(t *testing.T) {
 	}
 }
 
-// Colour rule: red only for blocked and over the limit; focus is indigo, not red; no two states share
-// colour and mark.
+// Colour rule: red only for blocked (over the limit in remind mode is amber: nothing is blocked); focus is
+// indigo, not red; no two states share colour and mark.
 func TestTileStateRule(t *testing.T) {
 	red := map[string]bool{}
 	for _, st := range TileNames {
@@ -98,8 +109,8 @@ func TestTileStateRule(t *testing.T) {
 			red[st] = true
 		}
 	}
-	if len(red) != 2 || !red[TileBlock] || !red[TileOver] {
-		t.Fatalf("red tiles: %v, want only block and over", red)
+	if len(red) != 1 || !red[TileBlock] {
+		t.Fatalf("red tiles: %v, want only block", red)
 	}
 	seen := map[string]string{}
 	for _, st := range TileAll {

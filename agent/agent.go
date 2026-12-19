@@ -518,12 +518,8 @@ func clockIn(ends string) string {
 	return ""
 }
 
-func minWord(m int) string {
-	if m == 1 {
-		return "1 min"
-	}
-	return fmt.Sprintf("%d min", m)
-}
+// minWord writes whole minutes the one way every duration is written: "1 min", "45 min", "1h 13m".
+func minWord(m int) string { return core.FmtMin(int64(m) * 60000) }
 
 // offlineMinutes: minutes of offline study counted since the timer started, floored, from the same
 // number the screens show (Snapshot.OfflineElapsedSec).
@@ -622,26 +618,29 @@ func blockBody(label, r, ends string, passLeft bool, left int) string {
 	return head + " Study sites and programs still work."
 }
 
-// Tray icon states (the names win's tray tiles use), coloured by the round-3 rule: red only when blocked
-// or over the limit; indigo for focus; amber for a pass, away, a question waiting and the last 10 minutes;
-// green for study.
+// Tray icon states (the names win's tray tiles use), coloured by the round-5 rule: red only when something
+// is blocked; indigo for focus; amber for a pass, away, a question waiting, the last 10 minutes and the limit
+// passed in remind mode (nothing is blocked); green for study. No two states share an icon.
 const (
-	TrayIdle    = "app"     // grey with pause bars: starting, paused (another account is using Study Guard)
-	TrayStudy   = "study"   // green
-	TrayOffline = "offline" // green, offline timer running
-	TrayCheck   = "check"   // amber: the offline check waits for an answer
-	TrayAsk     = "ask"     // amber "?": "Were you studying?" waits for an answer
-	TrayOffTask = "offtask" // grey with a white dot: off-task, time left
-	TrayNear    = "near"    // amber "!": off-task within 10 minutes of the limit
-	TrayOver    = "over"    // red "!": off-task past the limit in remind mode (nothing is blocked)
-	TrayPass    = "pass"    // amber hourglass: a pass is running
-	TrayAway    = "away"    // amber: away
-	TrayFocus   = "focus"   // indigo: a focus block
-	TrayBlock   = "block"   // red: blocked
+	TrayIdle      = "app"       // grey with pause bars: starting, paused (another account is using Study Guard)
+	TrayEssential = "essential" // a plain grey round dot: essential or not-yet-known time (counts for nothing)
+	TrayPractice  = "practice"  // a plain grey shield: the practice day, nothing study or off-task in front
+	TrayStudy     = "study"     // green
+	TrayOffline   = "offline"   // green, offline timer running
+	TrayCheck     = "check"     // amber: the offline check waits for an answer
+	TrayAsk       = "ask"       // amber "?": "Were you studying?" waits for an answer
+	TrayOffTask   = "offtask"   // grey with a white dot: off-task, time left
+	TrayNear      = "near"      // amber "!": off-task within 10 minutes of the limit
+	TrayOver      = "over"      // amber "!!": off-task past the limit in remind mode (nothing is blocked)
+	TrayPass      = "pass"      // amber hourglass: a pass is running
+	TrayAway      = "away"      // amber: away
+	TrayFocus     = "focus"     // indigo: a focus block
+	TrayBlock     = "block"     // red: blocked
 )
 
 // Corner dots on another state's icon (icon + dot, e.g. "study+near"): amber when 10 minutes or less of
-// off-task time are left, red when the limit is passed in remind mode, whatever is in front.
+// off-task time are left, a darker amber with a white centre when the limit is passed in remind mode
+// (nothing is blocked), whatever is in front.
 const (
 	DotNear = "+near"
 	DotOver = "+over"
@@ -708,15 +707,12 @@ func trayState(act core.Action, sn core.Snapshot, bi core.BlockInfo, loc *time.L
 		case core.BAway, core.BOff:
 			return TrayAway, tip
 		}
-		return TrayIdle, tip
+		return TrayPractice, tip
 	}
 	tip := head + used
 	if over {
-		if n := sn.OffUsedMin - sn.LimitMin; n > 0 {
-			tip += " · " + minWord(n) + " over"
-		} else {
-			tip += " · limit reached"
-		}
+		// Amber, never red: in remind mode nothing is blocked, and the tooltip says so.
+		tip = head + overLine(sn) + "\n" + used
 	}
 	switch act.Bucket {
 	case core.BStudy:
@@ -736,7 +732,16 @@ func trayState(act core.Action, sn core.Snapshot, bi core.BlockInfo, loc *time.L
 	case act.Bucket == core.BOffTask:
 		return TrayOffTask, tip
 	}
-	return TrayIdle, tip
+	return TrayEssential, tip // essential or not known yet: a neutral dot, never the paused icon
+}
+
+// overLine words the limit passed in remind mode: "4 min over the off-task limit · nothing is blocked",
+// "1h 13m over ...", or "Off-task limit reached · nothing is blocked" at exactly the limit.
+func overLine(sn core.Snapshot) string {
+	if n := sn.OffUsedMin - sn.LimitMin; n > 0 {
+		return minWord(n) + " over the off-task limit · nothing is blocked"
+	}
+	return "Off-task limit reached · nothing is blocked"
 }
 
 // MenuItem is one line of the tray menu.
@@ -749,7 +754,8 @@ type MenuItem struct {
 }
 
 // Menu is the tray menu as it is now: the numbers line (worded as the tooltip), then items named like the
-// app's tabs. While off-task things are blocked there is no "Start a focus block"; there is "Use a pass
+// app's tabs ("Start a focus block…" opens a confirmation, as "Offline study…" does). While off-task
+// things are blocked there is no "Start a focus block…"; there is "Use a pass
 // (2 left)" instead, when the block is the used-up limit and passes remain.
 func (a *Agent) Menu() []MenuItem {
 	status := strings.ReplaceAll(strings.TrimPrefix(TipPaused, "Study Guard\n"), "\n", " · ")
@@ -768,7 +774,7 @@ func (a *Agent) Menu() []MenuItem {
 		items = append(items, MenuItem{ID: MenuPass, Text: fmt.Sprintf("Use a pass (%d left)", passLeft)})
 	}
 	if focusOK {
-		items = append(items, MenuItem{ID: MenuFocus, Text: "Start a focus block"})
+		items = append(items, MenuItem{ID: MenuFocus, Text: "Start a focus block…"})
 	}
 	return append(items,
 		MenuItem{ID: MenuOffline, Text: "Offline study…"},

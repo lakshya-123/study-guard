@@ -123,8 +123,8 @@ func TestR4TrayTiles(t *testing.T) {
 	if r, g, b := TileFill(TileAsk); r != 0xE3 || g != 0x8B || b != 0x00 {
 		t.Errorf("ask fill %02x%02x%02x, want amber", r, g, b)
 	}
-	if r, _, _ := TileFill(TileOver); r != 0xD9 {
-		t.Errorf("over is not red")
+	if r, g, b := TileFill(TileOver); r != 0xE3 || g != 0x8B || b != 0x00 {
+		t.Errorf("over in remind mode is not amber (nothing is blocked)")
 	}
 	if string(TilePixels(TileAsk, 16)) == string(TilePixels(TileAway, 16)) {
 		t.Error("ask looks like away")
@@ -137,7 +137,12 @@ func TestR4TrayTiles(t *testing.T) {
 			t.Fatalf("%s: no dot", st)
 		}
 		// The dot's centre (0.80, 0.20) is pixel (12, 3) at 16 px.
-		if r, g, b, a := px(p, 16, 12, 3); r != dr || g != dg || b != db || a != 255 {
+		if strings.HasSuffix(st, DotOver) {
+			// The over dot has a white centre; its ring is the dot colour.
+			if r, g, b, _ := px(p, 16, 12, 3); r != 255 || g != 255 || b != 255 {
+				t.Errorf("%s: over dot centre %02x%02x%02x, want white", st, r, g, b)
+			}
+		} else if r, g, b, a := px(p, 16, 12, 3); r != dr || g != dg || b != db || a != 255 {
 			t.Errorf("%s: dot pixel %02x%02x%02x/%d, want %02x%02x%02x", st, r, g, b, a, dr, dg, db)
 		}
 		// The rest of the tile is the state's own: same fill at the top middle, same mark at the centre.

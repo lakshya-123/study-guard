@@ -37,11 +37,11 @@ func TestR4TrayStates(t *testing.T) {
 		{"near on a study page", core.BStudy, func(s *core.Snapshot) { s.OffUsedMin, s.OffLeftMin = 24, 6 }, TrayStudy + DotNear, "Off-task 24 of 30 min used", "left"},
 		{"near, essential", core.BEssential, func(s *core.Snapshot) { s.OffUsedMin, s.OffLeftMin = 24, 6 }, TrayNear, "24 of 30", ""},
 		{"near, off-task", core.BOffTask, func(s *core.Snapshot) { s.OffUsedMin, s.OffLeftMin = 24, 6 }, TrayNear, "24 of 30", ""},
-		{"over in remind mode, studying", core.BStudy, func(s *core.Snapshot) { s.Mode, s.OffUsedMin, s.OffLeftMin = core.ModeRemind, 34, 0 }, TrayStudy + DotOver, "Off-task 34 of 30 min used · 4 min over", ""},
+		{"over in remind mode, studying", core.BStudy, func(s *core.Snapshot) { s.Mode, s.OffUsedMin, s.OffLeftMin = core.ModeRemind, 34, 0 }, TrayStudy + DotOver, "4 min over the off-task limit · nothing is blocked\nStudied 5h 00m · Off-task 34 of 30 min used", ""},
 		{"over in remind mode, off-task", core.BOffTask, func(s *core.Snapshot) { s.Mode, s.OffUsedMin, s.OffLeftMin = core.ModeRemind, 34, 0 }, TrayOver, "4 min over", ""},
-		{"over in remind mode, away", core.BAway, func(s *core.Snapshot) { s.Mode, s.OffUsedMin, s.OffLeftMin = core.ModeRemind, 30, 0 }, TrayAway + DotOver, "limit reached", ""},
+		{"over in remind mode, away", core.BAway, func(s *core.Snapshot) { s.Mode, s.OffUsedMin, s.OffLeftMin = core.ModeRemind, 30, 0 }, TrayAway + DotOver, "Off-task limit reached · nothing is blocked", ""},
 		{"practice day", core.BOffTask, func(s *core.Snapshot) { s.WatchOnly, s.OffUsedMin, s.OffLeftMin = true, 9, 21 }, TrayOffTask, "Practice day · 9 min would have counted", "of 30"},
-		{"practice day past the limit", core.BStudy, func(s *core.Snapshot) { s.WatchOnly, s.OffUsedMin, s.OffLeftMin = true, 73, 0 }, TrayStudy, "73 min would have counted", "left"},
+		{"practice day past the limit", core.BStudy, func(s *core.Snapshot) { s.WatchOnly, s.OffUsedMin, s.OffLeftMin = true, 73, 0 }, TrayStudy, "1h 13m would have counted", "73 min"},
 		{"blocked", core.BOffTask, func(s *core.Snapshot) { s.Blocking, s.BlockReason, s.OffUsedMin, s.OffLeftMin = true, "limit", 30, 0 }, TrayBlock, "Off-task blocked until 4 AM", "0 min off-task"},
 		{"pass", core.BOffTask, func(s *core.Snapshot) {
 			s.Blocking, s.OffUsedMin, s.OffLeftMin, s.PassUntil, s.PassLeftSec = false, 30, 0, tp(237*time.Second), 237
@@ -109,7 +109,7 @@ func TestR4TrayMenu(t *testing.T) {
 	run(a, f, 3*time.Second)
 	items := a.Menu()
 	got := strings.Join(menuTexts(items[1:]), "|")
-	if want := "-|Open Study Guard|Start a focus block|Offline study…|-|Today|Week|Record|Rules|-|Setup|Help"; got != want {
+	if want := "-|Open Study Guard|Start a focus block…|Offline study…|-|Today|Week|Record|Rules|-|Setup|Help"; got != want {
 		t.Fatalf("menu %s\nwant %s", got, want)
 	}
 	if !items[0].Grayed || items[0].Text != usedLine(a.Engine().Snap(f.mono)) {
