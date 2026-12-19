@@ -193,7 +193,7 @@ func TestR4BlockWindowTexts(t *testing.T) {
 		left    int
 		want    string
 	}{
-		{"limit", "until 4 AM", true, 2, "VLC media player is blocked until 4 AM. Open Study Guard to use a pass (2 left)."},
+		{"limit", "until 4 AM", true, 2, "VLC media player is blocked until 4 AM. 2 passes left in Study Guard."},
 		{"limit", "until 4 AM", false, 0, "VLC media player is blocked until 4 AM. Study sites and programs still work."},
 		{"focus", "until the focus block ends at 3:30 PM", false, 2, "VLC media player is blocked until the focus block ends at 3:30 PM. Passes don't work during it."},
 		{"night", "until the night lock ends at 5 AM", false, 2, "VLC media player is blocked until the night lock ends at 5 AM. Study sites and programs still work."},

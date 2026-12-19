@@ -88,6 +88,10 @@ var (
 	pGetWindowRect               = user32.NewProc("GetWindowRect")
 	pUpdateWindow                = user32.NewProc("UpdateWindow")
 	pTrackMouseEvent             = user32.NewProc("TrackMouseEvent")
+	pCallWindowProcW             = user32.NewProc("CallWindowProcW")
+	pSetWindowLongPtrW           = user32.NewProc("SetWindowLongPtrW")
+	pHideCaret                   = user32.NewProc("HideCaret")
+	pShowCaret                   = user32.NewProc("ShowCaret")
 
 	pGetTickCount64               = kernel32.NewProc("GetTickCount64")
 	pGetTickCount                 = kernel32.NewProc("GetTickCount")

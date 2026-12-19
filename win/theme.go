@@ -30,6 +30,8 @@ var (
 	ColOffText   = Hex(0xFF8A80) // off-task text
 	ColWarnBar   = Hex(0xF5A524) // warn bar: away, near the limit, a pass running, uninstall
 	ColWarnText  = Hex(0xFBBF5A) // warn text
+	ColFrozen    = Hex(0x9AA4AE) // a number that stands still (the offline check's time so far), as the web
+	ColHint      = Hex(0x6B7580) // a text box's placeholder ("Type the sentence above")
 )
 
 // Window states: what a window is about. The 4px bar at the top of the card says it by colour.
@@ -66,6 +68,7 @@ const (
 	ToneWarn   = "warn"
 	ToneBlock  = "block"
 	ToneMuted  = "muted"
+	ToneFrozen = "frozen" // a number that stands still while a question waits: #9AA4AE, never amber
 )
 
 // ToneColor is the text colour of a number by its tone.
@@ -81,6 +84,8 @@ func ToneColor(tone string) Color {
 		return ColOffText
 	case ToneMuted:
 		return ColText2
+	case ToneFrozen:
+		return ColFrozen
 	}
 	return ColText
 }

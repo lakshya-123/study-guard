@@ -4,6 +4,7 @@ package win
 
 import (
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf16"
 	"unsafe"
@@ -172,8 +173,10 @@ func (u *UI) open(w Window) {
 	darkFrame(h, w.FullScreen)
 	if w.Edit {
 		o.edit = call(pCreateWindowExW, 0, uintptr(unsafe.Pointer(u16("EDIT"))), 0, wsChild|wsVisible|wsTabStop|esAutoHScroll, 0, 0, 10, 10, h, editID, u.inst, 0)
-		// A grey hint in the empty box, shown even while it has the keyboard (EM_SETCUEBANNER, show on focus).
-		call(pSendMessageW, o.edit, 0x1501, 1, uintptr(unsafe.Pointer(u16("Type the sentence above"))))
+		// The hint in the empty box ("Type the sentence above", #6B7580) is drawn by hintEdit, shown even while
+		// the box has the keyboard. EM_SETCUEBANNER isn't used: it needs Common Controls 6, which the program
+		// doesn't load, so the hint never showed (round 4).
+		hintEdit(o.edit)
 	}
 	// Buttons are made left to right as they are shown, so Tab goes the same way. None is a default
 	// button: Enter never presses one by itself.
@@ -208,6 +211,73 @@ func (u *UI) open(w Window) {
 	} else {
 		call(pSetFocus, h)
 	}
+}
+
+// The EDIT controls that show a hint while empty, and the EDIT class's own window procedure.
+var (
+	hintEdits    = map[uintptr]bool{}
+	editOrigProc uintptr
+	editHintProc uintptr
+)
+
+const (
+	gwlpWndProc   = ^uintptr(3) // GWLP_WNDPROC (-4)
+	wmGetFont     = 0x0031
+	wmNcDestroy   = 0x0082
+	emGetMargins  = 0x00D4
+	bkTransparent = 1
+)
+
+// hintEdit makes an EDIT draw EditHint in ColHint while it is empty, after its own painting, with or
+// without the keyboard. Called on the UI thread.
+func hintEdit(edit uintptr) {
+	if edit == 0 {
+		return
+	}
+	if editHintProc == 0 {
+		editHintProc = syscall.NewCallback(func(h uintptr, m uint32, wp, lp uintptr) uintptr {
+			r := call(pCallWindowProcW, editOrigProc, h, uintptr(m), wp, lp)
+			switch m {
+			case wmPaint:
+				if hintEdits[h] && call(pGetWindowTextLengthW, h) == 0 {
+					drawHint(h)
+				}
+			case wmNcDestroy:
+				delete(hintEdits, h)
+			}
+			return r
+		})
+	}
+	prev := call(pSetWindowLongPtrW, edit, gwlpWndProc, editHintProc)
+	if prev == 0 {
+		return
+	}
+	if editOrigProc == 0 {
+		editOrigProc = prev
+	}
+	hintEdits[edit] = true
+}
+
+// drawHint writes the hint where the typed text starts, in the box's own font, ellipsised to fit.
+func drawHint(h uintptr) {
+	dc := call(pGetDC, h)
+	if dc == 0 {
+		return
+	}
+	defer call(pReleaseDC, h, dc)
+	call(pHideCaret, h)
+	defer call(pShowCaret, h)
+	var r rect
+	call(pGetClientRect, h, uintptr(unsafe.Pointer(&r)))
+	r.Left += int32(call(pSendMessageW, h, emGetMargins, 0, 0) & 0xFFFF)
+	if f := call(pSendMessageW, h, wmGetFont, 0, 0); f != 0 {
+		old := call(pSelectObject, dc, f)
+		defer call(pSelectObject, dc, old)
+	}
+	call(pSetTextColor, dc, colorref(ColHint))
+	call(pSetBkMode, dc, bkTransparent)
+	t := utf16.Encode([]rune(EditHint))
+	call(pDrawTextW, dc, uintptr(unsafe.Pointer(&t[0])), uintptr(len(t)), uintptr(unsafe.Pointer(&r)), dtSingleLine|dtNoPrefix|dtEndEllips)
 }
 
 func (u *UI) close(o *overlay) {
@@ -668,6 +738,8 @@ func (u *UI) overlayProc(o *overlay, h uintptr, m uint32, wp, lp uintptr) (uintp
 				o.editFocus = false
 				call(pInvalidateRect, h, 0, 0)
 			case 0x300: // EN_CHANGE: the first button wakes only once the sentence matches
+				// Repaint the whole box, so the hint goes with the first letter and comes back when it is empty.
+				call(pInvalidateRect, o.edit, 0, 1)
 				if o.w.Match != "" {
 					u.refreshButtons(o)
 				}

@@ -38,7 +38,7 @@ func TestR3OfflineCheckFreezesAndStopKeeps(t *testing.T) {
 	if w2.Stats[0].Value != w1.Stats[0].Value || w2.Stats[0].Value != clockDur(time.Duration(sn2.OfflineElapsedSec)*time.Second) {
 		t.Fatalf("the window's clock moved or disagrees: %q -> %q (engine %d s)", w1.Stats[0].Value, w2.Stats[0].Value, sn2.OfflineElapsedSec)
 	}
-	if w2.Stats[0].Tone != "warn" || !strings.Contains(w2.Body, "stays") {
+	if w2.Stats[0].Tone != "frozen" || !strings.Contains(w2.Body, "stays") {
 		t.Fatalf("check window %+v", w2)
 	}
 	studyBefore := sn2.Ms[core.BStudy]

@@ -55,6 +55,9 @@ type Content struct {
 	Note string
 }
 
+// EditHint is the placeholder of a window's text box while it is empty (drawn in ColHint).
+const EditHint = "Type the sentence above"
+
 // TextRun is one line of text to draw.
 type TextRun struct {
 	Font    FontRole
@@ -162,43 +165,111 @@ func ButtonOrder(c Content) []int {
 }
 
 // WrapText breaks text into lines no wider than w. "\n" starts a new line. A word wider than a line is
-// broken between characters.
+// broken between characters. A paragraph that needs more than one line breaks between sentences when
+// whole sentences fit on as few lines, and otherwise never leaves one word alone on its last line (an
+// orphan): "VLC media player is blocked until 4 AM." / "2 passes left in Study Guard.", at any DPI.
 func WrapText(m Measurer, f FontRole, s string, w int32) []string {
 	var out []string
 	for _, para := range strings.Split(s, "\n") {
-		words := strings.Fields(para)
-		if len(words) == 0 {
-			continue
+		lines := wrapGreedy(m, f, para, w)
+		if len(lines) > 1 {
+			if bySent := wrapSentences(m, f, para, w); bySent != nil && len(bySent) <= len(lines) {
+				lines = bySent
+			} else {
+				lines = fixOrphan(m, f, lines, w)
+			}
 		}
-		line := ""
-		for _, word := range words {
-			try := word
-			if line != "" {
-				try = line + " " + word
-			}
-			if m.Width(f, try) <= w {
-				line = try
-				continue
-			}
-			if line != "" {
-				out = append(out, line)
-				line = ""
-			}
-			// The word alone: break it if it doesn't fit.
-			for m.Width(f, word) > w {
-				r := []rune(word)
-				n := len(r) - 1
-				for n > 1 && m.Width(f, string(r[:n])) > w {
-					n--
-				}
-				out = append(out, string(r[:n]))
-				word = string(r[n:])
-			}
-			line = word
+		out = append(out, lines...)
+	}
+	return out
+}
+
+// wrapSentences puts whole sentences on lines, as many as fit on each; nil when a sentence doesn't fit on
+// a line by itself or the paragraph is one sentence.
+func wrapSentences(m Measurer, f FontRole, para string, w int32) []string {
+	var sents []string
+	cur := ""
+	for _, word := range strings.Fields(para) {
+		if cur != "" {
+			cur += " "
+		}
+		cur += word
+		if strings.HasSuffix(word, ".") || strings.HasSuffix(word, "?") || strings.HasSuffix(word, "!") || strings.HasSuffix(word, ":") {
+			sents = append(sents, cur)
+			cur = ""
+		}
+	}
+	if cur != "" {
+		sents = append(sents, cur)
+	}
+	if len(sents) < 2 {
+		return nil
+	}
+	var out []string
+	line := ""
+	for _, st := range sents {
+		if m.Width(f, st) > w {
+			return nil
+		}
+		if line != "" && m.Width(f, line+" "+st) <= w {
+			line += " " + st
+			continue
 		}
 		if line != "" {
 			out = append(out, line)
 		}
+		line = st
+	}
+	return append(out, line)
+}
+
+// fixOrphan moves the last word of the line before down to a last line that holds one word, when it fits.
+func fixOrphan(m Measurer, f FontRole, lines []string, w int32) []string {
+	n := len(lines)
+	last := strings.Fields(lines[n-1])
+	prev := strings.Fields(lines[n-2])
+	if len(last) != 1 || len(prev) < 3 {
+		return lines
+	}
+	moved := prev[len(prev)-1] + " " + last[0]
+	if m.Width(f, moved) > w {
+		return lines
+	}
+	out := append([]string(nil), lines[:n-2]...)
+	return append(out, strings.Join(prev[:len(prev)-1], " "), moved)
+}
+
+// wrapGreedy fills each line with as many words as fit.
+func wrapGreedy(m Measurer, f FontRole, para string, w int32) []string {
+	var out []string
+	line := ""
+	for _, word := range strings.Fields(para) {
+		try := word
+		if line != "" {
+			try = line + " " + word
+		}
+		if m.Width(f, try) <= w {
+			line = try
+			continue
+		}
+		if line != "" {
+			out = append(out, line)
+			line = ""
+		}
+		// The word alone: break it if it doesn't fit.
+		for m.Width(f, word) > w {
+			r := []rune(word)
+			n := len(r) - 1
+			for n > 1 && m.Width(f, string(r[:n])) > w {
+				n--
+			}
+			out = append(out, string(r[:n]))
+			word = string(r[n:])
+		}
+		line = word
+	}
+	if line != "" {
+		out = append(out, line)
 	}
 	return out
 }

@@ -45,7 +45,7 @@ type Win struct {
 // Stat is a key number in a window: "Studied today" / "4h 59m".
 type Stat struct {
 	Label, Value string
-	Tone         string // "study", "accent", "warn", "block", "muted" or "" (plain)
+	Tone         string // "study", "accent", "warn", "block", "muted", "frozen" or "" (plain)
 }
 
 // Platform is what the operating system gives the loop.
@@ -485,7 +485,7 @@ func (a *Agent) offlineWin(sn core.Snapshot, check bool) Win {
 		if sn.OfflineAnswerBy != nil {
 			by = *sn.OfflineAnswerBy
 		}
-		so.Tone = "warn"
+		so.Tone = "frozen" // the time so far stands still while the check waits: #9AA4AE, as the web shows it
 		return Win{Name: WinOfflineCheck, State: "offline-check", Stats: []Stat{so}, Title: "Still studying " + o.Subject + "?",
 			Body: fmt.Sprintf("The timer waits for your answer. Answer by %s, or it stops.\nIf you stopped, the %s counted so far stays.",
 				a.clock(by), minWord(offlineMinutes(sn))),
@@ -594,7 +594,7 @@ func blockTitle(r string) string {
 
 // blockBody is the block's text, at most two lines: what is blocked, until when (from the engine's
 // BlockInfo.EndsText: "until 4 AM", "until the focus block ends at 3:30 PM", ...), and where a pass is when
-// one is left: "VLC media player is blocked until 4 AM. Open Study Guard to use a pass (2 left)."
+// one is left: "VLC media player is blocked until 4 AM. 2 passes left in Study Guard."
 func blockBody(label, r, ends string, passLeft bool, left int) string {
 	if ends == "" {
 		switch r {
@@ -613,7 +613,8 @@ func blockBody(label, r, ends string, passLeft bool, left int) string {
 	case r == "night":
 		return head + " Study sites and programs still work."
 	case passLeft:
-		return head + fmt.Sprintf(" Open Study Guard to use a pass (%d left).", left)
+		// "2 passes left in Study Guard." The window keeps each sentence on its own line, never an orphan.
+		return head + " " + strings.ToUpper(passWord(left)[:1]) + passWord(left)[1:] + " in Study Guard."
 	}
 	return head + " Study sites and programs still work."
 }

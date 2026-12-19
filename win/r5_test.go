@@ -1,6 +1,9 @@
 package win
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // B8: essential time has its own neutral icon (a plain grey round dot), the practice day a plain grey
 // shield, and the pause bars stay for paused only; over the limit in remind mode is amber ("!!"), never the
@@ -49,5 +52,58 @@ func TestR5TrayShapes(t *testing.T) {
 	}
 	if string(TilePixels(TileStudy+DotOver, 32)) == string(TilePixels(TileStudy+DotNear, 32)) {
 		t.Error("over and near corner dots look the same")
+	}
+}
+
+// The native limit block's body never leaves an orphan line: at every DPI it is one line, or one sentence a
+// line ("... until 4 AM." / "2 passes left in Study Guard."). No window's paragraph ends on a lone word.
+func TestR5NoOrphanLines(t *testing.T) {
+	for _, dpi := range dpis {
+		m := fakeMeasure{dpi}
+		for name, c := range sampleWindows() {
+			L := Lay(c, m, dpi, screenFor(dpi))
+			var body []string
+			for _, r := range L.Texts {
+				if r.Font == FontBody {
+					body = append(body, r.Text)
+				}
+			}
+			if name == "block" {
+				switch len(body) {
+				case 1:
+				case 2:
+					if body[0] != "VLC media player is blocked until 4 AM." || body[1] != "2 passes left in Study Guard." {
+						t.Errorf("%d dpi: block body %q", dpi, body)
+					}
+				default:
+					t.Errorf("%d dpi: block body on %d lines: %q", dpi, len(body), body)
+				}
+			}
+			for _, para := range strings.Split(c.Body, "\n") {
+				lines := WrapText(m, FontBody, para, L.Card.Right-L.Card.Left-2*L.Pad)
+				if n := len(lines); n > 1 && len(strings.Fields(lines[n-1])) == 1 {
+					t.Errorf("%d dpi %s: orphan %q in %q", dpi, name, lines[n-1], lines)
+				}
+			}
+		}
+	}
+	// The rules themselves, with a measurer of one pixel per character.
+	one := fakeMeasure{96}
+	w := one.Width(FontBody, strings.Repeat("x", 30))
+	if got := WrapText(one, FontBody, "aaaa bbbb cccc dddd eeee ffff gggg", w); len(strings.Fields(got[len(got)-1])) < 2 {
+		t.Errorf("orphan left: %q", got)
+	}
+	if got := WrapText(one, FontBody, "Short one. And a second sentence here.", w); len(got) != 2 || got[0] != "Short one." {
+		t.Errorf("sentences: %q", got)
+	}
+}
+
+// The offline check's frozen time so far is #9AA4AE (as on the web), not amber; the placeholder is #6B7580.
+func TestR5FrozenAndHintColours(t *testing.T) {
+	if c := ToneColor(ToneFrozen); c != Hex(0x9AA4AE) {
+		t.Errorf("frozen %v", c)
+	}
+	if ColHint != Hex(0x6B7580) {
+		t.Errorf("hint %v", ColHint)
 	}
 }

@@ -60,7 +60,7 @@ func TestLimitBlockWindow(t *testing.T) {
 	if w.Stats[1].Label != "Back at" || w.Stats[1].Value != "4 AM" {
 		t.Fatalf("back-at stat %+v", w.Stats[1])
 	}
-	if left := sn.PassesPerDay - sn.PassesUsed; left > 0 && !strings.Contains(w.Body, "use a pass ("+strconv.Itoa(left)) {
+	if left := sn.PassesPerDay - sn.PassesUsed; left > 0 && !strings.Contains(w.Body, " "+strconv.Itoa(left)+" pass") {
 		t.Fatalf("body %q should say a pass is left", w.Body)
 	}
 	if !strings.HasPrefix(w.Body, "WordPad is blocked until 4 AM.") {
