@@ -242,8 +242,9 @@ Test 'C14' 'At the limit the off-task tab goes to the block page, which says why
   Assert ($s.blocking -and $s.blockReason -eq 'limit') "blocking=$($s.blocking) reason=$($s.blockReason)"
   $b = WaitFor 10 { $x = BlockPageInfo $id; if ($x.cls -eq 'limit') { $x } } 'the block page to load'
   Assert ($b.reason -eq 'Off-task time is used up for today') "heading '$($b.reason)'"
-  Assert ($b.what -eq 'en.wikipedia.org is off-task and blocked until 4 AM. ' -and $b.ends -eq 'Study sites still open.') "body '$($b.what)$($b.ends)'"
-  Assert ($b.untilk -eq 'Back at' -and $b.until -eq '4 AM') "until '$($b.untilk) $($b.until)'"
+  $nb = [string][char]0x00A0 # B17: a clock time is joined to its AM/PM by a no-break space
+  Assert ($b.what -eq "en.wikipedia.org is off-task and blocked until 4${nb}AM. " -and $b.ends -eq 'Study sites still open.') "body '$($b.what)$($b.ends)'"
+  Assert ($b.untilk -eq 'Back at' -and $b.until -eq "4${nb}AM") "until '$($b.untilk) $($b.until)'"
   Assert ($b.passShown -and $b.pass -match '^2 passes left \(1 min each\)\. Get one in Study Guard, then try this page again\.$') "pass line '$($b.pass)'"
   Assert ($b.back -match '^Back to ') "primary button '$($b.back)'"
   Assert ($b.host -eq 'en.wikipedia.org') "site shown '$($b.host)'"
@@ -377,7 +378,7 @@ Test 'C23' '"This is study" from the pill: not counted today, study from tomorro
   Wait-Pill $id { param($p) $p.study } 'the Study button during the pass' | Out-Null
   Cdp click $id 'pill:Study' | Out-Null
   $p = Wait-Pill $id { param($p) $p.note -match 'tomorrow|study' } 'the mark message' 15
-  Assert ($p.note -match "^((en\.)?wikipedia\.org) won't count against you for the rest of today, and counts as study from tomorrow \(4 AM\)\. 2 marks left today\.$") "message '$($p.note)'"
+  Assert ($p.note -match "^((en\.)?wikipedia\.org) won't count against you for the rest of today, and counts as study from tomorrow \(4\s?AM\)\. 2 marks left today\.$") "message '$($p.note)'"
   $name = $Matches[1]
   $s = Wait-Current 'essential' 'wikipedia'
   Assert (@($s.marked) -contains $name -and $s.marksLeft -eq 2) "marked $(@($s.marked) -join ',') left $($s.marksLeft)"

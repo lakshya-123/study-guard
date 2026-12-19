@@ -4,7 +4,12 @@
 // floor(limit) - floor(used). Where the engine sends a number (studyMin, offLeftMin, ...) it is used as is.
 
 const $ = (s, el = document) => el.querySelector(s);
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// joinClock: a clock time and its AM/PM joined by a no-break space (U+00A0), so "9:29" never ends a line with
+// "PM" on the next. Every text that reaches the screen goes through it (esc, toasts, the ask dialog), engine
+// texts included.
+const NB = "\u00a0";
+const joinClock = (s) => String(s ?? "").replace(/\b(\d{1,2}(?::\d{2})?)[ \t]+([AP]M)\b/g, "$1" + NB + "$2");
+const esc = (s) => joinClock(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const num = (v) => (typeof v === "number" && isFinite(v) ? v : null);
 
 async function api(path, body) {
@@ -54,9 +59,9 @@ function fmtClock(t) {
 function fmtClockMin(m) {
   m = ((Math.round(Number(m) || 0) % 1440) + 1440) % 1440;
   const h = Math.floor(m / 60), mm = m % 60;
-  return (h % 12 || 12) + (mm ? ":" + String(mm).padStart(2, "0") : "") + " " + (h < 12 ? "AM" : "PM");
+  return (h % 12 || 12) + (mm ? ":" + String(mm).padStart(2, "0") : "") + NB + (h < 12 ? "AM" : "PM");
 }
-function fmtHour(h) { const x = ((h % 24) + 24) % 24; return (x % 12 || 12) + " " + (x < 12 ? "AM" : "PM"); }
+function fmtHour(h) { const x = ((h % 24) + 24) % 24; return (x % 12 || 12) + NB + (x < 12 ? "AM" : "PM"); }
 // fmtCountdown: "m:ss" under an hour ("3:24", "28:14"), "h:mm:ss" from an hour ("1:02:03"). No leading zero.
 function fmtCountdown(sec) {
   sec = Math.max(0, Math.floor(Number(sec) || 0));
@@ -172,6 +177,7 @@ let toastUndo = null;
 function toast(msg, undo) {
   const t = $("#toast");
   const txt = $("#toastText");
+  msg = joinClock(msg);
   if (txt) txt.textContent = msg; else t.textContent = msg;
   const u = $("#toastUndo");
   toastUndo = undo || null;
@@ -834,8 +840,8 @@ async function act(path, body, msg) {
 
 let askResolve = null;
 function ask(title, text, okLabel, cancelFirst) {
-  $("#askTitle").textContent = title;
-  $("#askText").textContent = text;
+  $("#askTitle").textContent = joinClock(title);
+  $("#askText").textContent = joinClock(text);
   $("#askOk").textContent = okLabel;
   if (askResolve) askResolve(false);
   return new Promise((res) => {
@@ -2025,7 +2031,7 @@ if (typeof module === "object" && module.exports) {
   module.exports = {
     todayHtml, todayKey, weekHtml, weekStats, trendText, recordHtml, rulesHtml, ruleListHtml, subgroupOf, helpHtml, stateOf, nextStep, backLink, paceInfo, nums, siteGroups, siteTable, markCtl, canStudy,
     noStudyMark, legendMins, ourOwn, looser, capText, ruleName, parentOf, nestOf, pendingChips, offParts, usedLine, splitLine, usedMeta, chromeOnly, subjectList, showName, timeOptions, legendHtml, timelineHtml, heroHtml, nowHtml, streak,
-    fmtMin, fmtMs, fmtSmall, fmtGoal, fmtHour, fmtClock, fmtClockMin, fmtCountdown, fmtDay, fmtStamp, goDur, eventText, cleanLabel, cmpOf, isSiteName, hostOnly,
+    esc, joinClock, fmtMin, fmtMs, fmtSmall, fmtGoal, fmtHour, fmtClock, fmtClockMin, fmtCountdown, fmtDay, fmtStamp, goDur, eventText, cleanLabel, cmpOf, isSiteName, hostOnly,
     setSnap: (s) => { snap = s; snapAt = Date.now(); }, setReview: (r) => { review = r; }, setWeek: (d) => { week = d && { day: snap && snap.day, at: Date.now(), days: d }; },
     setBlockInfo: (b) => { blockInfo = b; }, setupChecksHtml, setInfo: (i) => { info = i; }, placeholderHtml, setConn: (c, n) => { conn = c; fails = n || 0; }, setAwayPick: (id, sub) => { awayPick = id; awaySubject = sub || ""; },
   };

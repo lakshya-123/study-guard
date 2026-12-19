@@ -9,12 +9,14 @@ const countdown = (sec) => {
   const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, "0");
   return h ? h + ":" + String(m).padStart(2, "0") + ":" + x : m + ":" + x;
 };
+// passLenSec: how long a pass lasts (Settings: "Each pass lasts"), 5 min when the program doesn't say.
+const passLenSec = (a) => Math.max(60, (typeof a.passMin === "number" && a.passMin > 0 ? a.passMin : 5) * 60);
 const minText = (m) => (m < 60 ? m + " min" : Math.floor(m / 60) + "h " + String(m % 60).padStart(2, "0") + "m");
 
 // line: one sentence for the state, or nothing on an ordinary day. "until 4 AM": the hour the day starts,
 // as everywhere else (never "for the rest of today" or "until the day starts").
 function line(a) {
-  const until = a.untilText || "4 AM";
+  const until = a.untilText || "4\u00a0AM";
   if (a.blocking) {
     if (a.blockReason === "focus") return "Focus block on. Off-task sites are blocked until it ends.";
     if (a.blockReason === "night") return "Night lock is on. Off-task sites are blocked.";
@@ -71,7 +73,8 @@ function render(s) {
     big("left", countdown(a.passLeftSec), "left");
     $("left").className = "v amber";
     $("used").textContent = typeof a.passesLeft === "number" ? (a.passesLeft ? a.passesLeft + (a.passesLeft === 1 ? " pass" : " passes") + " left today" : "No passes left today") : a.usedText;
-    $("offbar").style.width = pct(a.offUsedMin, a.limitMin) + "%";
+    // The bar drains with the pass, as on the app's hero: time left of the pass's length.
+    $("offbar").style.width = pct(a.passLeftSec, passLenSec(a)) + "%";
     $("offbar").className = "fill amber";
   } else if (a.blocking && a.blockReason === "limit") {
     $("leftk").textContent = "Off-task time";

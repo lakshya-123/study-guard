@@ -1,6 +1,7 @@
 /* Study Guard block page: the dark set of the one design system (ui-round1-visual.md, "Design direction").
-   One layout with the native block window: state bar, title, boxed stats, body, right-aligned footer with the
-   primary button on the right. */
+   One layout with the native block window, in its order: state bar, brand, title, body, boxed stats, the
+   study page's title on a 12px line, the pass line, then the right-aligned footer with the primary button on
+   the right. Spacing as the native window: 16px under the title, 24px above the stats and the buttons. */
 :root{
   color-scheme:dark;
   --bg:#0F1215;--surface:#171B1F;--surface-2:#1E2327;--border:#272D33;--border-2:#3A424A;
@@ -34,7 +35,7 @@ h1{font:600 28px/34px var(--display);margin:0;letter-spacing:-.01em}
 .v{font:600 28px/34px var(--display);font-variant-numeric:tabular-nums}
 .v.study{color:var(--study)}
 .v.accent{color:var(--accent)}
-.body{margin:20px 0 0;color:var(--text-2)}
+.body{margin:16px 0 0;color:var(--text-2)}
 /* The study page's title: one 12px text-3 line under the numbers, cut with "…" (never in the button). */
 .page{margin:8px 0 0;font:12px/16px var(--font);color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .page[hidden]{display:none}

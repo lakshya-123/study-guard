@@ -40,6 +40,8 @@ function clean(name, html) {
   check(name + " has no undefined/NaN/null", !/undefined|NaN|\bnull\b|\[object Object\]/.test(html), (html.match(/.{0,80}(undefined|NaN|\bnull\b|\[object Object\]).{0,40}/) || [])[0]);
   // Never Go durations, ISO stamps or the 24-hour clock on a screen.
   const bad = /\b\d+m\d+s\b|\b\d{4}-\d{2}-\d{2}T\d|>\s*(1[3-9]|2[0-3]):\d{2}\b/;
+  // B17: a clock time never wraps away from its AM/PM: always joined by U+00A0.
+  check(name + " joins every clock time to its AM/PM", !/\d[ \t]+[AP]M\b/.test(html), (html.match(/.{0,60}\d[ \t]+[AP]M\b.{0,20}/) || [])[0]);
   check(name + " has no raw durations or ISO times", !bad.test(html), (html.match(/.{0,60}(\b\d+m\d+s\b|\b\d{4}-\d{2}-\d{2}T\d|>\s*(1[3-9]|2[0-3]):\d{2}).{0,30}/) || [])[0]);
 }
 const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/\s+/g, " ");
@@ -54,33 +56,34 @@ eq("fmtMs 4h 59m 59s", ui.fmtMs(299 * 60000 + 59999), "4h 59m");
 eq("fmtMs 5h", ui.fmtMs(300 * 60000), "5h 00m");
 eq("fmtGoal 12h", ui.fmtGoal(720), "12h");
 eq("fmtGoal 7h 30m", ui.fmtGoal(450), "7h 30m");
-check("fmtHour", ui.fmtHour(4) === "4 AM" && ui.fmtHour(0) === "12 AM" && ui.fmtHour(12) === "12 PM" && ui.fmtHour(23) === "11 PM");
-eq("fmtClock evening", ui.fmtClock(new Date(2026, 11, 15, 20, 5)), "8:05 PM");
-eq("fmtClock after midnight", ui.fmtClock(new Date(2026, 11, 15, 0, 5)), "12:05 AM");
+check("fmtHour", ui.fmtHour(4) === "4\u00a0AM" && ui.fmtHour(0) === "12\u00a0AM" && ui.fmtHour(12) === "12\u00a0PM" && ui.fmtHour(23) === "11\u00a0PM");
+eq("fmtClock evening", ui.fmtClock(new Date(2026, 11, 15, 20, 5)), "8:05\u00a0PM");
+eq("fmtClock after midnight", ui.fmtClock(new Date(2026, 11, 15, 0, 5)), "12:05\u00a0AM");
+eq("B17 engine text gets the no-break space", ui.esc("blocked until 4 AM, ends at 9:29 pm or 9:29 PM."), "blocked until 4\u00a0AM, ends at 9:29 pm or 9:29\u00a0PM.");
 eq("fmtClock bad input", ui.fmtClock("nonsense"), "");
-eq("fmtClockMin", ui.fmtClockMin(1380), "11 PM");
+eq("fmtClockMin", ui.fmtClockMin(1380), "11\u00a0PM");
 eq("fmtCountdown", ui.fmtCountdown(1694), "28:14");
 eq("fmtCountdown m:ss, no leading zero", ui.fmtCountdown(204), "3:24");
 eq("fmtCountdown pass 3:01", ui.fmtCountdown(181), "3:01");
 eq("fmtCountdown under a minute", ui.fmtCountdown(9), "0:09");
 eq("fmtCountdown 12:05", ui.fmtCountdown(725), "12:05");
 eq("fmtCountdown hours pad minutes", ui.fmtCountdown(3600 + 65), "1:01:05");
-eq("fmtClock on the hour drops :00", ui.fmtClock(new Date(2026, 11, 15, 21, 0)), "9 PM");
-eq("fmtClock 4 AM", ui.fmtClock(new Date(2026, 11, 15, 4, 0)), "4 AM");
+eq("fmtClock on the hour drops :00", ui.fmtClock(new Date(2026, 11, 15, 21, 0)), "9\u00a0PM");
+eq("fmtClock 4 AM", ui.fmtClock(new Date(2026, 11, 15, 4, 0)), "4\u00a0AM");
 eq("fmtCountdown hours", ui.fmtCountdown(3723), "1:02:03");
 eq("fmtDay", ui.fmtDay("2026-12-15"), "Tue 15 Dec");
 eq("goDur 6m0s", ui.goDur("6m0s"), "6 min");
 eq("goDur 1h2m0s", ui.goDur("1h2m0s"), "1h 02m");
 eq("goDur 45s", ui.goDur("45s"), "under 1 min");
-eq("fmtStamp", ui.fmtStamp("2026-12-15 20:58"), "Tue 15 Dec, 8:58 PM");
-eq("fmtStamp on the hour", ui.fmtStamp("2026-12-15 20:00"), "Tue 15 Dec, 8 PM");
-eq("event on the hour", ui.eventText("20:00 pass 1 of 2 used").t, "8 PM");
+eq("fmtStamp", ui.fmtStamp("2026-12-15 20:58"), "Tue 15 Dec, 8:58\u00a0PM");
+eq("fmtStamp on the hour", ui.fmtStamp("2026-12-15 20:00"), "Tue 15 Dec, 8\u00a0PM");
+eq("event on the hour", ui.eventText("20:00 pass 1 of 2 used").t, "8\u00a0PM");
 {
   // Time fields: the app's own 12-hour words, never "05:00 AM".
   const o = ui.timeOptions(300);
-  check("time field 5 AM selected", /<option value="300" selected>5 AM<\/option>/.test(o), o.slice(0, 200));
-  check("time field 11:30 PM", o.includes(">11:30 PM<") && !/>0\d:/.test(o));
-  check("time field keeps an off-grid time", ui.timeOptions(1387).includes('value="1387" selected>11:07 PM'));
+  check("time field 5\u00a0AM selected", /<option value="300" selected>5\u00a0AM<\/option>/.test(o), o.slice(0, 200));
+  check("time field 11:30\u00a0PM", o.includes(">11:30\u00a0PM<") && !/>0\d:/.test(o));
+  check("time field keeps an off-grid time", ui.timeOptions(1387).includes('value="1387" selected>11:07\u00a0PM'));
 }
 // Friendly program names: the engine's display name wins, else no ".exe" and a capital.
 eq("showName display", ui.showName("vlc.exe", "VLC media player"), "VLC media player");
@@ -98,13 +101,13 @@ eq("showName offline study", ui.showName("Offline (self-reported)"), "Offline st
 eq("one name for self-reported time", ui.cleanLabel("Offline (self-reported)"), "Offline study");
 {
   const e1 = ui.eventText("20:05 Study Guard stopped working for 6m0s: not counted (its own fault)");
-  eq("old event clock", e1.t, "8:05 PM");
+  eq("old event clock", e1.t, "8:05\u00a0PM");
   check("old event words", e1.text.includes("6 min") && !e1.text.includes("6m0s") && e1.text.includes("Not charged to you"), e1.text);
   const e2 = ui.eventText("4:28 PM away time counted as offline study (your report): 20 min");
-  eq("12-hour event clock kept", e2.t, "4:28 PM");
+  eq("12-hour event clock kept", e2.t, "4:28\u00a0PM");
   eq("event in the app's words", e2.text, "Away time counted as Offline study: 20 min");
-  eq("12 AM event", ui.eventText("12:10 AM pass 1 of 2 used").t, "12:10 AM");
-  eq("12 PM event", ui.eventText("12:10 PM pass 1 of 2 used").t, "12:10 PM");
+  eq("12 AM event", ui.eventText("12:10 AM pass 1 of 2 used").t, "12:10\u00a0AM");
+  eq("12 PM event", ui.eventText("12:10 PM pass 1 of 2 used").t, "12:10\u00a0PM");
 }
 check("pdf is not a site", !ui.isSiteName("ncert maths.pdf") && !ui.isSiteName("notes.pdf") && !ui.isSiteName("vlc.exe"));
 check("host is a site", ui.isSiteName("thehindu.com") && ui.isSiteName("m.youtube.com"));
@@ -364,7 +367,7 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   ui.setSnap(s);
   ui.setAwayPick(0);
   const h = ui.todayHtml(s);
-  check("away: answer-by time shown", text(h).includes("Answer by " + ui.fmtClock(s.prompt.until) + "."), text(h).slice(0, 300));
+  check("away: answer-by time shown", text(h).includes("Answer by " + text(ui.fmtClock(s.prompt.until)) + "."), text(h).slice(0, 300));
   check("away: wording matches native", text(h).includes("Yes, I was studying") && text(h).includes("No, I was on a break"));
   ui.setAwayPick(9, "Reasoning");
   const p = ui.todayHtml(s);
@@ -508,7 +511,7 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   check("rules: switched-off rule dimmed", /class="rule disabled"/.test(h));
   check("rules: units as suffixes", h.includes('<span class="suffix"><input type="number" id="s-limitMin"'));
   check("rules: section cards with titles", (h.match(/class="card-title"/g) || []).length === 5);
-  check("rules: no native time fields", !h.includes('type="time"') && h.includes("11 PM"));
+  check("rules: no native time fields", !h.includes('type="time"') && h.includes("11\u00a0PM"));
   // N6: Claude study pages sit inside the off-task claude.ai/* rule but keep their own row under Study.
   const cl = [
     { id: "claude-artifact", kind: "site", pattern: "claude.ai/artifact/*", cat: "study", enabled: true, note: "Your Claude study pages" },
