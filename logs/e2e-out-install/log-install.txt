@@ -1,0 +1,18 @@
+02:24:15 my session 2, console session 2, Windows Microsoft Windows NT 10.0.26100.0
+02:24:15 -- I01 Silent install puts the program, the watchdog service, the Chrome rules and the start-up entry in place
+  PASS install/I01 Silent install puts the program, the watchdog service, the Chrome rules and the start-up entry in place :: installed 1.2.0; service Running/Automatic
+02:24:21 -- I02 First run opens the Setup screen (#setup) by itself
+  PASS install/I02 First run opens the Setup screen (#setup) by itself :: chrome.exe opened: --app=http://127.0.0.1:47615/#setup --window-size=1180,760 (agents: 6248@session2)
+02:24:23 -- I03 The installed program answers on its local page, counting the watch-only first day
+  PASS install/I03 The installed program answers on its local page, counting the watch-only first day :: version 1.2.0, session 2, day 2026-12-18, watch-only, service running: True
+02:24:23 -- I04 The watchdog writes v2 heartbeats and sees the program up
+  PASS install/I04 The watchdog writes v2 heartbeats and sees the program up :: last: 1797647069 up 9 2026-12-18
+02:24:29 -- I05 The watchdog starts the program again after it is killed
+  PASS install/I05 The watchdog starts the program again after it is killed :: back after 40 s (pid 3276, session 2)
+02:25:09 -- I06 The watchdog replaces a frozen program (no answer for over 60 s) and logs it
+  PASS install/I06 The watchdog replaces a frozen program (no answer for over 60 s) and logs it :: replaced after 57 s; logged
+02:26:32 -- I07 Uninstall asks first: Remove stays greyed with a countdown, and "Keep it" keeps everything
+  PASS install/I07 Uninstall asks first: Remove stays greyed with a countdown, and "Keep it" keeps everything :: greyed: 'Remove in 1:00'; Keep it -> uninstaller exit 2, all kept
+02:26:34 -- I08 Uninstall after the 60-second wait and the typed sentence removes Study Guard and keeps the study record; Remove stays greyed until the sentence matches
+  PASS install/I08 Uninstall after the 60-second wait and the typed sentence removes Study Guard and keeps the study record; Remove stays greyed until the sentence matches :: countdown over after 60 s; greyed while empty and for a wrong sentence; on for the sentence; removed (exit 0); record kept
+02:27:44 install: 8 passed, 0 failed

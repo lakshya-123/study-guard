@@ -1,0 +1,6 @@
+2026/12/18 20:24:22 watchdog running; heartbeats in C:\ProgramData\StudyGuard\alive
+2026/12/18 20:24:22 screen session 2, user "runneradmin", locked false
+2026/12/18 20:24:27 stopping (1)
+2026/12/18 20:24:28 watchdog running; heartbeats in C:\ProgramData\StudyGuard\alive
+2026/12/18 20:24:28 screen session 2, user "runneradmin", locked false
+2026/12/18 20:24:58 StudyGuard.exe is not running for runneradmin; starting it

@@ -1,0 +1,6 @@
+2026/12/19 02:24:19 watchdog running; heartbeats in C:\ProgramData\StudyGuard\alive
+2026/12/19 02:24:19 screen session 2, user "runneradmin", locked false
+2026/12/19 02:25:09 StudyGuard.exe is not running for runneradmin; starting it
+2026/12/19 02:26:31 StudyGuard.exe has not answered for 1m0s while the screen was in use; restarting it (1 of 3 this hour)
+2026/12/19 02:26:31 ended 1 hung copies of StudyGuard.exe and started it again
+2026/12/19 02:27:41 stopping (1)

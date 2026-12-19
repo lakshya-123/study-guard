@@ -1,0 +1,5 @@
+2026/12/18 14:24:28 Study Guard 1.0.0 starting in session 2, data in C:\ProgramData\StudyGuard\data
+2026/12/18 14:24:28 window at http://127.0.0.1:47615/
+2026/12/18 14:24:28 no saved state: first run, watch-only day 2026-12-18
+2026/12/18 14:26:09 Study Guard 1.2.0 starting in session 2, data in C:\ProgramData\StudyGuard\data
+2026/12/18 14:26:09 window at http://127.0.0.1:47615/

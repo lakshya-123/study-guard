@@ -1,0 +1,8 @@
+2026/12/19 03:24:23 Study Guard 1.2.0 starting in session 2, data in C:\ProgramData\StudyGuard\data
+2026/12/19 03:24:23 window at http://127.0.0.1:47615/
+2026/12/19 03:24:23 no saved state: first run, watch-only day 2026-12-18
+2026/12/19 03:24:27 app window: Chrome wasn't running; started it first (up: true)
+2026/12/19 03:24:28 app window: loaded (the page asked for its script) after 1.52s
+2026/12/19 04:07:19 asked to quit: saving and stopping
+2026/12/19 04:07:19 Study Guard 1.2.0 starting in session 2, data in C:\ProgramData\StudyGuard\data
+2026/12/19 04:07:19 window at http://127.0.0.1:47615/

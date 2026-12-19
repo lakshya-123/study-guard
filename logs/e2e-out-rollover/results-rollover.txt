@@ -1,0 +1,10 @@
+PASS rollover/R01 Before 4:00 AM the day is still yesterday's date, on the watch-only first day :: day 2026-12-18 at local 03:24, watch-only
+PASS rollover/R02 Watch-only day: settings apply at once :: limit 20, passes 3, idle 3 min: active at once
+PASS rollover/R03 After blocking starts: stricter settings apply now, looser ones from the next day :: limit 15 and idle 1 now; limit 25, passes 4 and example.org study from 2026-12-19; pass wait 120 s now
+PASS rollover/R04 Off-task time and a mark before 4:00 AM :: off-task 80 s, marks left 2, local 03:25:46
+PASS rollover/R05 At 4:00 AM a new day starts: counts, passes and marks reset; watch-only stays off :: day 2026-12-19: offUsed 0 s, passes 0, marks left 3, watch-only off
+PASS rollover/R06 At 4:00 AM the looser settings chosen yesterday take effect, and the mark counts as study :: limit 25, passes 4, example.org and stackoverflow.com study
+PASS rollover/R07 Yesterday is saved: week and day views agree, floored to whole minutes :: 2026-12-18 saved: study 0 min, off-task 1 min (= day view)
+PASS rollover/R08 Away: after time away from the laptop the "Were you studying?" window asks, and Yes counts it as study :: away 390 s; Yes moved it to study under General (+390 s); off-task unchanged
+PASS rollover/R09 While another account holds Study Guard it pauses here and says so; it takes over when that ends :: 503 'Another account on this laptop is using Study Guard right now. Switch back to it, or wait a few seconds.'; tray 'Paused: another Windows account is using it'; took over with day 2026-12-19 and counts kept
+# rollover: 9 passed, 0 failed

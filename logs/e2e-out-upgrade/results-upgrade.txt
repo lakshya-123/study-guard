@@ -1,0 +1,5 @@
+PASS upgrade/U01 1.0.0 installs, counts real use and takes a settings change :: 1.0.0: day 2026-12-18, offtask 99 s, essential 0 s, exam 'SEBI Grade A'
+PASS upgrade/U02 Installing 1.2.0 over it keeps the day and its counts :: version 1.2.0; day 2026-12-18; offtask 99 -> 97 s; data files kept
+PASS upgrade/U03 The upgrade keeps the chosen settings and merges the new default rules :: exam kept; stackoverflow study kept; google search + thehindu entertainment rules added; 36 rules
+PASS upgrade/U04 After the upgrade it counts on: Notepad essential, vlc off-task :: study +0s essential +0s offtask +5s away +0s offUsed +5s
+# upgrade: 4 passed, 0 failed

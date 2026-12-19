@@ -1,0 +1,12 @@
+14:24:14 time zone Dateline Standard Time (-12:00:00); local time now 14:24:14
+14:24:15 -- U01 1.0.0 installs, counts real use and takes a settings change
+14:24:33 Study Guard answers at http://127.0.0.1:47615
+  PASS upgrade/U01 1.0.0 installs, counts real use and takes a settings change :: 1.0.0: day 2026-12-18, offtask 99 s, essential 0 s, exam 'SEBI Grade A'
+14:26:07 -- U02 Installing 1.2.0 over it keeps the day and its counts
+14:26:10 Study Guard answers at http://127.0.0.1:47615
+  PASS upgrade/U02 Installing 1.2.0 over it keeps the day and its counts :: version 1.2.0; day 2026-12-18; offtask 99 -> 97 s; data files kept
+14:26:10 -- U03 The upgrade keeps the chosen settings and merges the new default rules
+  PASS upgrade/U03 The upgrade keeps the chosen settings and merges the new default rules :: exam kept; stackoverflow study kept; google search + thehindu entertainment rules added; 36 rules
+14:26:10 -- U04 After the upgrade it counts on: Notepad essential, vlc off-task
+  PASS upgrade/U04 After the upgrade it counts on: Notepad essential, vlc off-task :: study +0s essential +0s offtask +5s away +0s offUsed +5s
+14:26:15 upgrade: 4 passed, 0 failed

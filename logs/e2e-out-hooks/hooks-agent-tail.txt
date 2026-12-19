@@ -1,0 +1,14 @@
+2026/12/18 20:24:58 Study Guard 1.2.0 starting in session 2, data in C:\ProgramData\StudyGuard\data
+2026/12/18 20:24:58 window at http://127.0.0.1:47615/
+2026/12/18 20:24:58 test hooks on: 14 scenarios
+2026/12/18 20:24:58 no saved state: first run, watch-only day 2026-12-18
+2026/12/18 20:25:02 test scenario normal-day ready (54074 made-up ticks, 898ms)
+2026/12/18 20:25:06 test scenario near-limit ready (54218 made-up ticks, 807ms)
+2026/12/18 20:25:10 test scenario blocked ready (54290 made-up ticks, 888ms)
+2026/12/18 20:25:17 test scenario offline-check ready (54638 made-up ticks, 822ms)
+2026/12/18 20:25:26 test scenario offline-check ready (54638 made-up ticks, 903ms)
+2026/12/18 20:25:39 test scenario offline-check ready (54638 made-up ticks, 823ms)
+2026/12/18 20:36:09 test scenario away-prompt ready (54176 made-up ticks, 832ms)
+2026/12/18 20:36:12 test scenario pass-open ready (54269 made-up ticks, 850ms)
+2026/12/18 20:36:18 test scenario paused ready (54074 made-up ticks, 821ms)
+2026/12/18 20:36:21 another account is on the screen: handing over

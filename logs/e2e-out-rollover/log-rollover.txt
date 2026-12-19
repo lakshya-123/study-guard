@@ -1,0 +1,25 @@
+03:24:15 time zone W. Central Africa Standard Time (01:00:00); local time now 03:24:15
+03:24:29 Study Guard answers at http://127.0.0.1:47615
+03:24:29 local 12/19/2026 03:24:29, 36 min to 4:00 AM; day before 4 AM should be 2026-12-18, after 2026-12-19
+03:24:29 -- R01 Before 4:00 AM the day is still yesterday's date, on the watch-only first day
+  PASS rollover/R01 Before 4:00 AM the day is still yesterday's date, on the watch-only first day :: day 2026-12-18 at local 03:24, watch-only
+03:24:29 -- R02 Watch-only day: settings apply at once
+  PASS rollover/R02 Watch-only day: settings apply at once :: limit 20, passes 3, idle 3 min: active at once
+03:24:29 -- R03 After blocking starts: stricter settings apply now, looser ones from the next day
+  PASS rollover/R03 After blocking starts: stricter settings apply now, looser ones from the next day :: limit 15 and idle 1 now; limit 25, passes 4 and example.org study from 2026-12-19; pass wait 120 s now
+03:24:29 -- R04 Off-task time and a mark before 4:00 AM
+  PASS rollover/R04 Off-task time and a mark before 4:00 AM :: off-task 80 s, marks left 2, local 03:25:46
+03:25:46 waiting 2096 s for 4:00 AM
+04:00:46 local 12/19/2026 04:00:46
+04:00:46 -- R05 At 4:00 AM a new day starts: counts, passes and marks reset; watch-only stays off
+  PASS rollover/R05 At 4:00 AM a new day starts: counts, passes and marks reset; watch-only stays off :: day 2026-12-19: offUsed 0 s, passes 0, marks left 3, watch-only off
+04:00:46 -- R06 At 4:00 AM the looser settings chosen yesterday take effect, and the mark counts as study
+  PASS rollover/R06 At 4:00 AM the looser settings chosen yesterday take effect, and the mark counts as study :: limit 25, passes 4, example.org and stackoverflow.com study
+04:00:46 -- R07 Yesterday is saved: week and day views agree, floored to whole minutes
+  PASS rollover/R07 Yesterday is saved: week and day views agree, floored to whole minutes :: 2026-12-18 saved: study 0 min, off-task 1 min (= day view)
+04:00:46 -- R08 Away: after time away from the laptop the "Were you studying?" window asks, and Yes counts it as study
+04:00:46 no input for 6 min 30 s
+  PASS rollover/R08 Away: after time away from the laptop the "Were you studying?" window asks, and Yes counts it as study :: away 390 s; Yes moved it to study under General (+390 s); off-task unchanged
+04:07:19 -- R09 While another account holds Study Guard it pauses here and says so; it takes over when that ends
+  PASS rollover/R09 While another account holds Study Guard it pauses here and says so; it takes over when that ends :: 503 'Another account on this laptop is using Study Guard right now. Switch back to it, or wait a few seconds.'; tray 'Paused: another Windows account is using it'; took over with day 2026-12-19 and counts kept
+04:07:22 rollover: 9 passed, 0 failed

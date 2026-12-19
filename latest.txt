@@ -1,0 +1,71 @@
+End-to-end run 50431189046 (commit 784619b706d55da7e4f131164e9e660a58fa29cf)
+PASS: 63  FAIL: 0
+
+PASS install/I01 Silent install puts the program, the watchdog service, the Chrome rules and the start-up entry in place :: installed 1.2.0; service Running/Automatic
+PASS install/I02 First run opens the Setup screen (#setup) by itself :: chrome.exe opened: --app=http://127.0.0.1:47615/#setup --window-size=1180,760 (agents: 6248@session2)
+PASS install/I03 The installed program answers on its local page, counting the watch-only first day :: version 1.2.0, session 2, day 2026-12-18, watch-only, service running: True
+PASS install/I04 The watchdog writes v2 heartbeats and sees the program up :: last: 1797647069 up 9 2026-12-18
+PASS install/I05 The watchdog starts the program again after it is killed :: back after 40 s (pid 3276, session 2)
+PASS install/I06 The watchdog replaces a frozen program (no answer for over 60 s) and logs it :: replaced after 57 s; logged
+PASS install/I07 Uninstall asks first: Remove stays greyed with a countdown, and "Keep it" keeps everything :: greyed: 'Remove in 1:00'; Keep it -> uninstaller exit 2, all kept
+PASS install/I08 Uninstall after the 60-second wait and the typed sentence removes Study Guard and keeps the study record; Remove stays greyed until the sentence matches :: countdown over after 60 s; greyed while empty and for a wrong sentence; on for the sentence; removed (exit 0); record kept
+# install: 8 passed, 0 failed
+PASS core/C01 The extension in Chrome connects to the installed program :: extConnected, everSeen=True, watch-only=True; Setup showed as 'Study Guard'
+PASS core/C02 Programs: Notepad counts as essential, an unknown program (vlc.exe) as off-task :: essential: notepad (Essential: Notes); offtask: vlc (not on your study list); study +0s essential +0s offtask +5s away +0s offUsed +5s
+PASS core/C03 Sites in Chrome: study list, essential, the off-task list and unknown sites :: claude.ai=study, ncert.nic.in=study, google.com=essential, youtube.com=offtask, claude.ai=offtask, wikipedia.org=offtask
+PASS core/C04 Watch-only day: the off-task pill says "practice day" and nothing is blocked :: pill '30 min of off-task time left today. Practice day: nothing is blocked.' neutral; study buttons: study=True not=True
+PASS core/C05 "This is study" is offered on an unknown site and not on a site the off-task list covers :: wikipedia: Study+Not study shown; youtube: Study hidden, Not study=False; noStudyMark has youtube.com
+PASS core/C06 Watch-only day: "This is study" from the pill counts as study at once :: pill said 'khanacademy.org now counts as study.'; now study: khanacademy.org (matches khanacademy.org/*)
+PASS core/C07 /api/review lists what was used today with its bucket :: ncert.nic.in=study, youtube.com=offtask, notepad.exe=essential, vlc.exe=offtask, en.wikipedia.org=offtask, Chrome=offtask, claude.ai=offtask, claude.ai=study, google.com=essential, Study Guard=essential, khanacademy.org=offtask, khanacademy.org=study, windowsterminal.exe=offtask
+PASS core/C08 Watch-only day: every settings change applies at once (looser too) :: limit 30->45 (looser) applied at once; studyapp.exe study rule active; study: studyapp (on your study list: studyapp.exe)
+PASS core/C09 "Start blocking now" ends the watch-only day :: watchOnly=False, events: 2:25 PM blocking started early
+PASS core/C10 Settings: a stricter limit applies now :: limit 11 -> 11 now (used 0, left 11)
+PASS core/C11 Settings: looser changes wait for tomorrow, and can be cancelled :: limit 11->120 and passes 2->4 pending from 2026-12-19, new study rule off today; cancel cleared it
+PASS core/C12 Near the limit the pill turns amber (10 min or less left) :: '11 min of off-task time left today.' neutral -> '10 min of off-task time left today.' amber
+PASS core/C13 The numbers agree: snapshot, week, the extension, the popup and the pill (floored minutes) :: study 0 min, off-task 1 of 11, left 10: snap = week = extension = pill; popup '0 min' / '10 min' / '1 of 11 min used'
+PASS core/C14 At the limit the off-task tab goes to the block page, which says why and until when :: blocked at used 2 of 2: 'Off-task time is used up for today' / 'en.wikipedia.org is off-task and blocked until 4 AM. Study sites still open.' / 'Back at 4 AM' / '2 passes left (1 min each). Get one in Study Guard, then try this page again.'
+PASS core/C15 The block page offers "This is study" for a site no off-task rule covers (Wikipedia) :: markbox shown
+PASS core/C16 The block page hides "This is study" for a site on the off-task list (YouTube) :: youtube blocked; markbox hidden
+PASS core/C17 While blocked, study and essential sites and programs still work :: ncert study, google search essential, notepad essential: none blocked
+PASS core/C18 An off-task program at the limit is minimized and covered by the full-screen block window :: block window [Open Study Guard / Back to ncert.nic.in] 1024x768; vlc minimized
+PASS core/C19 A pass: the wait, early and wrong sentences refused, then the pass opens the site :: sentence 'I am choosing distraction over IBPS SO'; wait 9 s; early/wrong refused; pass until 12/18/2026 14:28:38
+PASS core/C20 During a pass the site opens, the pill shows the pass countdown in amber, and the time runs down :: pill 'Pass: 1:00 left. Then off-task sites block again.' amber; passLeftSec 58 -> 53
+PASS core/C21 When the pass ends, off-task sites block again :: instagram blocked again after the pass
+PASS core/C22 Passes per day: the second pass works, a third is refused :: pass 2 until 12/18/2026 14:29:51; third refused: 'No passes left today.'
+PASS core/C23 "This is study" from the pill: not counted today, study from tomorrow :: 'en.wikipedia.org won't count against you for the rest of today, and counts as study from tomorrow (4 AM). 2 marks left today.'; now essential: en.wikipedia.org (Essential: matches en.wikipedia.org/*)
+PASS core/C24 Marks: three a day, never for the off-task list or what is already study; "Not study" applies at once :: marks 2 and 3 ok, 4th refused; youtube and ncert refused; example.com off-task now
+PASS core/C25 Tray menu: status line and items; "Open Study Guard" opens its window, which counts as essential :: menu: Pass 0:57 left · no passes left · Studied 0 min · Off-task 3 of 2 min used | | Open Study Guard | Start a focus block… | Offline study… | | Today | Week | Record | Rules | | Setup | Help; window '127.0.0.1_/' counts as essential: Study Guard (Study Guard's own window · always essential)
+PASS core/C26 Tray menu: "Record" opens the check page :: --app=http://127.0.0.1:47615/#check --window-size=1180,760 titled 'Study Guard', counts as essential: Study Guard (Study Guard's own window · always essential)
+PASS core/C27 Offline study: the timer window comes up and the time counts as study :: window [Pause / Stop / Close]; study: Offline study (offline study you started (your report))
+PASS core/C28 Offline study does not pause while Study Guard's own window is in front and in use :: elapsed 1 -> 21 s with 'Study Guard' in front; study: Offline study (offline study you started (your report))
+PASS core/C29 Offline study pauses when another program is used; Resume, Pause and Stop on its window work :: paused: 'essential: notepad (Essential: Notes)'; Resume, Pause, Stop pressed; window closed
+PASS core/C30 A focus block blocks off-task sites with its own page; passes are refused :: focus until 12/18/2026 14:39:27; page 'A focus block is on' / 'Left in this block' / '9:59'; pass: 'Passes don't work during a focus block.'
+PASS core/C31 During a focus block study still counts and an off-task program gets the focus block window :: ncert study during focus; block window [Open Study Guard / Back to ncert.nic.in] over vlc
+PASS core/C32 "Report a problem" saves the report with what was counted at the time, and lists it :: saved and listed: {"now":"offtask: vlc (not on your study list)","text":"e2e report 400216655","time":"2026-12-18 14:29"}
+# core: 32 passed, 0 failed
+PASS rollover/R01 Before 4:00 AM the day is still yesterday's date, on the watch-only first day :: day 2026-12-18 at local 03:24, watch-only
+PASS rollover/R02 Watch-only day: settings apply at once :: limit 20, passes 3, idle 3 min: active at once
+PASS rollover/R03 After blocking starts: stricter settings apply now, looser ones from the next day :: limit 15 and idle 1 now; limit 25, passes 4 and example.org study from 2026-12-19; pass wait 120 s now
+PASS rollover/R04 Off-task time and a mark before 4:00 AM :: off-task 80 s, marks left 2, local 03:25:46
+PASS rollover/R05 At 4:00 AM a new day starts: counts, passes and marks reset; watch-only stays off :: day 2026-12-19: offUsed 0 s, passes 0, marks left 3, watch-only off
+PASS rollover/R06 At 4:00 AM the looser settings chosen yesterday take effect, and the mark counts as study :: limit 25, passes 4, example.org and stackoverflow.com study
+PASS rollover/R07 Yesterday is saved: week and day views agree, floored to whole minutes :: 2026-12-18 saved: study 0 min, off-task 1 min (= day view)
+PASS rollover/R08 Away: after time away from the laptop the "Were you studying?" window asks, and Yes counts it as study :: away 390 s; Yes moved it to study under General (+390 s); off-task unchanged
+PASS rollover/R09 While another account holds Study Guard it pauses here and says so; it takes over when that ends :: 503 'Another account on this laptop is using Study Guard right now. Switch back to it, or wait a few seconds.'; tray 'Paused: another Windows account is using it'; took over with day 2026-12-19 and counts kept
+# rollover: 9 passed, 0 failed
+PASS upgrade/U01 1.0.0 installs, counts real use and takes a settings change :: 1.0.0: day 2026-12-18, offtask 99 s, essential 0 s, exam 'SEBI Grade A'
+PASS upgrade/U02 Installing 1.2.0 over it keeps the day and its counts :: version 1.2.0; day 2026-12-18; offtask 99 -> 97 s; data files kept
+PASS upgrade/U03 The upgrade keeps the chosen settings and merges the new default rules :: exam kept; stackoverflow study kept; google search + thehindu entertainment rules added; 36 rules
+PASS upgrade/U04 After the upgrade it counts on: Notepad essential, vlc off-task :: study +0s essential +0s offtask +5s away +0s offUsed +5s
+# upgrade: 4 passed, 0 failed
+PASS hooks/H01 The test build answers its test hooks (the release build has none: checked in the build job) :: 14 scenarios
+PASS hooks/H02 A full day: the numbers agree everywhere and are floored the one way :: today study 299 min, off-task 12 of 30 (untracked 3 min); week of 7 days agrees; review 10 rows
+PASS hooks/H03 Near the limit the tray turns "near" :: offLeft 6 min; tray 'near' tip 'Study Guard Studied 4h 59m · Off-task 24 of 30 min used'
+PASS hooks/H04 At the limit an off-task program gets the real block window; the block info says until 4 AM :: window [Open Study Guard / Back to claude.ai]; {"backTitle":"Profit and loss: 40 practice questions","backURL":"https://claude.ai/artifact/7f3c2a91-quant","canMarkStudy":false,"endsText":"until 4 AM","focusLeftSec":0,"passMin":5,"passesLeft":2,"reason":"limit","studyMin":299}; tray block; gone with study in front
+PASS hooks/H05 The hourly offline check: its window asks, and "Still studying" answers it :: answer-by in 10 min; pressed Yes, still studying; elapsed frozen at 2700 s while waiting; next check in 45 min; study: Offline study (offline study you started (your report))
+PASS hooks/H05b The offline check: "No, I stopped" ends offline study and keeps the time up to the check :: stopped; time at the check 2700 s; away: Offline study: waiting for your check (waiting for your answer to the offline check)
+PASS hooks/H06 Offline check with no answer: offline study stops and stops counting :: stopped at 12/18/2026 20:35:57; away: Away (no keyboard or mouse for 5 min); study +0 ms in 10 s
+PASS hooks/H07 Away prompt: "No, I was on a break" keeps it as a break :: prompt 13 min; No: study and off-task unchanged
+PASS hooks/H08 An open pass counts down and closes the block; the tray shows it :: passLeftSec 238 -> 235; tray 'pass' tip 'Study Guard Pass 3:55 left · 1 pass left Studied 4h 58m · Off-task 30 of 30 min used'
+PASS hooks/H09 Paused while another account holds the data: the screens say so (503) :: 503: Another account on this laptop is using Study Guard right now. Switch back to it, or wait a few seconds.
+# hooks: 10 passed, 0 failed

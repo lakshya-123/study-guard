@@ -1,0 +1,2 @@
+2026/12/18 14:24:41 watchdog running; heartbeats in C:\ProgramData\StudyGuard\alive
+2026/12/18 14:24:41 screen session 2, user "runneradmin", locked false

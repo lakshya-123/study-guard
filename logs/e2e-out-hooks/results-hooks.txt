@@ -1,0 +1,11 @@
+PASS hooks/H01 The test build answers its test hooks (the release build has none: checked in the build job) :: 14 scenarios
+PASS hooks/H02 A full day: the numbers agree everywhere and are floored the one way :: today study 299 min, off-task 12 of 30 (untracked 3 min); week of 7 days agrees; review 10 rows
+PASS hooks/H03 Near the limit the tray turns "near" :: offLeft 6 min; tray 'near' tip 'Study Guard Studied 4h 59m · Off-task 24 of 30 min used'
+PASS hooks/H04 At the limit an off-task program gets the real block window; the block info says until 4 AM :: window [Open Study Guard / Back to claude.ai]; {"backTitle":"Profit and loss: 40 practice questions","backURL":"https://claude.ai/artifact/7f3c2a91-quant","canMarkStudy":false,"endsText":"until 4 AM","focusLeftSec":0,"passMin":5,"passesLeft":2,"reason":"limit","studyMin":299}; tray block; gone with study in front
+PASS hooks/H05 The hourly offline check: its window asks, and "Still studying" answers it :: answer-by in 10 min; pressed Yes, still studying; elapsed frozen at 2700 s while waiting; next check in 45 min; study: Offline study (offline study you started (your report))
+PASS hooks/H05b The offline check: "No, I stopped" ends offline study and keeps the time up to the check :: stopped; time at the check 2700 s; away: Offline study: waiting for your check (waiting for your answer to the offline check)
+PASS hooks/H06 Offline check with no answer: offline study stops and stops counting :: stopped at 12/18/2026 20:35:57; away: Away (no keyboard or mouse for 5 min); study +0 ms in 10 s
+PASS hooks/H07 Away prompt: "No, I was on a break" keeps it as a break :: prompt 13 min; No: study and off-task unchanged
+PASS hooks/H08 An open pass counts down and closes the block; the tray shows it :: passLeftSec 238 -> 235; tray 'pass' tip 'Study Guard Pass 3:55 left · 1 pass left Studied 4h 58m · Off-task 30 of 30 min used'
+PASS hooks/H09 Paused while another account holds the data: the screens say so (503) :: 503: Another account on this laptop is using Study Guard right now. Switch back to it, or wait a few seconds.
+# hooks: 10 passed, 0 failed
