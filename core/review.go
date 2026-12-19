@@ -271,18 +271,36 @@ func (e *Engine) BlockInfoFor(now time.Time, site string) BlockInfo {
 	return bi
 }
 
-// ReviewRow is one line of "Review your day": an app or site and the time it got in one bucket.
+// ReviewRow is one line of "Review your day": an app, site or file and the time it got in one bucket.
 type ReviewRow struct {
-	Name string `json:"name"` // host without "www." (site) or program file name (app)
-	Kind string `json:"kind"` // "site", "app", "chrome" (Chrome without the extension) or "ours" (Study Guard's own window)
-	// Display is the name as shown: the friendly program name for an app ("VLC media player"), the host for a site.
+	// Name: host without "www." (site), program file name (app), file name (file); "" on a "more" row.
+	Name string `json:"name"`
+	// Kind: "site", "app", "file" (a PDF or study-folder file), "chrome" (Chrome without the extension),
+	// "ours" (Study Guard's own window) or "more" (the rest of a bucket past ReviewMaxRows, one row a bucket).
+	Kind string `json:"kind"`
+	// Display is the name as shown: the friendly program name for an app ("VLC media player"), the host for a
+	// site, the file name for a file, "12 more items" on a "more" row.
 	Display string `json:"display"`
 	Bucket  Bucket `json:"bucket"`
-	Seconds int64  `json:"seconds"`
-	Marked  bool   `json:"marked,omitempty"` // marked "This is study" today
-	// CanMarkStudy: offer "This is study" on this row (false for off-task-list items and study).
+	Seconds int64  `json:"seconds"` // Ms rounded down
+	// Ms is the row's exact time: the rows of a bucket add up to the day's named time in that bucket.
+	Ms     int64 `json:"ms"`
+	Marked bool  `json:"marked,omitempty"` // marked "This is study" today
+	// CanMarkStudy: offer "This is study" on this row (false for off-task-list items, study, files, Study
+	// Guard's own window and "more" rows).
 	CanMarkStudy bool `json:"canMarkStudy"`
+	// Why is the engine's reason for the row, the same words the Record gives the item's stretches.
+	Why string `json:"why,omitempty"`
+	// Count is how many items a "more" row stands for (0 on other rows).
+	Count int `json:"count,omitempty"`
 }
+
+// ReviewMaxRows: Review your day lists this many rows at most; the rest of each bucket is one "more" row,
+// so the rows still add up to the totals. A day rarely has more than a few dozen items.
+const ReviewMaxRows = 200
+
+// ItemMore is the Kind of a "more" row in Review your day.
+const ItemMore = "more"
 
 // chromeRowName names a Chrome row (ItemChrome) as the Record does: "Chrome (other pages)" for off-task
 // Chrome time before the extension connects, "Chrome (essential pages)" for the few seconds it is waited
@@ -297,9 +315,10 @@ func chromeRowName(name string, b Bucket) string {
 	return "Chrome (other pages)"
 }
 
-// DayReview lists today's top 15 apps and sites by time, study, essential and off-task alike, so each can
-// be corrected with MarkSite. Chrome time that isn't tied to a site (the extension not connected yet) has
-// its own row that can't be marked, so the rows add up to the day's totals.
+// DayReview lists today's apps, sites and files by time, study, essential and off-task alike, so each can be
+// corrected with MarkSite (sites and programs; a file can't be marked). Chrome time that isn't tied to a
+// site (the extension not connected yet) has its own row that can't be marked, so the rows add up to the
+// day's totals. Past ReviewMaxRows rows, the rest of each bucket is one "more" row.
 func (e *Engine) DayReview() []ReviewRow {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -310,15 +329,12 @@ func (e *Engine) DayReview() []ReviewRow {
 	var rows []ReviewRow
 	for k, ms := range e.S.Day.Items {
 		parts := strings.SplitN(k, "|", 3)
-		if len(parts) != 3 || ms < 1000 {
+		if len(parts) != 3 || ms <= 0 {
 			continue
 		}
 		b, kind, name := Bucket(parts[0]), parts[1], parts[2]
 		if kind == ItemChrome && name == OursItem {
 			kind = ItemOurs // booked before round 5 as a Chrome row
-		}
-		if kind != ItemSite && kind != ItemApp && kind != ItemChrome && kind != ItemOurs {
-			continue
 		}
 		disp, can := name, false
 		switch kind {
@@ -330,26 +346,98 @@ func (e *Engine) DayReview() []ReviewRow {
 			disp = chromeRowName(name, b)
 		case ItemOurs:
 			disp = OursItem
-		}
-		if i := findRow(rows, name, kind, b); i >= 0 {
-			rows[i].Seconds += ms / 1000 // an old Chrome row and a new one for the same window
+		case ItemFile:
+			// listed, never marked: a file's rule is its folder or its name
+		default:
 			continue
 		}
-		rows = append(rows, ReviewRow{Name: name, Kind: kind, Display: disp, Bucket: b, Seconds: ms / 1000, Marked: marked[name], CanMarkStudy: can})
+		why := e.itemWhy(k, b, kind, name)
+		if i := findRow(rows, name, kind, b); i >= 0 {
+			rows[i].Ms += ms // an old Chrome row and a new one for the same window
+			rows[i].Seconds = rows[i].Ms / 1000
+			continue
+		}
+		rows = append(rows, ReviewRow{Name: name, Kind: kind, Display: disp, Bucket: b, Seconds: ms / 1000, Ms: ms, Marked: marked[name], CanMarkStudy: can, Why: why})
 	}
 	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].Seconds != rows[j].Seconds {
-			return rows[i].Seconds > rows[j].Seconds
+		if rows[i].Ms != rows[j].Ms {
+			return rows[i].Ms > rows[j].Ms
 		}
 		if rows[i].Name != rows[j].Name {
 			return rows[i].Name < rows[j].Name
 		}
 		return rows[i].Bucket < rows[j].Bucket
 	})
-	if len(rows) > 15 {
-		rows = rows[:15]
+	if len(rows) <= ReviewMaxRows {
+		return rows
 	}
-	return rows
+	// Keep the longest, leaving room for one "more" row per bucket that has any left over.
+	rest := map[Bucket]*ReviewRow{}
+	var order []Bucket
+	keep := ReviewMaxRows
+	for {
+		seen := map[Bucket]bool{}
+		for _, r := range rows[keep:] {
+			seen[r.Bucket] = true
+		}
+		if keep+len(seen) <= ReviewMaxRows {
+			break
+		}
+		keep--
+	}
+	for _, r := range rows[keep:] {
+		m := rest[r.Bucket]
+		if m == nil {
+			m = &ReviewRow{Kind: ItemMore, Bucket: r.Bucket}
+			rest[r.Bucket] = m
+			order = append(order, r.Bucket)
+		}
+		m.Ms += r.Ms
+		m.Count++
+	}
+	out := append([]ReviewRow(nil), rows[:keep]...)
+	for _, b := range order {
+		m := rest[b]
+		m.Seconds = m.Ms / 1000
+		m.Display = fmt.Sprintf("%d more items", m.Count)
+		m.Why = "too many to list here: see Record"
+		out = append(out, *m)
+	}
+	return out
+}
+
+// itemWhy is the reason for an item of the day review: the engine's own, as booked with its time; for a
+// day booked before reasons were kept, the item's latest stretch in the record, or how its rule sorts it now.
+func (e *Engine) itemWhy(key string, b Bucket, kind, name string) string {
+	if w := e.S.Day.ItemWhy[key]; w != "" {
+		return w
+	}
+	if kind == ItemOurs {
+		return WhyOurs
+	}
+	label := name
+	if kind == ItemApp {
+		label = appLabel(name)
+	}
+	segs := e.S.Day.Segments
+	for i := len(segs) - 1; i >= 0; i-- {
+		if sg := segs[i]; sg.Bucket == b && sg.Why != "" && (sg.Label == label || sg.Label == name) {
+			return CanonWhy(sg.Why)
+		}
+	}
+	var v Verdict
+	switch kind {
+	case ItemSite:
+		v = e.cls.ClassifyURL("https://"+name+"/", "")
+	case ItemApp:
+		v = e.cls.ClassifyApp(name, "")
+	default:
+		return ""
+	}
+	if Bucket(v.Cat) == b {
+		return v.Why
+	}
+	return ""
 }
 
 // findRow: the index of the row for that name, kind and bucket, or -1.

@@ -64,6 +64,9 @@ type DayState struct {
 	FaultMs int64 `json:"faultMs,omitempty"`
 	// Items is time per app, site or file and bucket, keyed by ItemKey, for the day review.
 	Items map[string]int64 `json:"items,omitempty"`
+	// ItemWhy is the engine's reason for each item in Items, as last booked (the same key), so Review your
+	// day gives the same reason as the Record.
+	ItemWhy map[string]string `json:"itemWhy,omitempty"`
 	// Marked lists the sites and apps he marked "This is study" today (at most MaxMarksPerDay).
 	Marked []string `json:"marked,omitempty"`
 	// Names gives the shown name of each label in StudyTop and OffTop ("vlc" -> "VLC media player"). Filled
@@ -75,7 +78,7 @@ type DayState struct {
 func NewDay(day string) DayState {
 	return DayState{Day: day, Ms: map[Bucket]int64{}, SubjectMs: map[string]int64{}, RuleMs: map[string]int64{},
 		StudyTop: map[string]int64{}, OffTop: map[string]int64{}, Reasons: map[string]int{}, Flags: map[string]bool{},
-		Segments: []Segment{}, Titles: []TitleLog{}, Events: []string{}, Items: map[string]int64{}, Marked: []string{}}
+		Segments: []Segment{}, Titles: []TitleLog{}, Events: []string{}, Items: map[string]int64{}, ItemWhy: map[string]string{}, Marked: []string{}}
 }
 
 // Fix fills nil maps after loading an older or damaged file.
@@ -112,6 +115,9 @@ func (d *DayState) Fix() {
 	}
 	if d.Items == nil {
 		d.Items = map[string]int64{}
+	}
+	if d.ItemWhy == nil {
+		d.ItemWhy = map[string]string{}
 	}
 	if d.Marked == nil {
 		d.Marked = []string{}

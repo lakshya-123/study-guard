@@ -9,7 +9,7 @@ import (
 // ---------- records ----------
 
 func (r rec) segment() Segment {
-	return Segment{Start: r.Start, End: r.End, Bucket: r.Bucket, Label: r.Label, Subject: r.Subject, Why: r.Why, Self: r.Self, Ms: r.Ms}
+	return Segment{Start: r.Start, End: r.End, Bucket: r.Bucket, Label: r.Label, Subject: r.Subject, Why: CanonWhy(r.Why), Self: r.Self, Ms: r.Ms}
 }
 
 // bookDay adds (sign 1) or takes back (sign -1) a record's time on a day's totals.
@@ -51,6 +51,12 @@ func bookDay(d *DayState, r rec, sign int64) {
 		k := ItemKey(r.Bucket, r.Kind, r.Name)
 		if _, ok := d.Items[k]; ok || len(d.Items) < 2000 {
 			add(d.Items, k)
+			if sign > 0 && r.Why != "" {
+				if d.ItemWhy == nil {
+					d.ItemWhy = map[string]string{}
+				}
+				d.ItemWhy[k] = CanonWhy(r.Why)
+			}
 		}
 	}
 }

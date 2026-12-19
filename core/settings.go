@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"sort"
 	"strings"
 )
@@ -83,6 +84,10 @@ type Settings struct {
 	StudyFolders []string `json:"studyFolders"`
 	PdfApps      []string `json:"pdfApps"` // apps whose window title names an open file
 	AnyPdfStudy  bool     `json:"anyPdfStudy"`
+	// PdfNameStudy: a PDF named after a subject ("Polity notes.pdf" is GA) counts as study in a PDF reader.
+	// On by default; a saved or sent Settings without the field reads as on (see UnmarshalJSON), so an
+	// install from before the setting keeps the rule it already had.
+	PdfNameStudy bool `json:"pdfNameStudy"`
 
 	Rules    []Rule              `json:"rules"`
 	Keywords map[string][]string `json:"keywords"` // subject -> words in a title
@@ -100,6 +105,18 @@ const (
 	MaxLimit = 240
 )
 
+// UnmarshalJSON reads Settings, taking a missing "pdfNameStudy" as true: the PDF-name rule was always on
+// before it became a setting, so an older saved state (or an older page that doesn't send it) keeps it.
+func (s *Settings) UnmarshalJSON(b []byte) error {
+	type plain Settings
+	p := plain{PdfNameStudy: true}
+	if err := json.Unmarshal(b, &p); err != nil {
+		return err
+	}
+	*s = Settings(p)
+	return nil
+}
+
 // DefaultSettings are the choices shown on the design page.
 func DefaultSettings() Settings {
 	return Settings{
@@ -112,6 +129,7 @@ func DefaultSettings() Settings {
 		StudyFolders:   []string{},
 		PdfApps:        []string{"acrord32.exe", "acrobat.exe", "sumatrapdf.exe", "foxitpdfreader.exe", "foxitreader.exe", "pdfxedit.exe", "msedge.exe"},
 		AnyPdfStudy:    false,
+		PdfNameStudy:   true,
 		Rules:          DefaultRules(),
 		Keywords: map[string][]string{
 			"Maths":     {"math", "maths", "mathematics", "ncert maths", "trigonometry", "calculus", "algebra", "matrices", "probability", "integrals", "derivatives", "conic", "sequences", "permutations", "binomial"},
@@ -325,6 +343,7 @@ func Immediate(active, newS Settings) Settings {
 	out.StudyFolders = intersect(a.StudyFolders, n.StudyFolders)
 	out.PdfApps = intersect(a.PdfApps, n.PdfApps)
 	out.AnyPdfStudy = a.AnyPdfStudy && n.AnyPdfStudy
+	out.PdfNameStudy = a.PdfNameStudy && n.PdfNameStudy // off is stricter (now); on counts more study (tomorrow)
 	out.Rules = immediateRules(a.Rules, n.Rules)
 	return out.Normalize()
 }

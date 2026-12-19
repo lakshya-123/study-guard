@@ -292,14 +292,14 @@ func (c Classifier) ClassifyURL(raw, title string) Verdict {
 		if chromePages[host] {
 			return Verdict{Cat: CatEssential, Label: "Chrome page", Why: "Essential: Chrome's own page"}
 		}
-		return Verdict{Cat: CatOffTask, Label: "Chrome page: " + host, Why: "not on your study list"}
+		return Verdict{Cat: CatOffTask, Label: "Chrome page: " + host, Why: WhyNotListed}
 	case scheme == "chrome-extension":
 		if host == ExtensionID {
 			return oursVerdict()
 		}
-		return Verdict{Cat: CatOffTask, Label: "Extension page", Why: "not on your study list"}
+		return Verdict{Cat: CatOffTask, Label: "Extension page", Why: WhyNotListed}
 	case scheme == "devtools" || scheme == "view-source":
-		return Verdict{Cat: CatOffTask, Label: "Developer tools", Why: "not on your study list"}
+		return Verdict{Cat: CatOffTask, Label: "Developer tools", Why: WhyNotListed}
 	case scheme == "file":
 		return c.classifyFile(p, title)
 	}
@@ -322,7 +322,7 @@ func (c Classifier) ClassifyURL(raw, title string) Verdict {
 	}
 	label := strings.TrimPrefix(host, "www.")
 	if best == nil {
-		return Verdict{Cat: CatOffTask, Label: label, Why: "not on your study list", Kind: ItemSite, Name: label}
+		return Verdict{Cat: CatOffTask, Label: label, Why: WhyNotListed, Kind: ItemSite, Name: label}
 	}
 	v := Verdict{Cat: best.Cat, Label: label, RuleID: best.ID, CapMin: best.CapMin, LogTitle: best.LogTitles, Kind: ItemSite, Name: label}
 	if best.Cat == CatStudy {
@@ -338,11 +338,31 @@ func (c Classifier) ClassifyURL(raw, title string) Verdict {
 // WhyOurs is the reason shown for Study Guard's own windows and pages.
 const WhyOurs = "Study Guard's own window · always essential"
 
+// One reason per kind of item, in every Go text (the Record's stretches and Review your day alike). Reasons
+// are lower-case phrases; a screen starts them with a capital letter and changes nothing else.
+const (
+	WhyWindows     = "part of Windows"       // File Explorer, Settings, Task Manager, ...
+	WhyOffTaskList = "on your off-task list" // youtube.com, Claude chat, Notepad, a site marked not study
+	WhyNotListed   = "not on your study list"
+)
+
+// CanonWhy turns a reason saved by an older version into today's wording for the same thing, so a day that
+// spans an update gives one reason per item.
+func CanonWhy(w string) string {
+	switch w {
+	case "Essential: part of Windows":
+		return WhyWindows
+	case "on your list as off-task":
+		return WhyOffTaskList
+	}
+	return w
+}
+
 // ruleWhy says which rule on the study list decided: "matches claude.ai/artifact/*", "Essential: Calculator".
 func ruleWhy(r Rule) string {
 	switch r.Cat {
 	case CatOffTask:
-		return "on your list as off-task"
+		return WhyOffTaskList
 	case CatEssential:
 		if r.Kind == KindApp {
 			if n := strings.TrimSpace(r.Note); n != "" {
@@ -400,7 +420,7 @@ func (c Classifier) ClassifyAppAt(exe, exePath, title string) Verdict {
 		if isOurs(e) {
 			return oursVerdict()
 		}
-		return Verdict{Cat: CatEssential, Label: appLabel(e), Kind: ItemApp, Name: e, Why: "Essential: part of Windows"}
+		return Verdict{Cat: CatEssential, Label: appLabel(e), Kind: ItemApp, Name: e, Why: WhyWindows}
 	}
 	tl := strings.ToLower(title)
 	for _, pa := range c.S.PdfApps {
@@ -415,9 +435,9 @@ func (c Classifier) ClassifyAppAt(exe, exePath, title string) Verdict {
 		if c.S.AnyPdfStudy && strings.Contains(tl, ".pdf") {
 			return Verdict{Cat: CatStudy, Label: title, Subject: c.GuessSubject(title), RuleID: "anypdf", Kind: ItemApp, Name: e, Why: "any PDF counts as study"}
 		}
-		// A PDF named after a study subject ("Polity notes.pdf" is GA) counts as study, under that subject.
-		// Other PDFs follow the program's own rule: not every PDF is study.
-		if f := pdfName(title); f != "" {
+		// A PDF named after a study subject ("Polity notes.pdf" is GA) counts as study, under that subject,
+		// while the pdfNameStudy setting is on. Other PDFs follow the program's own rule: not every PDF is study.
+		if f := pdfName(title); f != "" && c.S.PdfNameStudy {
 			if subj := c.GuessSubject(strings.TrimSuffix(strings.ToLower(f), ".pdf")); subj != "General" {
 				return Verdict{Cat: CatStudy, Label: f, Subject: subj, RuleID: "pdfname", Kind: ItemFile, Name: f, Why: "a PDF named after a study subject (" + subj + ")"}
 			}
@@ -441,7 +461,7 @@ func (c Classifier) ClassifyAppAt(exe, exePath, title string) Verdict {
 	if isBuiltinEssential(e) {
 		return Verdict{Cat: CatOffTask, Label: appLabel(e), Why: "a Windows program name, run from outside Windows' folders", Kind: ItemApp, Name: e}
 	}
-	return Verdict{Cat: CatOffTask, Label: appLabel(e), Why: "not on your study list", Kind: ItemApp, Name: e}
+	return Verdict{Cat: CatOffTask, Label: appLabel(e), Why: WhyNotListed, Kind: ItemApp, Name: e}
 }
 
 // pdfName is the PDF file name a PDF reader's window title shows ("Polity notes.pdf - SumatraPDF" ->

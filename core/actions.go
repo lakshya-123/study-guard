@@ -330,6 +330,13 @@ func (e *Engine) EditSettings(n Settings) SettingsState {
 	return e.S.Settings
 }
 
+// ChosenSettings: the settings as chosen (tomorrow's, if a change waits; else today's).
+func (e *Engine) ChosenSettings() Settings {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.S.Settings.Chosen()
+}
+
 // CancelPending drops choices waiting for tomorrow.
 func (e *Engine) CancelPending() {
 	e.mu.Lock()
@@ -438,6 +445,7 @@ func withDisplay(segs []Segment) []Segment {
 		if segs[i].Label != "" {
 			segs[i].Display = DisplayLabel(segs[i].Label)
 		}
+		segs[i].Why = CanonWhy(segs[i].Why)
 	}
 	return segs
 }

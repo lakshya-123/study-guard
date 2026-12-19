@@ -290,9 +290,20 @@ func (s *Server) Handler() http.Handler {
 		return map[string]string{"message": markMessage(b.Host, *b.Study, before, e.Snap(mono()))}, nil
 	})
 	api("/api/settings", http.MethodPost, func(r *http.Request) (any, error) {
-		var n core.Settings
-		if err := readBody(r, &n, maxAPIBody); err != nil {
+		var raw json.RawMessage
+		if err := readBody(r, &raw, maxAPIBody); err != nil {
 			return nil, err
+		}
+		var n core.Settings
+		var has struct {
+			PdfNameStudy *bool `json:"pdfNameStudy"`
+		}
+		if err := json.Unmarshal(raw, &n); err != nil || json.Unmarshal(raw, &has) != nil {
+			return nil, errors.New("That request couldn't be read.")
+		}
+		if has.PdfNameStudy == nil {
+			// A page from before the setting doesn't send it: keep the choice as it is.
+			n.PdfNameStudy = s.engine().ChosenSettings().PdfNameStudy
 		}
 		return s.engine().EditSettings(n), nil
 	})

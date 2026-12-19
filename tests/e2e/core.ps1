@@ -58,8 +58,8 @@ Test 'C03' 'Sites in Chrome: study list, essential, the off-task list and unknow
     @('https://claude.ai/artifact/profit-loss-40', 'study', 'claude.ai', 'matches claude.ai/artifact'),
     @($NCERT, 'study', 'ncert.nic.in', 'matches \*\.ncert'),
     @('https://www.google.com/search?q=compound+interest+formula', 'essential', 'google.com', 'Essential'),
-    @($YT, 'offtask', 'youtube.com', 'on your list as off-task'),
-    @('https://claude.ai/chat/weekend-plans', 'offtask', 'claude.ai', 'on your list as off-task'),
+    @($YT, 'offtask', 'youtube.com', 'on your off-task list'),
+    @('https://claude.ai/chat/weekend-plans', 'offtask', 'claude.ai', 'on your off-task list'),
     @($WIKI, 'offtask', 'wikipedia.org', 'not on your study list'))
   $id = T1 'main' $cases[0][0]
   foreach ($c in $cases) {
