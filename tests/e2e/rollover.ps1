@@ -5,11 +5,12 @@
 param([Parameter(Mandatory = $true)][string]$Setup)
 . "$PSScriptRoot\lib.ps1" -Job rollover
 
-# Local time 03:16-03:52 at install, as late as can be (the wait for 4 AM is the job's longest part).
-# Zones are whole, half or three-quarter hours off UTC, so a 36-minute window always holds one.
+# Local time 03:05-03:52 at install, as late as can be (the wait for 4 AM is the job's longest part).
+# Zone offsets can be a whole hour apart (no zone sits between UTC+1 and UTC+2), so the window is 47
+# minutes and the script waits for a zone to come into it.
 $z = $null
 $t0 = Get-Date
-while (-not ($z = Pick-Zone (3 + 16 / 60) (3 + 52 / 60) -Latest)) {
+while (-not ($z = Pick-Zone (3 + 5 / 60) (3 + 52 / 60) -Latest)) {
   if (((Get-Date) - $t0).TotalMinutes -gt 20) { break }
   Start-Sleep -Seconds 20
 }
