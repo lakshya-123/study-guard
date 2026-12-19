@@ -259,6 +259,8 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   const h = ui.todayHtml(s);
   check("goal reached: hero", h.includes("hero reached") && text(h).includes("Goal reached") && text(h).includes("Day 3 in a row"), text(h).slice(0, 300));
   check("goal reached: no pace line", !text(h).includes("On pace"));
+  // Round 5: no "+40m" on the hero; the extra time in plain words on the pace line.
+  check("goal reached: no '+40m'", !/\+\d|\d+m\b(?!in)/.test(text(ui.heroHtml(s)).replace(/\d+h \d+m/g, "")) && text(h).includes("12h goal reached. 40 min over your goal. Day 3 in a row."), text(ui.heroHtml(s)));
 }
 {
   // Pace line: never discouraging.
@@ -567,8 +569,9 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
     check("B7 " + row.kind + ": no mark buttons", !ours.includes('data-act="mark"'));
   }
   // A past day's segment of our own window says the same.
-  const pg = ui.siteGroups([{ s: iso(-20), e: iso(-10), b: "essential", l: "Study Guard", w: "Study Guard's own window" }], null, false);
+  const pg = ui.siteGroups([{ s: iso(-20), e: iso(-10), b: "essential", l: "Study Guard", w: "Study Guard's own window \u00b7 always essential" }], null, false);
   eq("B7 past day reason", pg[0].why, "Study Guard's own window \u00b7 always essential");
+  eq("B7 past day reason from an engine that gave none", ui.siteGroups([{ s: iso(-20), e: iso(-10), b: "essential", l: "Study Guard" }], null, false)[0].why, "Study Guard's own window \u00b7 always essential");
   check("B7 past day: no link", !ui.siteTable(pg, false).includes("<a "));
 }
 {
@@ -596,9 +599,52 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
       if (sum !== lm[b].min) { check("B9 random rows add up", false, JSON.stringify([b, sum, lm[b], rv.filter((x) => x.bucket === b)])); k = 1e9; break; }
     }
   }
-  // A minute no row can take becomes one "Other" row, so the table still adds up.
+  // B15: minutes no row's leftover can explain go to no one: no made-up "Other" row, no site inflated.
   const g2 = ui.siteGroups([], [{ name: "a.com", kind: "site", bucket: "offtask", seconds: 60 }], true, ui.legendMins({ offtask: 3 * 60000 }, {}));
-  check("B9 Other row", g2.length === 2 && g2[1].name === "Other" && g2[1].min === 2 && g2[0].min === 1, JSON.stringify(g2));
+  check("B15 no Other row", g2.length === 1 && g2[0].min === 1 && !JSON.stringify(g2).includes("Other"), JSON.stringify(g2));
+  // A row never gets more than its own time rounded up, and only one minute.
+  for (let k = 0; k < 300; k++) {
+    const rv = [];
+    let tot = 0;
+    for (let i = 0; i < 1 + Math.floor(Math.random() * 6); i++) { const ms = Math.floor(Math.random() * 1500000); tot += ms; rv.push({ name: "s" + i + ".com", kind: "site", bucket: "study", seconds: Math.floor(ms / 1000), ms }); }
+    const g = ui.siteGroups([], rv, true, ui.legendMins({ study: tot + Math.floor(Math.random() * 30 * 60000) }, {}));
+    if (g.some((x) => x.min > Math.ceil(x.ms / 60000) || x.min < Math.floor(x.ms / 60000))) { check("B15 one number per item", false, JSON.stringify(g)); break; }
+  }
+}
+{
+  // B15: the watch-only review lists PDF files like Record (a locked chip: a file counts by its folder or
+  // its name), the engine's "N more items" row, and Where time went shows the table's own minutes.
+  const s = Object.assign(base(), { watchOnly: true, ms: { study: 62 * 60000 + 5000, offtask: 0 }, studyMin: 62,
+    studyTop: [{ label: "claude.ai", ms: 50 * 60000 + 20000 }, { label: "Polity notes.pdf", ms: 11 * 60000 + 45000 }] });
+  ui.setSnap(s);
+  ui.setReview([
+    { name: "claude.ai", kind: "site", display: "claude.ai", bucket: "study", seconds: 3020, ms: 50 * 60000 + 20000, canMarkStudy: false, why: "matches claude.ai/artifact/*" },
+    { name: "Polity notes.pdf", kind: "file", display: "Polity notes.pdf", bucket: "study", seconds: 705, ms: 11 * 60000 + 45000, canMarkStudy: false, why: "a PDF named after a study subject (Polity)" },
+    { name: "", kind: "more", display: "3 more items", bucket: "study", seconds: 0, ms: 0, count: 3, why: "too many to list here: see Record" },
+  ]);
+  const h = ui.todayHtml(s);
+  const t = text(h);
+  check("B15 no Other row on Today", !/\bOther\b/.test(t) && !t.includes("Short visits"), t);
+  check("B15 PDF row with the engine's reason", t.includes("Polity notes.pdf A PDF named after a study subject (Polity)"), t);
+  check("B15 PDF row has a locked chip and a Rules link", /Polity notes\.pdf[\s\S]*?class="pill locked"[^]*?Change on Rules/.test(h.slice(h.indexOf("Polity notes.pdf"))), h.slice(h.indexOf("Polity notes.pdf"), h.indexOf("Polity notes.pdf") + 900));
+  const g = ui.siteGroups([], [
+    { name: "claude.ai", kind: "site", bucket: "study", seconds: 3020, ms: 50 * 60000 + 20000 },
+    { name: "Polity notes.pdf", kind: "file", bucket: "study", seconds: 705, ms: 11 * 60000 + 45000 }], true, ui.legendMins(s.ms, { studyMin: 62 }));
+  eq("B15 rows add up to the legend", g.map((x) => x.min).join("+"), "50+12");
+  check("B15 Where time went says the table's number", t.includes("claude.ai 50 min") && t.includes("Polity notes.pdf 12 min"), t.slice(t.indexOf("Where time went")));
+}
+{
+  // One reason per row: Today's review and Record show the engine's words as given (only a capital letter).
+  const s = Object.assign(base(), { watchOnly: true });
+  ui.setSnap(s);
+  const rv = [{ name: "explorer.exe", kind: "app", display: "File Explorer", bucket: "essential", seconds: 120, ms: 120000, why: "part of Windows" },
+    { name: "youtube.com", kind: "site", bucket: "offtask", seconds: 600, ms: 600000, canMarkStudy: false, why: "on your off-task list" }];
+  const segs = [{ s: iso(-30), e: iso(-28), b: "essential", l: "explorer.exe", display: "File Explorer", w: "part of Windows" }, { s: iso(-20), e: iso(-10), b: "offtask", l: "youtube.com", w: "on your off-task list" }];
+  const today = ui.siteGroups([], rv, true), rec = ui.siteGroups(segs, rv, true), past = ui.siteGroups(segs, null, false);
+  for (const name of ["explorer.exe", "youtube.com"]) {
+    const w = [today, rec, past].map((g) => g.find((x) => x.name === name).why);
+    check("one why for " + name, w[0] === w[1] && w[1] === w[2] && w[0] === (name === "youtube.com" ? "On your off-task list" : "Part of Windows"), JSON.stringify(w));
+  }
 }
 {
   // Watch-only: an off-task-list row says so, not "Not on your study list".
@@ -607,9 +653,9 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   const g = ui.siteGroups([], [{ name: "youtube.com", kind: "site", bucket: "offtask", seconds: 600, canMarkStudy: false }, { name: "example.org", kind: "site", bucket: "offtask", seconds: 60, canMarkStudy: true }], true);
   eq("watch-only: off-task list reason", g[0].why, "On your off-task list");
   eq("watch-only: other sites keep the plain reason", g[1].why, "Not on your study list");
-  // Calculator's note is its name: no "Essential: Calculator" beside "Calculator".
-  const c = ui.siteGroups([{ s: iso(-20), e: iso(-10), b: "essential", l: "calculatorapp.exe", display: "Calculator", w: "Essential: Calculator" }], null, false);
-  eq("record: no name twice", c[0].why, "Essential: on your list");
+  // The engine's reason is shown as given, the same in the site table and the time table.
+  const c = ui.siteGroups([{ s: iso(-20), e: iso(-10), b: "essential", l: "calculatorapp.exe", display: "Calculator", w: "Essential: on your list" }], null, false);
+  eq("record: the engine's reason as given", c[0].why, "Essential: on your list");
 }
 {
   // Over the limit in remind mode: amber everywhere on the web, with "nothing is blocked".
@@ -641,6 +687,9 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   ui.setSnap(s);
   const r = ui.recordHtml({ day: s.day, ms: {}, segments: [] }, [], s.day, "");
   check("review head on Record", /<div class="review-head"><h2 class="sec-title" id="rcT">Is each one right\?<\/h2>[\s\S]*?<p class="meta">\u201cStudy\u201d stops/.test(r) && !r.includes('style="margin-bottom:8px"'));
+  // A past day is read-only: a plain title, no question nothing can answer.
+  const past = ui.recordHtml({ day: "2026-12-14", ms: {}, segments: [] }, null, "2026-12-14", "");
+  check("past day: 'Each site and program', no question", past.includes('id="rcT">Each site and program</h2>') && !past.includes("Is each one right"));
   ui.setSnap(Object.assign(base(), { watchOnly: true }));
   ui.setReview([]);
   const t = ui.todayHtml(Object.assign(base(), { watchOnly: true }));

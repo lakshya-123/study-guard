@@ -194,7 +194,6 @@ input[type=checkbox], input[type=radio] { width: 18px; height: 18px; min-height:
 .hero.reached .hero-num .n { color: var(--study-text); }
 .badge { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 10px 0 6px; border-radius: 999px; background: var(--study-soft); color: var(--study-text); font: 600 13px/18px var(--font); }
 .badge svg { width: 16px; height: 16px; color: var(--study); }
-.hero-num .of .bonus { color: var(--study-text); font-weight: 600; }
 .ladder { position: relative; display: flex; gap: 2px; height: 12px; margin-top: 16px; }
 .ladder i { flex: 1 1 0; background: var(--track); border-radius: 3px; overflow: hidden; position: relative; }
 .ladder i b { position: absolute; top: 0; bottom: 0; left: 0; background: var(--study); }

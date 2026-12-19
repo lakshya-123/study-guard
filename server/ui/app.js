@@ -208,7 +208,7 @@ let placeholder = true; // #main shows a "starting / paused" message, not a scre
 let lastTodayCmp = null;
 let lastTodayKey = "";
 let pointerDown = false;
-let review = null; // /api/review rows during the watch-only day
+let review = null; // /api/review rows for today: the review table, and Today's per-item minutes
 let markMsg = ""; // the server's answer to the last mark
 let info = null; // /api/info, for Setup and Help
 let pendingOpen = ""; // "focus", "offline" or "pass" from #focus / #offline / #pass (the tray), opened once a snapshot is in
@@ -511,9 +511,9 @@ function heroHtml(s) {
     const extra = st.row >= 2 ? `Day ${st.row} in a row.` : st.inWeek >= 2 ? `${ordinal(st.inWeek)} day this week.` : st.inWeek === 1 ? "First this week." : "";
     const bonus = n.studyMin - n.goalMin;
     study = `<div class="lbl">Studied today <span class="badge">${icon("okc", "")}Goal reached</span></div>
-      <div class="hero-num"><span class="n">${esc(fmtMin(n.studyMin))}</span><span class="of">of ${esc(fmtGoal(n.goalMin))}${bonus > 0 ? ` <span class="bonus">+${esc(fmtMin(bonus).replace(" min", "m"))}</span>` : ""}</span></div>
+      <div class="hero-num"><span class="n">${esc(fmtMin(n.studyMin))}</span><span class="of">of ${esc(fmtGoal(n.goalMin))}</span></div>
       ${ladderHtml(n, null)}
-      <p class="pace-line"><b>${esc(fmtGoal(n.goalMin))} goal reached.</b>${extra ? " " + esc(extra) : ""} Anything more is a bonus.</p>`;
+      <p class="pace-line"><b>${esc(fmtGoal(n.goalMin))} goal reached.</b> ${bonus > 0 ? esc(fmtMin(bonus) + " over your goal.") : "Anything more is a bonus."}${extra ? " " + esc(extra) : ""}</p>`;
   } else {
     study = `<div class="lbl">Studied today</div>
       <div class="hero-num"><span class="n">${esc(fmtMin(n.studyMin))}</span>${n.goalMin ? `<span class="of">of ${esc(fmtGoal(n.goalMin))}</span>` : ""}</div>
@@ -696,14 +696,30 @@ function legendHtml(ms, x) {
   return `<div class="legend">${parts.join("")}</div>`;
 }
 
-function listHtml(items, key, kind) {
+// itemMins: each site, program and file's minutes as the review table shows them (siteGroups), by bucket and
+// name, so Where time went says the same number for it. null while the review rows haven't come.
+function itemMins(groups) {
+  if (!groups) return null;
+  const m = new Map();
+  for (const x of groups) {
+    if (num(x.min) === null || x.kind === "more" || x.kind === "other") continue;
+    for (const n of [x.name, x.display]) if (n) m.set(x.bucket + "|" + normName(n), x.min);
+  }
+  return m;
+}
+function listHtml(items, key, kind, mins) {
   items = (items || []).filter((i) => i && i.ms > 0);
+  const bucket = key === "off" ? "offtask" : "study";
+  const timeOf = (i) => {
+    const m = key !== "subjects" && mins ? mins.get(bucket + "|" + normName(i.label)) ?? mins.get(bucket + "|" + normName(dispOf(i))) : undefined;
+    return m === undefined ? fmtSmall(i.ms) : m === 0 ? "under 1 min" : fmtMin(m);
+  };
   if (!items.length) return `<p class="empty">${kind === "offtask" ? "No off-task time today." : "Nothing yet today."}</p>`;
   const max = Math.max(...items.map((i) => i.ms));
   const open = showAll[key];
   const shown = open ? items : items.slice(0, 5);
   const name = (i) => (key === "subjects" ? cleanLabel(i.label) : showName(i.label, dispOf(i)));
-  const rows = shown.map((i) => `<li><div class="l"><span>${esc(name(i))}</span><b>${esc(fmtSmall(i.ms))}</b></div><div class="prop ${kind || ""}"><i style="width:${((i.ms / max) * 100).toFixed(1)}%"></i></div></li>`).join("");
+  const rows = shown.map((i) => `<li><div class="l"><span>${esc(name(i))}</span><b>${esc(timeOf(i))}</b></div><div class="prop ${kind || ""}"><i style="width:${((i.ms / max) * 100).toFixed(1)}%"></i></div></li>`).join("");
   const more = items.length > 5 ? `<button class="tertiary small more" data-act="showAll" data-list="${key}" data-key="more-${key}">${open ? "Show fewer" : `Show all ${items.length}`}</button>` : "";
   return `<ul class="rows">${rows}</ul>${more}`;
 }
@@ -774,19 +790,21 @@ function todayHtml(s) {
   parts.push(`<section class="card" aria-labelledby="tlT"><div class="sec-head"><h2 class="sec-title" id="tlT">Today</h2></div>
     ${timelineHtml(s.timeline, { now: nowAt() })}
     ${legendHtml(ms, { studyMin: n.studyMin, usedMin: n.usedMin, selfMs: s.selfMs, faultMs: s.faultMs, hasOff })}</section>`);
+  const groups = review === null ? null : siteGroups([], review, true, legendMins(ms, { studyMin: n.studyMin, usedMin: n.usedMin, selfMs: s.selfMs }));
+  const mins = itemMins(groups);
   if (s.watchOnly) {
-    // Title, 8px, helper, 16px, the table's header: one rhythm with Record's "Is each one right?".
+    // Title, 8px, helper, 16px, the table's header: one rhythm with Record's "Is each one right?" (a past day, read-only: "Each site and program").
     parts.push(`<section class="card" aria-labelledby="rvT"><div class="review-head"><h2 class="sec-title" id="rvT">Review your day</h2>
       <p class="meta">Is each site counted the right way? What you mark applies at once today.</p></div>
       ${markMsg ? `<p class="notice review-msg" role="status">${esc(markMsg)}</p>` : ""}
-      ${review === null ? `<p class="empty">Loading…</p>` : siteTable(siteGroups([], review, true, legendMins(ms, { studyMin: n.studyMin, usedMin: n.usedMin, selfMs: s.selfMs })), true)}</section>`);
+      ${groups === null ? `<p class="empty">Loading…</p>` : siteTable(groups, true)}</section>`);
   }
   const tab = whereTab === "off" ? "off" : "study";
   parts.push(`<div class="cols">
     <section class="card" aria-labelledby="sbT"><div class="sec-head"><h2 class="sec-title" id="sbT">Subjects</h2></div>${listHtml(s.subjects, "subjects", "")}</section>
     <section class="card" aria-labelledby="wtT"><div class="sec-head"><h2 class="sec-title" id="wtT">Where time went</h2>
       <div class="seg" role="group" aria-label="Show"><button aria-pressed="${tab === "study"}" data-act="where" data-tab="study" data-key="whereS">Study</button><button aria-pressed="${tab === "off"}" data-act="where" data-tab="off" data-key="whereO">Off-task</button></div></div>
-      ${tab === "off" ? listHtml(s.offTop, "off", "offtask") : listHtml(s.studyTop, "study", "")}</section></div>`);
+      ${tab === "off" ? listHtml(s.offTop, "off", "offtask", mins) : listHtml(s.studyTop, "study", "", mins)}</section></div>`);
   // A practice day is calm: "calm" turns every off-task red (bar, dots, pills, lists) into amber.
   return `<div class="stack${s.watchOnly ? " calm" : ""}">${parts.filter(Boolean).join("")}</div>`;
 }
@@ -1158,10 +1176,14 @@ function isSiteName(n) {
   const last = n.slice(n.lastIndexOf(".") + 1).toLowerCase();
   return !["pdf", "exe", "txt", "doc", "docx", "ppt", "pptx", "xls", "xlsx", "html", "htm", "epub", "djvu", "png", "jpg", "jpeg", "mp4", "mkv", "md", "lnk", "zip"].includes(last);
 }
-// whyOf: why a stretch was counted the way it was (the engine's words, or the plain rule behind it).
+// whyOf: why a stretch was counted the way it was. One reason per item everywhere: the engine's own words
+// (its `why`), shown as given with only a capital first letter, on Today and on Record alike. The plain
+// rules below are only for records from an engine that gave no reason. "Not tracked" keeps the app's one
+// sentence for it (it counts toward the limit, unlike "Study Guard was off").
+const capFirst = (w) => { w = String(w || "").trim(); return w ? w.charAt(0).toUpperCase() + w.slice(1) : ""; };
 function whyOf(g, s) {
   if (g.b === "untracked") return NOT_TRACKED_WHY;
-  if (g.w) return g.w.charAt(0).toUpperCase() + g.w.slice(1);
+  if (g.w) return capFirst(g.w);
   const idle = ((s || snap || {}).settings || {}).idleMin || 5;
   if (g.self) return "Your own report: you said you were studying";
   switch (g.b) {
@@ -1185,29 +1207,35 @@ function noStudyMark(name, s) {
     return n === m[2] || n.endsWith("." + m[2]);
   });
 }
-// siteGroups: the day by site (or program): time, how it counted, why, and its stretches. On today, the
-// review rows (rv) give the sites and programs with their exact time and whether "Study" may be offered;
-// the stretches attach to them, and everything else (away, offline study, not tracked) is added from the
-// stretches, so the rows add up to the day's summary.
+// isFileName: a document's name ("Polity notes.pdf"), not a site and not a program.
+const isFileName = (n) => /\.(pdf|epub|djvu|txt|docx?|pptx?|xlsx?|md|html?)$/i.test(String(n || "").trim()) && !isSiteName(n);
+// siteGroups: the day by site, program or file: time, how it counted, why, and its stretches. On today, the
+// review rows (rv) give the sites, programs and files with their exact time, the engine's reason and whether
+// "Study" may be offered; the stretches attach to them, and everything else (away, offline study, not
+// tracked) is added from the stretches, so the rows add up to the day's summary.
 //
-// tot (legendMins of the same day) makes the rows add up to the legend above them: each bucket's rows are
-// floored, then the minutes still missing go one each to the rows with the largest leftover seconds
-// (largest remainder). Minutes no row can take (items too short or too many to list) become one "Other" row.
+// One number per item everywhere: a named site, program or file shows its own time, the same number on
+// Record and in Today's lists (itemMins), and minutes are never moved from one item to another. tot
+// (legendMins of the same day) only settles true sub-minute rounding: when the rows fall short of the legend
+// above them, the minutes missing go one each to the rows with the largest leftover seconds, so the rows add
+// up to it. There is no made-up row: the engine lists every item (and one "N more items" row a bucket past its limit).
 function siteGroups(segs, rv, today, tot) {
   segs = (segs || []).filter((g) => g.b !== "off");
   const groups = [];
-  const find = (name, b) => groups.find((x) => normName(x.name) === normName(name) && x.bucket === b);
+  const find = (name, b) => groups.find((x) => x.kind !== "more" && normName(x.name) === normName(name) && x.bucket === b);
   for (const r of rv || []) {
-    // A row that is neither a site nor a program (Chrome while the extension isn't connected) can't be marked.
-    const kind = r.kind === "site" || r.kind === "app" ? r.kind : "browser";
-    groups.push({ name: r.name, display: dispOf(r), kind, bucket: r.bucket, ms: (r.seconds || 0) * 1000, marked: !!r.marked, canMark: typeof r.canMarkStudy === "boolean" ? r.canMarkStudy : undefined, segs: [] });
+    // A row that is neither a site, a program nor a file (Chrome while the extension isn't connected) can't be marked.
+    const kind = ["site", "app", "file", "ours", "more"].includes(r.kind) ? r.kind : "browser";
+    const ms = num(r.ms) !== null ? Math.max(0, r.ms) : (r.seconds || 0) * 1000;
+    groups.push({ name: kind === "more" ? dispOf(r) || plural(r.count || 0, "more item", "more items") : r.name, display: dispOf(r), kind, bucket: r.bucket, ms, marked: !!r.marked,
+      canMark: typeof r.canMarkStudy === "boolean" ? r.canMarkStudy : undefined, w: typeof r.why === "string" ? r.why : "", count: r.count || 0, segs: [] });
   }
   for (const g of segs) {
     const name = g.self ? SELF : g.b === "untracked" || g.b === "away" ? bucketName(g.b) : cleanLabel(g.l) || bucketName(g.b);
     let x = find(name, g.b);
     if (!x) {
       const other = g.self || g.b === "away" || g.b === "untracked";
-      x = { name, display: dispOf(g), kind: other ? "other" : isSiteName(name) ? "site" : "app", bucket: g.b, ms: 0, segs: [], self: !!g.self, sum: true };
+      x = { name, display: dispOf(g), kind: other ? "other" : isSiteName(name) ? "site" : isFileName(name) ? "file" : "app", bucket: g.b, ms: 0, segs: [], self: !!g.self, sum: true };
       groups.push(x);
     }
     x.segs.push(g);
@@ -1215,38 +1243,38 @@ function siteGroups(segs, rv, today, tot) {
   }
   // The same site can count two ways (claude.ai: study pages and chat): say which row is which.
   for (const x of groups) {
-    if (x.kind === "other") continue;
-    const twin = groups.some((y) => y !== x && y.kind !== "other" && normName(y.name) === normName(x.name));
+    if (x.kind === "other" || x.kind === "more") continue;
+    const twin = groups.some((y) => y !== x && y.kind !== "other" && y.kind !== "more" && normName(y.name) === normName(x.name));
     if (twin) x.part = x.bucket === "study" ? "study pages" : x.bucket === "essential" ? "essential pages" : "other pages";
   }
   for (const x of groups) {
-    x.ours = ourOwn(x);
-    const w = x.segs.find((g) => g.w);
-    x.why = whyOf(w || x.segs[0] || { b: x.bucket, l: x.name, self: x.self }, snap);
+    x.ours = x.kind !== "more" && ourOwn(x);
+    // The engine's reason, as given: the row's own (today), else its latest stretch with one.
+    let w = x.w || "";
+    for (let i = x.segs.length - 1; !w && i >= 0; i--) if (x.segs[i].w) w = x.segs[i].w;
+    if (w) { x.why = whyOf({ b: x.bucket, w }); continue; }
+    // An engine that gave no reason: the plain rule behind the row.
     if (x.ours) x.why = OURS_WHY;
-    else if (chromeOnly(x) && !w) x.why = "The Chrome extension wasn't connected, so the page in front isn't known";
-    // An off-task row "Study" isn't offered for is on the off-task list: say that, not "not on your study list".
-    else if (!w && x.bucket === "offtask" && x.kind !== "other" && !canStudy(x, snap)) x.why = "On your off-task list";
-    // "Calculator: Essential: Calculator" says the name twice: the rule's note is only the name again.
-    const m = /^Essential: (.+)$/.exec(x.why);
-    if (m && normName(m[1]) === normName(showName(x.name, x.display))) x.why = "Essential: on your list";
+    else if (chromeOnly(x)) x.why = "The Chrome extension wasn't connected, so the page in front isn't known";
+    else if (x.bucket === "offtask" && (x.kind === "site" || x.kind === "app") && !canStudy(x, snap)) x.why = "On your off-task list";
+    else x.why = whyOf(x.segs[0] || { b: x.bucket, l: x.name, self: x.self }, snap);
   }
-  const out = groups.filter((x) => x.ms > 0 || x.segs.length).sort((a, b) => b.ms - a.ms);
+  const out = groups.filter((x) => x.ms > 0 || x.segs.length).sort((a, b) => (a.kind === "more") - (b.kind === "more") || b.ms - a.ms);
   if (tot) {
     for (const [b] of BUCKETS) {
       const rows = out.filter((x) => x.bucket === b);
       if (!rows.length || !tot[b]) continue;
-      // Offline study with no row of its own (Today's review lists sites and programs only) isn't owed to the rows.
+      // Offline study with no row of its own (Today's review lists sites, programs and files) isn't owed to the rows.
       const skip = b === "study" && !rows.some((x) => x.self) ? tot[b].selfMs || 0 : 0;
-      const target = Math.max(0, tot[b].min - floorMin(skip));
-      let need = target;
+      let need = Math.max(0, tot[b].min - floorMin(skip));
       for (const x of rows) { x.min = floorMin(x.ms); need -= x.min; }
+      // Largest remainder over the rows' own leftover seconds, one minute at most each: a row shows its own
+      // time, floored or rounded up, never minutes another item had. Minutes no row's leftover can explain
+      // (time the rows don't cover) are given to no one.
       const cand = rows.filter((x) => x.ms % 60000 > 0).sort((p, q) => (q.ms % 60000) - (p.ms % 60000));
       for (let i = 0; i < cand.length && need > 0; i++, need--) cand[i].min++;
-      // Rows over the legend (seconds counted twice at an edge): take back from the smallest leftovers.
-      const back = rows.filter((x) => x.min > 0).sort((p, q) => (p.ms % 60000) - (q.ms % 60000));
-      for (let i = 0; i < back.length && need < 0; i++, need++) back[i].min--;
-      if (need > 0) out.push({ name: "Other", kind: "other", bucket: b, ms: need * 60000, min: need, segs: [], other: true, why: "Short visits, too small to list one by one" });
+      // Rows over the legend (seconds counted twice at an edge): take back only minutes given just now.
+      for (let i = cand.length - 1; i >= 0 && need < 0; i--) if (cand[i].min > floorMin(cand[i].ms)) { cand[i].min--; need++; }
     }
   }
   return out;
@@ -1290,6 +1318,9 @@ function markCtl(x, key) {
     const how = x.bucket === "offtask" ? "Off-task" : bucketName(x.bucket);
     return lockChip(how, "Chrome's pages can't be marked one by one until the extension is connected.", `<a href="#setup">Connect Chrome</a>`);
   }
+  // A file counts by its folder or its name (Rules → PDF files); "N more items" stands for many rows.
+  if (x.kind === "file") return lockChip(bucketName(x.bucket), "A file counts by its folder or its name. Change that on Rules.", `<a href="#rules">Change on Rules</a>`);
+  if (x.kind === "more") return lockChip(bucketName(x.bucket), "Too many to list here. Record lists each one.", "");
   if (x.kind !== "site" && x.kind !== "app") return "";
   const mine = x.marked || (s.marked || []).includes(x.name);
   const study = x.bucket === "study" || mine;
@@ -1360,7 +1391,7 @@ function recordHtml(d, rv, day, msg) {
     <section class="card"><div class="sec-head"><div class="summary"><span>Studied <b>${esc(fmtMin(study))}</b>${goal ? ` of ${esc(fmtGoal(goal))}` : ""}</span><span>Off-task <b class="${off > limit ? (remindOver ? "over remind" : "over") : ""}">${esc(fmtMin(off))}</b> of ${esc(String(limit))} min${remindOver ? `, nothing is blocked` : ""}</span>${goalTxt}</div>${chip}</div>
       ${timelineHtml(segs, { now: today ? nowAt() : null })}
       ${legendHtml(ms, { studyMin: study, usedMin: off, selfMs: d.selfMs, faultMs: d.faultMs, hasOff: segs.some((g) => g.b === "off") })}</section>
-    <section class="card" aria-labelledby="rcT"><div class="review-head"><h2 class="sec-title" id="rcT">Is each one right?</h2>
+    <section class="card" aria-labelledby="rcT"><div class="review-head"><h2 class="sec-title" id="rcT">${today ? "Is each one right?" : "Each site and program"}</h2>
       <div class="seg" role="group" aria-label="Show the record"><button aria-pressed="${mode === "site"}" data-act="recMode" data-mode="site" data-key="rmS">By site</button><button aria-pressed="${mode === "time"}" data-act="recMode" data-mode="time" data-key="rmT">By time</button></div>
       ${today && mode === "site" ? `<p class="meta">${s.watchOnly ? "What you mark applies at once today." : "\u201cStudy\u201d stops the charge for the rest of today and counts the site as study from tomorrow. \u201cNot study\u201d applies at once."}</p>` : ""}</div>
       ${msg ? `<p class="notice review-msg" role="status">${esc(msg)}</p>` : ""}
@@ -1950,7 +1981,7 @@ async function render() {
     else if (v === "rules" || v === "list" || v === "settings") renderRules(v === "list" ? "sites" : arg || "");
     else if (v === "setup") await renderSetup(arg);
     else if (v === "help") await renderHelp();
-    else { view = "today"; if (snap.watchOnly) await loadReview(); await loadBlockInfo(); renderToday(true); }
+    else { view = "today"; await loadReview(); await loadBlockInfo(); renderToday(true); }
   } catch (e) {
     if (e.status === 503 || e.status === 0) { await refresh(); return; }
     $("#main").innerHTML = `<div class="card empty-state">${icon("alert", "")}<h2>This screen didn't load</h2><p>${esc(e.message)}</p><div class="row" style="justify-content:center;margin-top:16px"><button class="primary" id="retry">Try again</button></div></div>`;
@@ -2006,7 +2037,7 @@ async function refresh(force) {
     showConn();
     setupDot();
     if (view === "today") {
-      if (snap.watchOnly) await loadReview();
+      await loadReview(); // the review rows also give Today's lists their per-item minutes
       await loadBlockInfo();
       if (nums(snap).goalMin && nums(snap).studyMin >= nums(snap).goalMin) await loadWeek();
       renderToday(force || wasOut);
