@@ -122,6 +122,9 @@ function PostOK([string]$path, $body) {
   if ($r.Status -ne 200) { throw "POST $path answered $($r.Status): $($r.Body | ConvertTo-Json -Compress -Depth 5)" }
   return $r.Body
 }
+# Plain: a text with its no-break spaces (U+00A0, between a clock time and its AM/PM) as plain spaces, for
+# comparing with a pattern typed with ordinary spaces.
+function Plain($s) { "$s" -replace [char]0x00A0, ' ' }
 function J($o) { $o | ConvertTo-Json -Compress -Depth 6 }
 function Ms($snap, [string]$bucket) { $v = $snap.ms.$bucket; if ($null -eq $v) { return [long]0 }; return [long]$v }
 function Cur($snap) { "$($snap.current.bucket): $($snap.current.now.label)$(if ($snap.current.now.why) { " ($($snap.current.now.why))" })" }

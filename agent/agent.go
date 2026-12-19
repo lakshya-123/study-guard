@@ -592,10 +592,12 @@ func awaySubjects(sn core.Snapshot) []string {
 func clockDur(d time.Duration) string { return core.FmtCountdown(d) }
 
 // clockIn finds the clock time at the end of an "until ..." text ("until 4 AM" -> "4 AM").
+// The time and its AM/PM are joined by core.ClockSep (a no-break space), or by a space in older texts; the
+// answer always uses core.ClockSep.
 func clockIn(ends string) string {
-	f := strings.Fields(ends)
+	f := strings.Fields(strings.ReplaceAll(ends, core.ClockSep, " "))
 	if n := len(f); n >= 2 && (f[n-1] == "AM" || f[n-1] == "PM") && strings.Trim(f[n-2], "0123456789:") == "" && f[n-2] != "" {
-		return f[n-2] + " " + f[n-1]
+		return f[n-2] + core.ClockSep + f[n-1]
 	}
 	return ""
 }
@@ -707,7 +709,7 @@ func blockBody(label, r, ends string, passLeft bool, left int) string {
 const (
 	TrayIdle      = "app"       // grey with pause bars: starting, paused (another account is using Study Guard)
 	TrayEssential = "essential" // a plain grey round dot: essential or not-yet-known time (counts for nothing)
-	TrayPractice  = "practice"  // a plain grey shield: the practice day, nothing study or off-task in front
+	TrayPractice  = "practice"  // a white shield on a grey badge: the practice day, nothing study or off-task in front
 	TrayStudy     = "study"     // green
 	TrayOffline   = "offline"   // green, offline timer running
 	TrayCheck     = "check"     // amber: the offline check waits for an answer
@@ -722,15 +724,16 @@ const (
 )
 
 // Corner dots on another state's icon (icon + dot, e.g. "study+near"): amber when 10 minutes or less of
-// off-task time are left, a darker amber with a white centre when the limit is passed in remind mode
+// off-task time are left, a solid darker amber with a white keyline when the limit is passed in remind mode
 // (nothing is blocked), whatever is in front.
 const (
 	DotNear = "+near"
 	DotOver = "+over"
 )
 
-// TipPaused is the tray tooltip while another Windows account is using Study Guard.
-const TipPaused = "Study Guard\nPaused: another Windows account is using Study Guard"
+// TipPaused is the tray tooltip while another Windows account is using Study Guard. Its second line is
+// short enough that the tooltip never wraps it to a lone word ("...using Study" / "Guard", round 5).
+const TipPaused = "Study Guard\nPaused: another Windows account is using it"
 
 // usedLine is the one way the tray (tooltip and menu) words the day's numbers: "Studied 5h 00m · Off-task
 // 12 of 30 min used", the same "12 of 30 min used" as the Today screen.

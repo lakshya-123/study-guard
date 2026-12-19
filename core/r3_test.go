@@ -81,12 +81,12 @@ func TestR3DisplayName(t *testing.T) {
 }
 
 func TestR3ClockAndCountdown(t *testing.T) {
-	for m, want := range map[int]string{0: "12 AM", 4 * 60: "4 AM", 12 * 60: "12 PM", 21*60 + 27: "9:27 PM", 9*60 + 5: "9:05 AM", -60: "11 PM", 24*60 + 30: "12:30 AM"} {
+	for m, want := range map[int]string{0: "12\u00a0AM", 4 * 60: "4\u00a0AM", 12 * 60: "12\u00a0PM", 21*60 + 27: "9:27\u00a0PM", 9*60 + 5: "9:05\u00a0AM", -60: "11\u00a0PM", 24*60 + 30: "12:30\u00a0AM"} {
 		if got := FmtClockMin(m); got != want {
 			t.Errorf("FmtClockMin(%d) = %q, want %q", m, got, want)
 		}
 	}
-	if got := FmtClock(time.Date(2026, 12, 18, 4, 0, 0, 0, ist), ist); got != "4 AM" {
+	if got := FmtClock(time.Date(2026, 12, 18, 4, 0, 0, 0, ist), ist); got != "4\u00a0AM" {
 		t.Errorf("FmtClock = %q", got)
 	}
 	for d, want := range map[time.Duration]string{0: "0:00", 3*time.Minute + 24*time.Second: "3:24", 37*time.Minute + 15*time.Second + 999*time.Millisecond: "37:15",

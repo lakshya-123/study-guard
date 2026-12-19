@@ -22,8 +22,8 @@ func TestR5TrayShapes(t *testing.T) {
 		}
 		return n
 	}
-	if white(ess) != 0 || white(prac) != 0 {
-		t.Errorf("essential (%d) or practice day (%d) has a white mark: they are plain", white(ess), white(prac))
+	if white(ess) != 0 {
+		t.Errorf("essential has %d white pixels: it is a plain dot", white(ess))
 	}
 	// The dot is round: the tile corners and the middle of each edge's ends are see-through.
 	for _, xy := range [][2]int{{1, 1}, {14, 1}, {1, 14}, {14, 14}} {
@@ -31,15 +31,9 @@ func TestR5TrayShapes(t *testing.T) {
 			t.Errorf("essential dot pixel %v alpha %d: not round", xy, a)
 		}
 	}
-	// The shield: wide at the top, a point at the bottom.
-	if _, _, _, a := px(prac, 16, 3, 3); a < 200 {
-		t.Errorf("shield top-left %d: want solid", a)
-	}
-	if _, _, _, a := px(prac, 16, 3, 14); a > 60 {
-		t.Errorf("shield bottom-left %d: want see-through", a)
-	}
-	if _, _, _, a := px(prac, 16, 8, 14); a < 120 {
-		t.Errorf("shield bottom point %d: want solid", a)
+	// The practice day (round 6): a white shield on a rounded-square badge like the other states.
+	if white(prac) < 12 {
+		t.Errorf("practice day: %d white pixels, want a white shield", white(prac))
 	}
 	if string(TilePixels(TileOver, 16)) == string(TilePixels(TileNear, 16)) {
 		t.Error("over looks like near")
@@ -72,7 +66,7 @@ func TestR5NoOrphanLines(t *testing.T) {
 				switch len(body) {
 				case 1:
 				case 2:
-					if body[0] != "VLC media player is blocked until 4 AM." || body[1] != "2 passes left in Study Guard." {
+					if body[0] != "VLC media player is blocked until 4\u00a0AM." || body[1] != "2 passes left in Study Guard." {
 						t.Errorf("%d dpi: block body %q", dpi, body)
 					}
 				default:

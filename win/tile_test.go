@@ -16,12 +16,12 @@ func TestTileColoursAtSixteenPixels(t *testing.T) {
 		TileStudy: {0x1E, 0x8E, 0x3E}, TileOffline: {0x1E, 0x8E, 0x3E},
 		TileNear: {0xE3, 0x8B, 0x00}, TilePass: {0xE3, 0x8B, 0x00}, TileAway: {0xE3, 0x8B, 0x00}, TileCheck: {0xE3, 0x8B, 0x00},
 		TileFocus: {0x2F, 0x5B, 0xEA}, TileBlock: {0xD9, 0x30, 0x25}, TileAsk: {0xE3, 0x8B, 0x00}, TileOver: {0xE3, 0x8B, 0x00},
-		TileEssential: {0x6B, 0x72, 0x78}, TilePractice: {0x6B, 0x72, 0x78},
+		TileEssential: {0x6B, 0x72, 0x78}, TilePractice: {0x80, 0x86, 0x8B},
 	}
 	for _, st := range TileNames {
 		p := TilePixels(st, 16)
-		if st == TileEssential || st == TilePractice {
-			// Their own shapes (a round dot, a shield): plain grey, checked in TestR5TrayShapes.
+		if st == TileEssential {
+			// Its own shape (a plain round dot), checked in TestR5TrayShapes.
 			if r, g, b, a := px(p, 16, 8, 8); a != 255 || [3]uint8{r, g, b} != want[st] {
 				t.Errorf("%s: centre %02x%02x%02x/%d", st, r, g, b, a)
 			}
@@ -49,7 +49,7 @@ func TestTileColoursAtSixteenPixels(t *testing.T) {
 	}
 	// Every tile state has a white mark big enough to see at 16 px.
 	for _, st := range TileNames {
-		if st == TileEssential || st == TilePractice {
+		if st == TileEssential {
 			continue
 		}
 		p := TilePixels(st, 16)

@@ -57,13 +57,13 @@ func TestLimitBlockWindow(t *testing.T) {
 		t.Fatalf("studied %q, want %q (floored, as everywhere)", w.Stats[0].Value, want)
 	}
 	// The second number is when the block ends, as on the extension's block page; passes are in the text.
-	if w.Stats[1].Label != "Back at" || w.Stats[1].Value != "4 AM" {
+	if w.Stats[1].Label != "Back at" || w.Stats[1].Value != "4\u00a0AM" {
 		t.Fatalf("back-at stat %+v", w.Stats[1])
 	}
 	if left := sn.PassesPerDay - sn.PassesUsed; left > 0 && !strings.Contains(w.Body, " "+strconv.Itoa(left)+" pass") {
 		t.Fatalf("body %q should say a pass is left", w.Body)
 	}
-	if !strings.HasPrefix(w.Body, "WordPad is blocked until 4 AM.") {
+	if !strings.HasPrefix(w.Body, "WordPad is blocked until 4\u00a0AM.") {
 		t.Fatalf("body %q: friendly program name", w.Body)
 	}
 	if strings.Contains(w.Body, "if you have one left") {
@@ -156,7 +156,7 @@ func TestClockTexts(t *testing.T) {
 			t.Errorf("clockDur(%v) = %q, want %q", d, got, want)
 		}
 	}
-	for in, want := range map[string]string{"until 4:00 AM": "4:00 AM", "until 4 AM": "4 AM", "until the focus block ends at 3:30 PM": "3:30 PM", "": "", "for now": "", "until AM": ""} {
+	for in, want := range map[string]string{"until 4:00\u00a0AM": "4:00\u00a0AM", "until 4\u00a0AM": "4\u00a0AM", "until the focus block ends at 3:30\u00a0PM": "3:30\u00a0PM", "": "", "for now": "", "until AM": ""} {
 		if got := clockIn(in); got != want {
 			t.Errorf("clockIn(%q) = %q, want %q", in, got, want)
 		}

@@ -86,7 +86,7 @@ Test 'H04' 'At the limit an off-task program gets the real block window; the blo
   TestApi 'fg' @{ fg = 'offtask-app' } | Out-Null
   $o = WaitFor 15 { $global:Seen = OverlayLabels; Overlay 'Open Study Guard' } 'the block window'
   $b = Api '/api/block'
-  Assert ($b.reason -eq 'limit' -and $b.endsText -eq 'until 4 AM') "block info $(J $b)"
+  Assert ($b.reason -eq 'limit' -and (Plain $b.endsText) -eq 'until 4 AM') "block info $(J $b)"
   $st = TestApi 'state' $null
   Assert ($st.tray -eq 'block') "tray '$($st.tray)'"
   TestApi 'fg' @{ fg = 'study' } | Out-Null

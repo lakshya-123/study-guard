@@ -477,15 +477,6 @@ func markMessage(host string, study bool, before, after core.Snapshot) string {
 	if before.WatchOnly {
 		return name + " now counts as study."
 	}
-	start := after.Settings.DayStartHour
-	h := start % 12
-	if h == 0 {
-		h = 12
-	}
-	ampm := "AM"
-	if start >= 12 {
-		ampm = "PM"
-	}
 	left := "No marks left today."
 	switch after.MarksLeft {
 	case 0:
@@ -495,7 +486,7 @@ func markMessage(host string, study bool, before, after core.Snapshot) string {
 		left = strconv.Itoa(after.MarksLeft) + " marks left today."
 	}
 	return name + " won't count against you for the rest of today, and counts as study from tomorrow (" +
-		strconv.Itoa(h) + " " + ampm + "). " + left
+		core.FmtClockMin(after.Settings.DayStartHour*60) + "). " + left
 }
 
 var okMsg = map[string]bool{"ok": true}

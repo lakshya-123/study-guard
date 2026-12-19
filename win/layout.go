@@ -166,6 +166,12 @@ func ButtonOrder(c Content) []int {
 	return append(append(append(flow, left...), mid...), right...)
 }
 
+// words splits text at its spaces, tabs and line ends, never at a no-break space (U+00A0): "9:29\u00a0PM"
+// stays one word, so a clock time never breaks from its AM or PM.
+func words(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == '\t' || r == '\r' || r == '\n' })
+}
+
 // WrapText breaks text into lines no wider than w. "\n" starts a new line. A word wider than a line is
 // broken between characters. A paragraph that needs more than one line breaks between sentences when
 // whole sentences fit on as few lines, and otherwise never leaves one word alone on its last line (an
@@ -191,7 +197,7 @@ func WrapText(m Measurer, f FontRole, s string, w int32) []string {
 func wrapSentences(m Measurer, f FontRole, para string, w int32) []string {
 	var sents []string
 	cur := ""
-	for _, word := range strings.Fields(para) {
+	for _, word := range words(para) {
 		if cur != "" {
 			cur += " "
 		}
@@ -228,8 +234,8 @@ func wrapSentences(m Measurer, f FontRole, para string, w int32) []string {
 // fixOrphan moves the last word of the line before down to a last line that holds one word, when it fits.
 func fixOrphan(m Measurer, f FontRole, lines []string, w int32) []string {
 	n := len(lines)
-	last := strings.Fields(lines[n-1])
-	prev := strings.Fields(lines[n-2])
+	last := words(lines[n-1])
+	prev := words(lines[n-2])
 	if len(last) != 1 || len(prev) < 3 {
 		return lines
 	}
@@ -245,7 +251,7 @@ func fixOrphan(m Measurer, f FontRole, lines []string, w int32) []string {
 func wrapGreedy(m Measurer, f FontRole, para string, w int32) []string {
 	var out []string
 	line := ""
-	for _, word := range strings.Fields(para) {
+	for _, word := range words(para) {
 		try := word
 		if line != "" {
 			try = line + " " + word
@@ -355,7 +361,7 @@ func Lay(c Content, m Measurer, dpi int, screen rect) Layout {
 
 	// The note: one small text-3 line under the numbers.
 	note := func() {
-		t := strings.Join(strings.Fields(c.Note), " ")
+		t := strings.Join(words(c.Note), " ")
 		if t == "" {
 			return
 		}

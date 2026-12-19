@@ -15,7 +15,7 @@ import (
 func TestR5TrayStates(t *testing.T) {
 	base := core.Snapshot{Now: start, LimitMin: 30, OffUsedMin: 12, OffLeftMin: 18, PassesPerDay: 2, Mode: core.ModeBlock,
 		Ms: map[core.Bucket]int64{core.BStudy: 5 * 3600_000}}
-	limit := core.BlockInfo{Reason: "limit", EndsText: "until 4 AM"}
+	limit := core.BlockInfo{Reason: "limit", EndsText: "until 4\u00a0AM"}
 	cases := []struct {
 		name string
 		act  core.Bucket

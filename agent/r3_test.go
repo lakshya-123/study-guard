@@ -101,7 +101,7 @@ func TestR3TrayStates(t *testing.T) {
 		{"off-task", core.BOffTask, nil, TrayOffTask, "Off-task 12 of 30 min used"},
 		{"near", core.BOffTask, func(s *core.Snapshot) { s.OffUsedMin, s.OffLeftMin = 21, 9 }, TrayNear, "Off-task 21 of 30 min used"},
 		{"away", core.BAway, nil, TrayAway, ""},
-		{"blocked", core.BOffTask, func(s *core.Snapshot) { s.Blocking, s.BlockReason, s.OffUsedMin, s.OffLeftMin = true, "limit", 30, 0 }, TrayBlock, "Off-task blocked until 4 AM"},
+		{"blocked", core.BOffTask, func(s *core.Snapshot) { s.Blocking, s.BlockReason, s.OffUsedMin, s.OffLeftMin = true, "limit", 30, 0 }, TrayBlock, "Off-task blocked until 4\u00a0AM"},
 		{"focus", core.BOffTask, func(s *core.Snapshot) {
 			s.Blocking, s.BlockReason, s.FocusUntil = true, "focus", tp(37*time.Minute+15*time.Second)
 		}, TrayFocus, "37:15 left"},
@@ -114,7 +114,7 @@ func TestR3TrayStates(t *testing.T) {
 		if c.mod != nil {
 			c.mod(&sn)
 		}
-		icon, tip := trayState(core.Action{Bucket: c.act}, sn, core.BlockInfo{Reason: sn.BlockReason, EndsText: "until 4 AM"}, ist)
+		icon, tip := trayState(core.Action{Bucket: c.act}, sn, core.BlockInfo{Reason: sn.BlockReason, EndsText: "until 4\u00a0AM"}, ist)
 		if icon != c.want || !strings.Contains(tip, c.tip) {
 			t.Errorf("%s: %s %q, want %s with %q", c.name, icon, tip, c.want, c.tip)
 		}

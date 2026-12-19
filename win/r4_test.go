@@ -137,12 +137,7 @@ func TestR4TrayTiles(t *testing.T) {
 			t.Fatalf("%s: no dot", st)
 		}
 		// The dot's centre (0.80, 0.20) is pixel (12, 3) at 16 px.
-		if strings.HasSuffix(st, DotOver) {
-			// The over dot has a white centre; its ring is the dot colour.
-			if r, g, b, _ := px(p, 16, 12, 3); r != 255 || g != 255 || b != 255 {
-				t.Errorf("%s: over dot centre %02x%02x%02x, want white", st, r, g, b)
-			}
-		} else if r, g, b, a := px(p, 16, 12, 3); r != dr || g != dg || b != db || a != 255 {
+		if r, g, b, a := px(p, 16, 12, 3); r != dr || g != dg || b != db || a != 255 {
 			t.Errorf("%s: dot pixel %02x%02x%02x/%d, want %02x%02x%02x", st, r, g, b, a, dr, dg, db)
 		}
 		// The rest of the tile is the state's own: same fill at the top middle, same mark at the centre.
@@ -161,7 +156,8 @@ func TestR4TrayTiles(t *testing.T) {
 				}
 			}
 		}
-		if gap < 4 {
+		// The near dot: a see-through gap; the over dot: a white keyline in its place (round 6).
+		if !strings.HasSuffix(st, DotOver) && gap < 4 {
 			t.Errorf("%s: no gap around the dot", st)
 		}
 	}

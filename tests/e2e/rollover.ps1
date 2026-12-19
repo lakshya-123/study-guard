@@ -185,7 +185,7 @@ while (Test-Path '$go') { Start-Sleep -Milliseconds 300 }
   $m = Open-TrayMenu
   $status = $m.Items[0].Text
   Close-TrayMenu
-  Assert ($status -eq 'Paused: another Windows account is using Study Guard') "tray status '$status'"
+  Assert ($status -eq 'Paused: another Windows account is using it') "tray status '$status'"
   Remove-Item $go
   $s = WaitFor 60 { $x = ApiGet '/api/snap'; $global:Seen = $x.Status; if ($x.Status -eq 200) { $x.Body } } 'Study Guard to take over'
   Assert ($s.day -eq $before.day) "day $($s.day) vs $($before.day)"

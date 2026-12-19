@@ -94,7 +94,7 @@ var (
 	// Testing) says is focused, so the tray shows what that page counts as. With a made-up program in front
 	// instead, the tray showed that program (Calculator: the essential dot) beside a live YouTube page.
 	chromeExt = actv{Kind: "chrome-ext"}
-	locked   = actv{Kind: "locked"}
+	locked    = actv{Kind: "locked"}
 )
 
 // fgPresets are what POST /api/test/fg can put in front.

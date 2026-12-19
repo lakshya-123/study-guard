@@ -192,7 +192,7 @@ func TestClosingAwayPromptAnswersNo(t *testing.T) {
 	if _, ok := f.shown["away"]; !ok {
 		t.Fatal("no prompt")
 	}
-	due := a.Engine().Snap(f.mono).Prompt.Until.In(ist).Format("3:04 PM")
+	due := a.Engine().Snap(f.mono).Prompt.Until.In(ist).Format("3:04\u00a0PM")
 	found := false
 	for _, x := range f.texts {
 		if strings.Contains(x, "by "+due) {
@@ -229,8 +229,8 @@ func TestBlockWindowSaysTheTrueEnd(t *testing.T) {
 	if ends == "" || !strings.Contains(w.Body, "blocked "+ends+".") {
 		t.Fatalf("block body %q doesn't say %q", w.Body, ends)
 	}
-	if !strings.Contains(w.Body, "until 4 AM") || strings.Contains(w.Body, "4:00") {
-		t.Fatalf("block body %q: the limit ends at the 4 AM day start", w.Body)
+	if !strings.Contains(w.Body, "until 4\u00a0AM") || strings.Contains(w.Body, "4:00") {
+		t.Fatalf("block body %q: the limit ends at the 4\u00a0AM day start", w.Body)
 	}
 }
 
@@ -247,8 +247,8 @@ func TestFocusBlockWindowSaysWhenItEnds(t *testing.T) {
 	f.fg = core.Window{Exe: "wordpad.exe", Title: "x - WordPad", Hwnd: 9}
 	run(a, f, 10*time.Second)
 	w := f.shown["block"]
-	want := until.In(ist).Format("3:04 PM")
-	if !strings.Contains(w.Body, "focus block ends at "+want) || strings.Contains(w.Body, "4:00 AM") {
+	want := until.In(ist).Format("3:04\u00a0PM")
+	if !strings.Contains(w.Body, "focus block ends at "+want) || strings.Contains(w.Body, "4:00\u00a0AM") {
 		t.Fatalf("focus block body = %q, want the end %s", w.Body, want)
 	}
 }

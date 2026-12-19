@@ -51,7 +51,7 @@ func TestEventsPlainClockAndMinutes(t *testing.T) {
 	for _, ev := range evs {
 		if strings.Contains(ev, "clock changed") {
 			found = true
-			if !strings.HasPrefix(ev, "8:05 PM ") || !strings.Contains(ev, "6 min") || strings.Contains(ev, "m0s") {
+			if !strings.HasPrefix(ev, "8:05\u00a0PM ") || !strings.Contains(ev, "6 min") || strings.Contains(ev, "m0s") {
 				t.Fatalf("event not in plain words: %q", ev)
 			}
 		}

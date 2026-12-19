@@ -165,9 +165,9 @@ func clockStr(min int) string {
 		h12 = 12
 	}
 	if m == 0 {
-		return fmt.Sprintf("%d %s", h12, ap)
+		return fmt.Sprintf("%d%s%s", h12, ClockSep, ap)
 	}
-	return fmt.Sprintf("%d:%02d %s", h12, m, ap)
+	return fmt.Sprintf("%d:%02d%s%s", h12, m, ClockSep, ap)
 }
 
 // clockStrFull is FmtClockMin (the name stays for its callers): "4 AM", "3:30 PM".

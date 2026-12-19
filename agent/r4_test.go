@@ -23,7 +23,7 @@ func TestR4TrayStates(t *testing.T) {
 	tp := func(d time.Duration) *time.Time { x := now.Add(d); return &x }
 	base := core.Snapshot{Now: now, LimitMin: 30, OffUsedMin: 12, OffLeftMin: 18, PassesPerDay: 2, PassesUsed: 1, Mode: core.ModeBlock,
 		Ms: map[core.Bucket]int64{core.BStudy: 5 * 3600_000}}
-	limit := core.BlockInfo{Reason: "limit", EndsText: "until 4 AM"}
+	limit := core.BlockInfo{Reason: "limit", EndsText: "until 4\u00a0AM"}
 	cases := []struct {
 		name     string
 		act      core.Bucket
@@ -33,7 +33,7 @@ func TestR4TrayStates(t *testing.T) {
 	}{
 		{"away question", core.BStudy, func(s *core.Snapshot) {
 			s.Prompt = &core.AwayPrompt{ID: 1, Ms: 13 * 60000, Until: time.Date(2026, 12, 14, 21, 11, 0, 0, ist)}
-		}, TrayAsk, "Were you studying? Answer by 9:11 PM", ""},
+		}, TrayAsk, "Were you studying? Answer by 9:11\u00a0PM", ""},
 		{"near on a study page", core.BStudy, func(s *core.Snapshot) { s.OffUsedMin, s.OffLeftMin = 24, 6 }, TrayStudy + DotNear, "Off-task 24 of 30 min used", "left"},
 		{"near, essential", core.BEssential, func(s *core.Snapshot) { s.OffUsedMin, s.OffLeftMin = 24, 6 }, TrayNear, "24 of 30", ""},
 		{"near, off-task", core.BOffTask, func(s *core.Snapshot) { s.OffUsedMin, s.OffLeftMin = 24, 6 }, TrayNear, "24 of 30", ""},
@@ -42,7 +42,7 @@ func TestR4TrayStates(t *testing.T) {
 		{"over in remind mode, away", core.BAway, func(s *core.Snapshot) { s.Mode, s.OffUsedMin, s.OffLeftMin = core.ModeRemind, 30, 0 }, TrayAway + DotOver, "Off-task limit reached · nothing is blocked", ""},
 		{"practice day", core.BOffTask, func(s *core.Snapshot) { s.WatchOnly, s.OffUsedMin, s.OffLeftMin = true, 9, 21 }, TrayOffTask, "Practice day · 9 min would have counted", "of 30"},
 		{"practice day past the limit", core.BStudy, func(s *core.Snapshot) { s.WatchOnly, s.OffUsedMin, s.OffLeftMin = true, 73, 0 }, TrayStudy, "1h 13m would have counted", "73 min"},
-		{"blocked", core.BOffTask, func(s *core.Snapshot) { s.Blocking, s.BlockReason, s.OffUsedMin, s.OffLeftMin = true, "limit", 30, 0 }, TrayBlock, "Off-task blocked until 4 AM", "0 min off-task"},
+		{"blocked", core.BOffTask, func(s *core.Snapshot) { s.Blocking, s.BlockReason, s.OffUsedMin, s.OffLeftMin = true, "limit", 30, 0 }, TrayBlock, "Off-task blocked until 4\u00a0AM", "0 min off-task"},
 		{"pass", core.BOffTask, func(s *core.Snapshot) {
 			s.Blocking, s.OffUsedMin, s.OffLeftMin, s.PassUntil, s.PassLeftSec = false, 30, 0, tp(237*time.Second), 237
 		}, TrayPass, "Pass 3:57 left · 1 pass left", "03:57"},
@@ -81,7 +81,7 @@ func TestR4PausedTrayFirstTick(t *testing.T) {
 			t.Fatalf("tick %d off screen: %s %q, want paused", i+1, f.tray, lastTip(f))
 		}
 	}
-	if !strings.Contains(TipPaused, "Paused: another Windows account is using Study Guard") {
+	if !strings.Contains(TipPaused, "Paused: another Windows account is using it") {
 		t.Fatalf("paused tooltip %q", TipPaused)
 	}
 }
@@ -138,7 +138,7 @@ func TestR4TrayMenu(t *testing.T) {
 	if strings.Contains(got, "Start a focus block") || !strings.Contains(got, "|Open Study Guard|Use a pass (2 left)|Offline study…|") {
 		t.Fatalf("blocked menu %s", got)
 	}
-	if !strings.HasPrefix(got, "Off-task blocked until 4 AM · Studied") {
+	if !strings.HasPrefix(got, "Off-task blocked until 4\u00a0AM · Studied") {
 		t.Fatalf("blocked status line %s", got)
 	}
 	f.opened = nil
@@ -193,10 +193,10 @@ func TestR4BlockWindowTexts(t *testing.T) {
 		left    int
 		want    string
 	}{
-		{"limit", "until 4 AM", true, 2, "VLC media player is blocked until 4 AM. 2 passes left in Study Guard."},
-		{"limit", "until 4 AM", false, 0, "VLC media player is blocked until 4 AM. Study sites and programs still work."},
-		{"focus", "until the focus block ends at 3:30 PM", false, 2, "VLC media player is blocked until the focus block ends at 3:30 PM. Passes don't work during it."},
-		{"night", "until the night lock ends at 5 AM", false, 2, "VLC media player is blocked until the night lock ends at 5 AM. Study sites and programs still work."},
+		{"limit", "until 4\u00a0AM", true, 2, "VLC media player is blocked until 4\u00a0AM. 2 passes left in Study Guard."},
+		{"limit", "until 4\u00a0AM", false, 0, "VLC media player is blocked until 4\u00a0AM. Study sites and programs still work."},
+		{"focus", "until the focus block ends at 3:30\u00a0PM", false, 2, "VLC media player is blocked until the focus block ends at 3:30\u00a0PM. Passes don't work during it."},
+		{"night", "until the night lock ends at 5\u00a0AM", false, 2, "VLC media player is blocked until the night lock ends at 5\u00a0AM. Study sites and programs still work."},
 	} {
 		if got := blockBody("VLC media player", c.r, c.ends, c.pass, c.left); got != c.want {
 			t.Errorf("%s: %q\nwant %q", c.r, got, c.want)

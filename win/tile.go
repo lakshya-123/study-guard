@@ -12,10 +12,10 @@ import (
 // Tray icon states. The fill colour follows the one colour rule (round 5): red only when something is
 // blocked, indigo for a focus block, amber for a pass, being away, a question waiting, the last 10 minutes
 // and the limit passed in remind mode (nothing is blocked then); green for study and offline study; grey
-// otherwise. No two states look alike: a small white mark, or the shape (a round dot for essential time, a
-// shield for the practice day), tells states of one colour apart. A state may carry a corner dot
-// ("study+near"): amber when 10 minutes or less of off-task time are left, a darker amber ring when the
-// limit is passed in remind mode, whatever is in front.
+// otherwise. No two states look alike: a small white mark (a white shield on a lighter grey badge for the
+// practice day), or the shape (a plain round dot for essential time), tells states of one colour apart. A
+// state may carry a corner dot ("study+near"): amber when 10 minutes or less of off-task time are left, a
+// solid darker amber with a white keyline when the limit is passed in remind mode, whatever is in front.
 const (
 	TileIdle    = "app"     // grey with two pause bars: paused (starting, another account is using Study Guard)
 	TileStudy   = "study"   // green with a check mark
@@ -31,14 +31,15 @@ const (
 	TileOver    = "over"    // amber with "!!": off-task past the limit in remind mode (nothing is blocked)
 	// TileEssential is a plain grey round dot: essential or not-yet-known time, which counts for nothing.
 	TileEssential = "essential"
-	// TilePractice is a plain grey shield: the practice (watch-only) day, with nothing study or off-task in front.
+	// TilePractice is a white shield on a #80868B rounded-square badge, like every other state's badge: the
+	// practice (watch-only) day, with nothing study or off-task in front.
 	TilePractice = "practice"
 )
 
 // Corner dots, added to a state's name.
 const (
 	DotNear = "+near" // amber corner dot: 10 minutes or less of off-task time left
-	DotOver = "+over" // darker amber corner dot with a white centre: past the limit in remind mode
+	DotOver = "+over" // solid darker amber corner dot (#E37400) with a white keyline: past the limit in remind mode
 )
 
 // TileNames lists every tray icon state (without dots).
@@ -71,14 +72,16 @@ var (
 	tileAmber  = rgbColor{0xE3, 0x8B, 0x00}
 	tileIndigo = rgbColor{0x2F, 0x5B, 0xEA} // accent (light), as the web's focus colour
 	tileRed    = rgbColor{0xD9, 0x30, 0x25}
+	tilePrac   = rgbColor{0x80, 0x86, 0x8B} // the practice day's badge: a lighter grey than off-task's
 	tileWhite  = rgbColor{0xFF, 0xFF, 0xFF}
 	dotAmber   = rgbColor{0xF5, 0xA5, 0x24} // warn bar #F5A524
-	dotOver    = rgbColor{0xE3, 0x74, 0x00} // warn bar (light) #E37400, with a white centre
+	dotOver    = rgbColor{0xE3, 0x74, 0x00} // warn bar (light) #E37400, solid, with a white keyline
 )
 
 // The corner dot: its centre and radius, and the see-through gap around it, in units of the tile size
-// (6 px across at 16 px).
-const dotX, dotY, dotR, dotGap = 0.80, 0.20, 0.19, 0.06
+// (6 px across at 16 px). The over dot's white keyline is as wide as the gap (1 px at 16 px) and takes its
+// place.
+const dotX, dotY, dotR, dotGap = 0.80, 0.20, 0.19, 0.0625
 
 // TileFill is the fill colour of a state (exported for tests and docs).
 func TileFill(state string) (r, g, b uint8) {
@@ -97,6 +100,8 @@ func tileFill(state string) rgbColor {
 		return tileIndigo
 	case TileBlock:
 		return tileRed
+	case TilePractice:
+		return tilePrac
 	}
 	return tileGrey
 }
@@ -189,6 +194,10 @@ func mark(state string, x, y float64) (rgbColor, bool) {
 		if segDist(x, y, 0.27, 0.5, 0.73, 0.5) < w*1.2 {
 			return tileWhite, true
 		}
+	case TilePractice: // a shield, 60% of the badge
+		if inShield(0.5+(x-0.5)/0.6, 0.51+(y-0.5)/0.6) {
+			return tileWhite, true
+		}
 	case TileIdle: // two pause bars
 		if segDist(x, y, 0.38, 0.3, 0.38, 0.7) < w || segDist(x, y, 0.62, 0.3, 0.62, 0.7) < w {
 			return tileWhite, true
@@ -197,15 +206,12 @@ func mark(state string, x, y float64) (rgbColor, bool) {
 	return rgbColor{}, false
 }
 
-// inShape: inside the state's shape. Most states are a rounded square; essential time is a round dot and
-// the practice day a shield, so they never pass for a paused or off-task tile.
+// inShape: inside the state's shape. Every state is a rounded square except essential time, a plain round
+// dot, so it never passes for a paused or off-task tile.
 func inShape(state string, x, y float64) bool {
 	state, _ = splitDot(state)
-	switch state {
-	case TileEssential:
+	if state == TileEssential {
 		return math.Hypot(x-0.5, y-0.5) <= essentialR
-	case TilePractice:
-		return inShield(x, y)
 	}
 	return inTile(x, y)
 }
@@ -213,7 +219,7 @@ func inShape(state string, x, y float64) bool {
 // essentialR is the radius of the essential dot, in units of the tile size.
 const essentialR = 0.40
 
-// inShield: a shield with a flat top and slightly rounded top corners, straight sides down to the middle,
+// inShield (in the shield's own unit square): a shield with a flat top and slightly rounded top corners, straight sides down to the middle,
 // and sides curving in to a point at the bottom.
 func inShield(x, y float64) bool {
 	const top, mid, bottom, hw, r = 0.06, 0.48, 0.96, 0.40, 0.10
@@ -261,14 +267,14 @@ func TilePixels(state string, size int) []byte {
 					if hasDot {
 						// The dot sits over the corner, with a see-through gap that sets it off the tile.
 						if d := math.Hypot(x-dotX, y-dotY); d < dotR {
-							c := dot
-							if strings.HasSuffix(state, DotOver) && d < dotR*0.42 {
-								c = tileWhite // the over dot's white centre sets it apart from the near dot
-							}
-							r, g, b, n = r+float64(c.R), g+float64(c.G), b+float64(c.B), n+1
+							r, g, b, n = r+float64(dot.R), g+float64(dot.G), b+float64(dot.B), n+1
 							continue
 						} else if d < dotR+dotGap {
-							continue
+							if strings.HasSuffix(state, DotOver) {
+								// The over dot's white keyline: it reads as its own solid dot on any taskbar.
+								r, g, b, n = r+float64(tileWhite.R), g+float64(tileWhite.G), b+float64(tileWhite.B), n+1
+							}
+							continue // the near dot: a see-through gap
 						}
 					}
 					if !inShape(state, x, y) {

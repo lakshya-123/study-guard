@@ -54,7 +54,7 @@ func TestMarkOverHTTP(t *testing.T) {
 		t.Fatalf("mark study: %d %s", c, out)
 	}
 	msg, _ := jsonOf(t, out)["message"].(string)
-	if !strings.Contains(msg, "example.org") || !strings.Contains(msg, "from tomorrow (4 AM)") || !strings.Contains(msg, "2 marks left today") {
+	if !strings.Contains(msg, "example.org") || !strings.Contains(msg, "from tomorrow (4\u00a0AM)") || !strings.Contains(msg, "2 marks left today") {
 		t.Fatalf("message: %q", msg)
 	}
 	if sn := s.E.Snap(time.Second); sn.MarksLeft != 2 || len(sn.Marked) != 1 || sn.Marked[0] != "example.org" {
@@ -196,7 +196,7 @@ func TestBlockEndpoint(t *testing.T) {
 	}
 	_, out = do(t, "GET", base+"/api/block", extOrigin, "", "", nil)
 	m = jsonOf(t, out)
-	if m["reason"] != "focus" || !strings.Contains(m["endsText"].(string), "focus block ends at 10:30 AM") {
+	if m["reason"] != "focus" || !strings.Contains(m["endsText"].(string), "focus block ends at 10:30\u00a0AM") {
 		t.Fatalf("focus block: %s", out)
 	}
 }

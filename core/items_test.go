@@ -206,7 +206,7 @@ func TestA9WatchOnlyFromInstallTime(t *testing.T) {
 	s.sleep(2*time.Hour + time.Minute)
 	s.tick(time.Second) // 4:01 AM: a new day, but only 2 h after install
 	if s.e.S.Day.Day != "2026-12-15" || !s.e.watchOnly() {
-		t.Fatalf("day %s watch-only %v: the first day after a 2 AM install must still be watch-only", s.e.S.Day.Day, s.e.watchOnly())
+		t.Fatalf("day %s watch-only %v: the first day after a 2\u00a0AM install must still be watch-only", s.e.S.Day.Day, s.e.watchOnly())
 	}
 	s.sleep(24 * time.Hour)
 	s.tick(time.Second) // 4:01 AM the day after: 26 h after install
@@ -218,7 +218,7 @@ func TestA9WatchOnlyFromInstallTime(t *testing.T) {
 	s2.sleep(21*time.Hour + time.Minute)
 	s2.tick(time.Second) // 4:01 AM, 21 h after install
 	if s2.e.watchOnly() {
-		t.Fatal("a 7 AM install still watch-only the next morning")
+		t.Fatal("a 7\u00a0AM install still watch-only the next morning")
 	}
 }
 
@@ -488,7 +488,7 @@ func TestD5PaceText(t *testing.T) {
 	if p.Reachable || p.BestMin != 60+120 || p.AimMin != 150 {
 		t.Errorf("pace %+v", p)
 	}
-	want := "1h 00m studied. Your goal of 12h 00m can't be reached today: the best possible by 11 PM is 3h 00m. Aim for 2h 30m."
+	want := "1h 00m studied. Your goal of 12h 00m can't be reached today: the best possible by 11\u00a0PM is 3h 00m. Aim for 2h 30m."
 	if p.Text != want {
 		t.Errorf("text %q\nwant %q", p.Text, want)
 	}
@@ -505,13 +505,13 @@ func TestBlockInfo(t *testing.T) {
 	}
 	s.app("vlc.exe", "x")
 	s.run(31 * time.Minute)
-	if bi := s.e.BlockInfo(s.wall); bi.Reason != "limit" || bi.EndsText != "until 4 AM" {
+	if bi := s.e.BlockInfo(s.wall); bi.Reason != "limit" || bi.EndsText != "until 4\u00a0AM" {
 		t.Errorf("limit: %+v", bi)
 	}
 	f := newSim(t, day2, true)
 	f.e.StartFocus(30)
 	f.tick(time.Second)
-	if bi := f.e.BlockInfo(f.wall); bi.Reason != "focus" || bi.EndsText != "until the focus block ends at 9:30 AM" {
+	if bi := f.e.BlockInfo(f.wall); bi.Reason != "focus" || bi.EndsText != "until the focus block ends at 9:30\u00a0AM" {
 		t.Errorf("focus: %+v", bi)
 	}
 }

@@ -12,6 +12,10 @@ import (
 // One format for every clock time and countdown in Go texts (round 3 rule; the web and the extension
 // use the same forms).
 
+// ClockSep joins a clock time to its AM or PM: a no-break space (U+00A0), so "9:29 PM" never breaks across
+// lines (round 6, every formatter: Go, web and extension).
+const ClockSep = "\u00a0"
+
 // FmtClockMin is a minute of the day on the 12-hour clock, without ":00" for whole hours: "4 AM", "9:27 PM".
 func FmtClockMin(min int) string {
 	min = ((min % (24 * 60)) + 24*60) % (24 * 60)
