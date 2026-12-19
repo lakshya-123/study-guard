@@ -270,7 +270,7 @@ func (e *Engine) BlockInfoFor(now time.Time, site string) BlockInfo {
 // ReviewRow is one line of "Review your day": an app or site and the time it got in one bucket.
 type ReviewRow struct {
 	Name string `json:"name"` // host without "www." (site) or program file name (app)
-	Kind string `json:"kind"` // "site" or "app"
+	Kind string `json:"kind"` // "site", "app", "chrome" (Chrome without the extension) or "ours" (Study Guard's own window)
 	// Display is the name as shown: the friendly program name for an app ("VLC media player"), the host for a site.
 	Display string `json:"display"`
 	Bucket  Bucket `json:"bucket"`
@@ -310,7 +310,10 @@ func (e *Engine) DayReview() []ReviewRow {
 			continue
 		}
 		b, kind, name := Bucket(parts[0]), parts[1], parts[2]
-		if kind != ItemSite && kind != ItemApp && kind != ItemChrome {
+		if kind == ItemChrome && name == OursItem {
+			kind = ItemOurs // booked before round 5 as a Chrome row
+		}
+		if kind != ItemSite && kind != ItemApp && kind != ItemChrome && kind != ItemOurs {
 			continue
 		}
 		disp, can := name, false
@@ -321,6 +324,12 @@ func (e *Engine) DayReview() []ReviewRow {
 			can = e.canMarkStudy(name)
 		case ItemChrome:
 			disp = chromeRowName(name, b)
+		case ItemOurs:
+			disp = OursItem
+		}
+		if i := findRow(rows, name, kind, b); i >= 0 {
+			rows[i].Seconds += ms / 1000 // an old Chrome row and a new one for the same window
+			continue
 		}
 		rows = append(rows, ReviewRow{Name: name, Kind: kind, Display: disp, Bucket: b, Seconds: ms / 1000, Marked: marked[name], CanMarkStudy: can})
 	}
@@ -337,6 +346,16 @@ func (e *Engine) DayReview() []ReviewRow {
 		rows = rows[:15]
 	}
 	return rows
+}
+
+// findRow: the index of the row for that name, kind and bucket, or -1.
+func findRow(rows []ReviewRow, name, kind string, b Bucket) int {
+	for i, r := range rows {
+		if r.Name == name && r.Kind == kind && r.Bucket == b {
+			return i
+		}
+	}
+	return -1
 }
 
 // Info is what /api/info reports for the watchdog's heartbeat copy.

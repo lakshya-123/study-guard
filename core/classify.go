@@ -16,7 +16,7 @@ type Verdict struct {
 	CapMin   int      `json:"capMin,omitempty"`
 	LogTitle bool     `json:"logTitle,omitempty"`
 	Why      string   `json:"why,omitempty"`
-	Kind     string   `json:"kind,omitempty"` // "site", "app" or "file": what Name is
+	Kind     string   `json:"kind,omitempty"` // "site", "app", "file", "chrome" or "ours": what Name is
 	Name     string   `json:"name,omitempty"` // host without www., program file name, or file name
 	// Display is Label as shown ("VLC media player"); filled in the snapshot's current action.
 	Display string `json:"display,omitempty"`
@@ -28,16 +28,25 @@ const (
 	ItemApp  = "app"
 	ItemFile = "file"
 	// ItemChrome is Chrome time Study Guard couldn't tie to a site: Chrome before the extension connects (or
-	// a window it can't see), and Study Guard's own window. Name is "Chrome" or "Study Guard". It is listed
-	// in Review your day so the rows add up, and it can never be marked.
+	// a window it can't see). Name is "Chrome". It is listed in Review your day so the rows add up, and it
+	// can never be marked.
 	ItemChrome = "chrome"
+	// ItemOurs is Study Guard's own window, whatever shows it: the app window in Chrome, its pages in a tab,
+	// the extension's pages and the native windows of studyguard.exe. Name is "Study Guard". It is always
+	// essential, listed in Review your day, and can never be marked or changed on Rules.
+	ItemOurs = "ours"
 )
 
-// The names of ItemChrome rows.
+// The names of ItemChrome and ItemOurs rows.
 const (
 	ChromeItem = "Chrome"
 	OursItem   = "Study Guard"
 )
+
+// oursVerdict is how Study Guard's own window counts: essential, never a Chrome page or a program row.
+func oursVerdict() Verdict {
+	return Verdict{Cat: CatEssential, Label: OursItem, Why: WhyOurs, Kind: ItemOurs, Name: OursItem}
+}
 
 // Our own pieces, never counted and never blocked.
 // ExtensionID is set in extid.go, generated from the extension key by build.sh.
@@ -286,7 +295,7 @@ func (c Classifier) ClassifyURL(raw, title string) Verdict {
 		return Verdict{Cat: CatOffTask, Label: "Chrome page: " + host, Why: "not on your study list"}
 	case scheme == "chrome-extension":
 		if host == ExtensionID {
-			return Verdict{Cat: CatEssential, Label: "Study Guard", Why: WhyOurs}
+			return oursVerdict()
 		}
 		return Verdict{Cat: CatOffTask, Label: "Extension page", Why: "not on your study list"}
 	case scheme == "devtools" || scheme == "view-source":
@@ -295,7 +304,7 @@ func (c Classifier) ClassifyURL(raw, title string) Verdict {
 		return c.classifyFile(p, title)
 	}
 	if u, err := url.Parse(raw); err == nil && c.isOurUI(host, p, u.Port()) {
-		return Verdict{Cat: CatEssential, Label: "Study Guard", Why: WhyOurs}
+		return oursVerdict()
 	}
 	if host == "www.google.com" && strings.HasPrefix(p, "/_/chrome/newtab") {
 		return Verdict{Cat: CatEssential, Label: "New tab", Why: "Essential: Chrome's new tab page"}
@@ -327,7 +336,7 @@ func (c Classifier) ClassifyURL(raw, title string) Verdict {
 }
 
 // WhyOurs is the reason shown for Study Guard's own windows and pages.
-const WhyOurs = "Study Guard's own window"
+const WhyOurs = "Study Guard's own window · always essential"
 
 // ruleWhy says which rule on the study list decided: "matches claude.ai/artifact/*", "Essential: Calculator".
 func ruleWhy(r Rule) string {
@@ -388,11 +397,10 @@ func (c Classifier) ClassifyAppAt(exe, exePath, title string) Verdict {
 		return Verdict{Cat: "", Label: "Unknown program"}
 	}
 	if isBuiltinEssential(e) && systemPathOK(exePath) {
-		why := "Essential: part of Windows"
 		if isOurs(e) {
-			why = WhyOurs
+			return oursVerdict()
 		}
-		return Verdict{Cat: CatEssential, Label: appLabel(e), Kind: ItemApp, Name: e, Why: why}
+		return Verdict{Cat: CatEssential, Label: appLabel(e), Kind: ItemApp, Name: e, Why: "Essential: part of Windows"}
 	}
 	tl := strings.ToLower(title)
 	for _, pa := range c.S.PdfApps {
@@ -406,6 +414,13 @@ func (c Classifier) ClassifyAppAt(exe, exePath, title string) Verdict {
 		}
 		if c.S.AnyPdfStudy && strings.Contains(tl, ".pdf") {
 			return Verdict{Cat: CatStudy, Label: title, Subject: c.GuessSubject(title), RuleID: "anypdf", Kind: ItemApp, Name: e, Why: "any PDF counts as study"}
+		}
+		// A PDF named after a study subject ("Polity notes.pdf" is GA) counts as study, under that subject.
+		// Other PDFs follow the program's own rule: not every PDF is study.
+		if f := pdfName(title); f != "" {
+			if subj := c.GuessSubject(strings.TrimSuffix(strings.ToLower(f), ".pdf")); subj != "General" {
+				return Verdict{Cat: CatStudy, Label: f, Subject: subj, RuleID: "pdfname", Kind: ItemFile, Name: f, Why: "a PDF named after a study subject (" + subj + ")"}
+			}
 		}
 	}
 	for i := range c.S.Rules {
@@ -427,6 +442,26 @@ func (c Classifier) ClassifyAppAt(exe, exePath, title string) Verdict {
 		return Verdict{Cat: CatOffTask, Label: appLabel(e), Why: "a Windows program name, run from outside Windows' folders", Kind: ItemApp, Name: e}
 	}
 	return Verdict{Cat: CatOffTask, Label: appLabel(e), Why: "not on your study list", Kind: ItemApp, Name: e}
+}
+
+// pdfName is the PDF file name a PDF reader's window title shows ("Polity notes.pdf - SumatraPDF" ->
+// "Polity notes.pdf"), or "" when the title names no PDF.
+func pdfName(title string) string {
+	parts := []string{title}
+	for _, sep := range []string{" - ", " – ", " — ", " | "} {
+		var next []string
+		for _, p := range parts {
+			next = append(next, strings.Split(p, sep)...)
+		}
+		parts = next
+	}
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p = strings.TrimSpace(strings.TrimPrefix(p, "*")); len(p) > 4 && strings.HasSuffix(strings.ToLower(p), ".pdf") {
+			return p
+		}
+	}
+	return ""
 }
 
 func appLabel(e string) string {

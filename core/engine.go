@@ -722,7 +722,7 @@ func (e *Engine) classifyFg(o Obs, now time.Time) (Verdict, bool) {
 	exe := strings.ToLower(o.Fg.Exe)
 	if exe == ChromeExe && e.fgOurs {
 		e.unknownOn, e.mismatchOn = false, false
-		return Verdict{Cat: CatEssential, Label: "Study Guard", Why: WhyOurs, Kind: ItemChrome, Name: OursItem}, true
+		return oursVerdict(), true
 	}
 	if exe == ChromeExe {
 		e.unknownOn = false

@@ -431,7 +431,7 @@ func TestWhyOnEveryRecord(t *testing.T) {
 		}
 	}
 	// Spot checks of the wording.
-	want := map[string]string{"claude.ai": "matches claude.ai/artifact/*", "Away": "no keyboard or mouse for 5 min", "Study Guard": "Study Guard's own window"}
+	want := map[string]string{"claude.ai": "matches claude.ai/artifact/*", "Away": "no keyboard or mouse for 5 min", "Study Guard": WhyOurs}
 	for _, sg := range d.Segments {
 		if w, ok := want[sg.Label]; ok && sg.Bucket != BOffTask && sg.Why != w {
 			t.Errorf("%s: WHY %q, want %q", sg.Label, sg.Why, w)
