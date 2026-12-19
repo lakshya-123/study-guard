@@ -122,6 +122,30 @@ public static class Shot {
     return Rectangle.FromLTRB(r.L, r.T, r.R, r.B);
   }
   public static void Cursor(int x, int y) { SetCursorPos(x, y); }
+  // MouseTo: a real mouse move (input, not only the cursor's place), as a hand on the mouse makes: the
+  // taskbar shows an icon's tooltip only after such moves over it.
+  [DllImport("user32.dll")] static extern void mouse_event(uint f, int dx, int dy, uint d, IntPtr e);
+  public static void MouseTo(int x, int y) {
+    var s = Screen();
+    mouse_event(0x0001 | 0x8000, (int)((x * 65535L) / Math.Max(1, s.Width - 1)), (int)((y * 65535L) / Math.Max(1, s.Height - 1)), 0, IntPtr.Zero);
+  }
+  // Tooltip: the box of the tooltip showing now (a visible tooltips_class32 window, or the XAML popup the
+  // Windows 11 taskbar uses) near (nx, ny), or Rectangle.Empty. Its text is Study Guard's tooltip when the pointer is on its icon.
+  public static Rectangle Tooltip(int nx, int ny) {
+    Rectangle found = Rectangle.Empty;
+    EnumWindows((h, l) => {
+      if (!IsWindowVisible(h)) return true;
+      var c = new StringBuilder(256); GetClassName(h, c, 256);
+      string k = c.ToString();
+      if (k == "tooltips_class32" || k == "Xaml_WindowedPopupClass") {
+        var r = Rect(h);
+        bool near = Math.Abs((r.Left + r.Right) / 2 - nx) < 500 && Math.Abs((r.Top + r.Bottom) / 2 - ny) < 250;
+        if (near && r.Width > 8 && r.Height > 8 && r.Width < 900 && r.Height < 400) found = found.IsEmpty ? r : Rectangle.Union(found, r);
+      }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
 
   // Blank: true when (below skipTop pixels) nearly every sampled pixel has one colour: a page that never drew.
   public static bool Blank(string path, int skipTop) {
@@ -239,6 +263,39 @@ $sizes = @(
   @{ n = '1366-full'; w = 1366; h = 2600; x = @() }
 )
 
+# FullPage: the whole page, however long (the Rules page runs past 2600 px), through the DevTools protocol in
+# a headless Chrome of its own (port 9334): the window is made as tall as the page, then one picture. It
+# replaces the headless --screenshot picture of the same name only when it worked.
+function FullPage($name, $url, [int]$w) {
+  $prof = Join-Path $env:RUNNER_TEMP ('fp-' + [guid]::NewGuid().ToString('n'))
+  $tmp = Join-Path $env:RUNNER_TEMP ('fp-' + [guid]::NewGuid().ToString('n') + '.png')
+  $a = @('--headless=new', "--user-data-dir=`"$prof`"", '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars',
+    '--disable-extensions', "--window-size=$w,900", '--remote-debugging-port=9334', 'about:blank')
+  $p = $null
+  $old = $env:CDP_PORT
+  try {
+    $p = Start-Process -FilePath $Chrome -ArgumentList $a -PassThru -WindowStyle Hidden
+    $env:CDP_PORT = '9334'
+    $t = $null
+    for ($i = 0; $i -lt 40 -and -not $t; $i++) { try { $t = Cdp open 'about:blank' } catch { Start-Sleep -Milliseconds 500 } }
+    if (-not $t) { throw 'headless Chrome did not answer on port 9334' }
+    Cdp navigate $t.id $url | Out-Null # the address has a #: through Page.navigate, not /json/new
+    $t = Cdp wait '127.0.0.1' 20
+    Start-Sleep -Seconds 2 # the page's first /api/state and drawing
+    $r = Cdp fullshot $t.id $tmp $w
+    Move-Item $tmp (Join-Path $Out $name) -Force
+    Checked $name
+    Say "  $name`: the whole page, $($r.height) px tall"
+  } catch { Fail "$name (whole page)" $_.Exception.Message }
+  finally {
+    $env:CDP_PORT = $old
+    if ($p) { try { $p.Kill() } catch {} }
+    Start-Sleep -Milliseconds 500
+    Remove-Item -Recurse -Force $prof -ErrorAction SilentlyContinue
+    Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+  }
+}
+
 # ---------- headful Chrome with the extension, on local pages ----------
 # The extension pictures never depend on the internet: tools/screens/sites.js serves stand-ins for the pages
 # (YouTube, Wikipedia, a claude.ai study page) on 127.0.0.1, and Chrome for Testing is told to send those
@@ -343,7 +400,10 @@ function Checked($file, [int]$skipTop = 0) {
 }
 function PillShots($scen, $id, $site, $level) {
   $p = Cdp waitpill $id 20 $level
-  Say "  pill on $site`: $($p.level) '$($p.full)'"
+  # About 3 s after it shows, so its move aside from page buttons (re-checked as the page settles) has run.
+  Start-Sleep -Seconds 3
+  $p = Cdp pill $id
+  Say "  pill on $site`: $($p.level) '$($p.full)' at x $([int]$p.rect.x), y $([int]$p.rect.y)"
   Cdp hover $id | Out-Null
   Desktop "$scen`__ext-pill-$site-open__desktop.png"
   Cdp pillshot $id (Join-Path $Out "$scen`__ext-pill-$site-open__crop.png") 40 2 | Out-Null
@@ -395,7 +455,7 @@ $extPlan = @{
   'watch-only-review' = @{ pill = 'amber' }
   'near-limit' = @{ pill = 'amber'; popup = $true }
   'pass-open' = @{ pill = 'amber'; popup = $true }
-  'over-limit-remind' = @{ pill = 'red'; popup = $true }
+  'over-limit-remind' = @{ pill = 'amber'; popup = $true } # remind mode: amber, nothing is blocked (B10)
   'blocked' = @{ block = 'limit' }
   'focus-block' = @{ block = 'focus' }
 }
@@ -502,12 +562,29 @@ function TrayShots($scen, $tag) {
   Region ([Shot]::Tray()) "$scen`__tray-$icon$tag`__crop.png"
   $ic = [Shot]::TrayIcon()
   if (-not $ic.IsEmpty) {
-    [Shot]::Cursor($ic.X + [int]($ic.Width / 2), $ic.Y + [int]($ic.Height / 2))
-    Start-Sleep -Milliseconds 300
-    [Shot]::Cursor($ic.X + [int]($ic.Width / 2) + 1, $ic.Y + [int]($ic.Height / 2))
-    Start-Sleep -Milliseconds 1800
+    # The tooltip shows only after real mouse moves over the icon and a hover delay: move onto it in small
+    # steps, then wait (up to 6 s) for the tooltip window itself before the picture, so it is in the crop.
+    $cx = $ic.X + [int]($ic.Width / 2); $cy = $ic.Y + [int]($ic.Height / 2)
+    [Shot]::MouseTo($cx - 40, $cy); Start-Sleep -Milliseconds 200
+    for ($k = 4; $k -ge 0; $k--) { [Shot]::MouseTo($cx - 8 * $k, $cy); Start-Sleep -Milliseconds 80 }
+    $tip = [System.Drawing.Rectangle]::Empty
+    $deadline = (Get-Date).AddSeconds(6)
+    while ((Get-Date) -lt $deadline) {
+      Start-Sleep -Milliseconds 300
+      $tip = [Shot]::Tooltip($cx, $cy)
+      if (-not $tip.IsEmpty) { break }
+      [Shot]::MouseTo($cx + 1, $cy); Start-Sleep -Milliseconds 50; [Shot]::MouseTo($cx, $cy)
+    }
     $t = [Shot]::Tray()
-    Region ([System.Drawing.Rectangle]::FromLTRB([Math]::Max(0, $ic.X - 360), [Math]::Max(0, $t.Top - 120), $t.Right, $t.Bottom)) "$scen`__tray-$icon$tag-hover__crop.png"
+    $r = [System.Drawing.Rectangle]::FromLTRB([Math]::Max(0, $ic.X - 360), [Math]::Max(0, $t.Top - 120), $t.Right, $t.Bottom)
+    if (-not $tip.IsEmpty) {
+      Start-Sleep -Milliseconds 400 # let its fade-in finish
+      $tip = [Shot]::Tooltip($cx, $cy)
+      if (-not $tip.IsEmpty) { $r = [System.Drawing.Rectangle]::Union($r, [System.Drawing.Rectangle]::FromLTRB($tip.Left - 16, $tip.Top - 16, $tip.Right + 16, $tip.Bottom)) }
+      Say "  tray tooltip window at $tip"
+    } else { Say "  tray tooltip window didn't show within 6 s (the crop has no tooltip; its text is below)" }
+    Region $r "$scen`__tray-$icon$tag-hover__crop.png"
+    [Shot]::MouseTo(400, 300)
     [Shot]::Cursor(400, 300)
   }
   if ($st) { Say "  tray $icon$tag, tooltip: $(($st.tip -replace "`n", ' / '))" }
@@ -564,7 +641,7 @@ if ($Only) { $names = @($Only.Split(',') | ForEach-Object { $_.Trim() }) }
 Say "Study Guard at $base; scenarios: $($names -join ', ')"
 StartSites
 # 'list' (Rules scrolled to the sites) is left out: headless Chrome draws it blank after the scroll, and the
-# full-page Rules picture (settings, 1366-full) shows the same lists.
+# full-page Rules picture (settings, 1366-full, taken whole through the DevTools protocol) shows every list.
 $routes = @('today', 'week', 'check', 'check-yesterday', 'settings', 'setup', 'help', 'focus', 'offline')
 # Scenarios made for one state of the extension need only the screen that shows that state.
 $routesFor = @{ 'over-limit-remind' = @('today', 'check') }
@@ -605,6 +682,8 @@ foreach ($scen in $names) {
     }
   }
   try { FinishHeadless } catch { Fail "$scen headless" "$($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)" }
+  # Rules in full: every list, to its end (headless --screenshot stops at 2600 px).
+  if ($rs -contains 'settings') { FullPage "$scen`__settings__1366-full.png" "$base/#settings" 1366 }
 
   # The desktop as this scenario leaves it.
   Desktop "$scen`__desktop__screen.png"

@@ -13,6 +13,9 @@
 //   pillshot <id> <file> [pad] [scale] a picture of the page around the pill
 //   elshot <id> <css> <file> [pad] [scale]  a picture of the page around an element
 //   view <id> <file>                   a picture of what the tab shows
+//   fullshot <id> <file> <width> [maxH] the whole page, however long: the window is made as tall as the page
+//                                      (DevTools device metrics), then one picture (not headless --screenshot,
+//                                      which stops at the window's height)
 //   eval <id> <b64:expr> | sweval <b64:expr>   JavaScript in the page / in the extension's service worker
 const fs = require("fs");
 const http = require("http");
@@ -191,10 +194,11 @@ async function loaded(c) {
   return evalIn(c, "JSON.stringify({ready: document.readyState, title: document.title, url: location.href, h: document.body ? document.body.scrollHeight : 0, text: document.body ? document.body.innerText.slice(0, 160).replace(/\\s+/g, ' ') : ''})").then(JSON.parse);
 }
 
-async function shot(c, file, clip) {
+async function shot(c, file, clip, beyond) {
   try { await c.send("Page.bringToFront"); } catch (e) { /* fine */ }
   const p = { format: "png", fromSurface: true };
   if (clip) p.clip = clip;
+  if (beyond) p.captureBeyondViewport = true;
   const r = await c.send("Page.captureScreenshot", p);
   fs.writeFileSync(file, Buffer.from(r.data, "base64"));
   return { file, bytes: fs.statSync(file).size, clip: clip || null };
@@ -330,6 +334,24 @@ async function main() {
       return shot(c, d, around(box, +e || 0, await viewport(c), +f || 2));
     });
     case "view": return withTab(a, (c) => shot(c, b, null));
+    case "fullshot": return withTab(a, async (c) => {
+      const w = Math.max(320, +d || 1366), maxH = Math.max(600, +e || 16000);
+      const tall = () => evalIn(c, "Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)");
+      let h = 900;
+      // Grow the window to the page until the page stops growing (a page can lay out longer once taller).
+      for (let i = 0; i < 4; i++) {
+        await c.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+        await sleep(i ? 600 : 1000);
+        const nh = Math.min(maxH, Math.ceil(await tall()));
+        if (nh <= h) break;
+        h = nh;
+      }
+      try {
+        return Object.assign(await shot(c, b, { x: 0, y: 0, width: w, height: h, scale: 1 }, true), { height: h });
+      } finally {
+        try { await c.send("Emulation.clearDeviceMetricsOverride"); } catch (err) { /* fine */ }
+      }
+    });
     case "eval": return withTab(a, async (c) => ({ value: await evalIn(c, b) }));
     case "sweval": return { value: await swEval(a) };
     default: throw new Error("unknown command " + cmd);
