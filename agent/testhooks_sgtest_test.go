@@ -245,3 +245,56 @@ func TestFirstRunOwnWindowFromTray(t *testing.T) {
 		t.Fatalf("realopen off, real window still used: %+v", fg)
 	}
 }
+
+// B18: the pill pictures had Calculator in front (the scenario's made-up window) beside the live YouTube
+// page, so the tray showed the essential dot: a picture artefact, not the product. With "chrome-ext" the
+// harness reports Chrome in front showing the tab the real extension reports, and the tray shows what that
+// page counts as: off-task on YouTube (the practice day's off-task tile on a watch-only day), study on a
+// study page.
+func TestChromeExtForegroundFollowsTheExtension(t *testing.T) {
+	TestHooksOn = true
+	defer func() { TestHooksOn = false }()
+	testc = newTestCtl()
+	dir, store := setup(t)
+	now := time.Date(2026, 12, 15, 20, 30, 0, 0, ist)
+	f := newFake("a", &fakeLock{}, now)
+	a := New(f, store, ist, quiet(), dir, "")
+	a.Scan = func([]string) map[string]bool { return map[string]bool{} }
+	run(a, f, 3*time.Second)
+	report := func(url, title string) core.BrowserReport {
+		return core.BrowserReport{FocusedWindow: 7, Version: Version, Tabs: []core.Tab{{ID: 70, WindowID: 7, URL: url, Title: title, Active: true, Visible: true}}}
+	}
+	live := func(rep core.BrowserReport, d time.Duration) {
+		for s := time.Duration(0); s < d; s += time.Second {
+			a.Engine().Browser(rep, f.mono) // what the real extension sends, about once a second
+			run(a, f, time.Second)
+		}
+	}
+	yt := report("https://www.youtube.com/watch?v=Xq3j9", "India vs Australia, 3rd ODI highlights - YouTube")
+	for _, c := range []struct{ scen, essential, offtask string }{
+		{"normal-day", TrayEssential, TrayOffTask},
+		{"watch-only-review", TrayPractice, TrayOffTask},
+	} {
+		testc.run(testReq{id: 1, name: c.scen, done: make(chan struct{})})
+		run(a, f, 3*time.Second)
+		// What the pictures did before: Calculator in front, YouTube open in the real Chrome.
+		testc.control("fg", "POST", map[string]any{"fg": "essential"})
+		live(yt, 6*time.Second)
+		if f.tray != c.essential {
+			t.Errorf("%s, Calculator in front: tray %q, want %q", c.scen, f.tray, c.essential)
+		}
+		if _, err := testc.control("fg", "POST", map[string]any{"fg": "chrome-ext"}); err != nil {
+			t.Fatal(err)
+		}
+		live(yt, 6*time.Second)
+		sn := a.Engine().Snap(f.mono)
+		if f.tray != c.offtask || sn.Current.Bucket != core.BOffTask || sn.Current.Now.Name != "youtube.com" {
+			t.Errorf("%s, live YouTube in front: tray %q, now %+v", c.scen, f.tray, sn.Current)
+		}
+		live(report("https://claude.ai/artifact/7f3c2a91-quant", "Profit and loss: 40 practice questions"), 6*time.Second)
+		if f.tray != TrayStudy && f.tray != TrayStudy+DotNear && f.tray != TrayStudy+DotOver {
+			t.Errorf("%s, live study page in front: tray %q", c.scen, f.tray)
+		}
+		testc.control("fg", "POST", map[string]any{"fg": "study"})
+	}
+}

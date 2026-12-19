@@ -723,6 +723,16 @@ func (e *Engine) reportTabs() []Tab {
 	return e.browser.Tabs
 }
 
+// FocusedTabTitle: the title of the tab the extension last said is in front, and whether there is one.
+func (e *Engine) FocusedTabTitle() (string, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if t := e.focusedTab(); t != nil {
+		return t.Title, true
+	}
+	return "", false
+}
+
 func (e *Engine) focusedTab() *Tab {
 	rep := e.focusRep()
 	if rep == nil || rep.FocusedWindow == 0 {

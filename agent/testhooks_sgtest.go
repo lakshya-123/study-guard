@@ -16,7 +16,8 @@
 //	GET  /api/test/scenarios           the scenario names
 //	POST /api/test/scenario {"name":…}  switch to a scenario (waits up to 8 s, then answers "running")
 //	GET  /api/test/status              the last switch: running, done or error
-//	POST /api/test/fg {"fg":…}          what is in front from now on (see fgPresets)
+//	POST /api/test/fg {"fg":…}          what is in front from now on (see fgPresets); "chrome-ext" is the
+//	                                   real Chrome for Testing as its extension reports it (for the pill shots)
 //	GET  /api/test/state               a short summary: buckets, blocking, windows shown, tray icon
 //	POST /api/test/realopen {"on":…}    whether Study Guard's pages really open in Chrome (off by default), so
 //	                                   a click on the tray icon can be photographed the way a person sees it
@@ -44,7 +45,10 @@ var TestHooksOn bool
 
 // actv is one thing the person is doing on the laptop.
 type actv struct {
-	Kind  string // web (Chrome with the extension reporting), chrome-noext, app, locked; "" = keep what was in front
+	// Kind: web (Chrome with a made-up extension report), chrome-ext (Chrome in front, showing the tab the
+	// real extension reports: no made-up report), chrome-noext, sg-window, app, locked; "" = keep what was
+	// in front.
+	Kind  string
 	URL   string
 	Title string
 	Exe   string
@@ -86,6 +90,10 @@ var (
 	// is connected. It has a window handle, so the engine claims it after AppOpened, as it does for the
 	// real window: Essential, never Chrome off-task.
 	sgWindow = actv{Kind: "sg-window", Title: "Study Guard"}
+	// chromeExt is Chrome in front with whatever tab the real extension (in the capture script's Chrome for
+	// Testing) says is focused, so the tray shows what that page counts as. With a made-up program in front
+	// instead, the tray showed that program (Calculator: the essential dot) beside a live YouTube page.
+	chromeExt = actv{Kind: "chrome-ext"}
 	locked   = actv{Kind: "locked"}
 )
 
@@ -98,6 +106,7 @@ var fgPresets = map[string]actv{
 	"essential":    calc,
 	"explorer":     explorer,
 	"chrome-noext": sgNoExt,
+	"chrome-ext":   chromeExt,
 	"idle":         idle,
 	"locked":       locked,
 }
@@ -127,6 +136,9 @@ func obsFor(a actv, now, idleFrom time.Time) obs {
 			{ID: 11, WindowID: 1, URL: a.URL, Title: a.Title, Active: true, Visible: true},
 		}}
 	case "chrome-noext":
+		o.fg = core.Window{Exe: "chrome.exe", Path: chromePath, Title: a.Title, Pid: 4242}
+	case "chrome-ext":
+		// The title is the focused tab's (filled in by testPlat.Observe): Windows' title of that Chrome window.
 		o.fg = core.Window{Exe: "chrome.exe", Path: chromePath, Title: a.Title, Pid: 4242}
 	case "sg-window":
 		o.fg = core.Window{Exe: "chrome.exe", Path: chromePath, Title: a.Title, Pid: 4242, Hwnd: sgWindowHwnd}
@@ -832,6 +844,14 @@ func (p *testPlat) Observe() (bool, time.Duration, core.Window, []core.AudioProc
 	t.mu.Unlock()
 	if !ok {
 		return p.Platform.Observe()
+	}
+	if cur.Kind == "chrome-ext" {
+		cur.Title = ""
+		if e := t.a.Engine(); e != nil {
+			if title, ok := e.FocusedTabTitle(); ok {
+				cur.Title = title + " - Google Chrome"
+			}
+		}
 	}
 	o := obsFor(cur, p.Platform.Now(), idleFrom)
 	// The tray's own path (POST /api/test/realopen) opened a real Study Guard window: report the real

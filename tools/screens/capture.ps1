@@ -463,7 +463,9 @@ function ExtShots($scen) {
   if (-not $extPlan.ContainsKey($scen)) { return }
   $plan = $extPlan[$scen]
   try {
-    Fg 'essential' # Chrome in front would be checked against the made-up tab
+    # Chrome in front, showing the tab its real extension reports (not a made-up window: with Calculator in
+    # front, the tray showed the essential dot beside a live YouTube page, B18).
+    Fg 'chrome-ext'
     ExtChrome $StudyUrl
     $id = Page 'claude.ai/artifact' 40
     Start-Sleep -Seconds 3 # a report or two: the extension sees the study page
@@ -477,6 +479,7 @@ function ExtShots($scen) {
       Cdp navigate $id $VideoUrl | Out-Null
       $id = Page 'youtube.com/watch' 30
       PillShots $scen $id 'youtube' $plan.pill
+      TrayShots $scen '-live-youtube'
       if ($plan.popup) { try { PopupShots $scen $id } catch { Fail "$scen popup" $_.Exception.Message } }
       if ($plan.wiki) {
         Cdp front $id | Out-Null
@@ -701,6 +704,7 @@ foreach ($scen in $names) {
       'focus-block' { Fg 'offtask-app'; Start-Sleep -Seconds 5; NativeWindows $scen 'block'; Fg 'study'; Start-Sleep -Seconds 4 }
       'normal-day' {
         Fg 'offtask-web'; Start-Sleep -Seconds 3; TrayShots $scen '-on-offtask'
+        Fg 'essential'; Start-Sleep -Seconds 3; TrayShots $scen '-on-calculator'
         Fg 'study'; Start-Sleep -Seconds 2
       }
       'near-limit' {
