@@ -11,19 +11,34 @@ const countdown = (sec) => {
 };
 const minText = (m) => (m < 60 ? m + " min" : Math.floor(m / 60) + "h " + String(m % 60).padStart(2, "0") + "m");
 
-const BLOCKED = {
-  limit: "Off-task sites are blocked for the rest of today. Study sites still open.",
-  focus: "Focus block on. Off-task sites are blocked until it ends.",
-  night: "Night lock is on. Off-task sites are blocked.",
-};
-
-// line: one sentence for the state, or nothing on an ordinary day.
+// line: one sentence for the state, or nothing on an ordinary day. "until 4 AM": the hour the day starts,
+// as everywhere else (never "for the rest of today" or "until the day starts").
 function line(a) {
-  if (a.blocking) return BLOCKED[a.blockReason] || "Off-task sites are blocked now. Study sites still open.";
+  const until = a.untilText || "4 AM";
+  if (a.blocking) {
+    if (a.blockReason === "focus") return "Focus block on. Off-task sites are blocked until it ends.";
+    if (a.blockReason === "night") return "Night lock is on. Off-task sites are blocked.";
+    return "Off-task sites are blocked until " + until + ". Study sites still open.";
+  }
   if (a.passLeftSec > 0) return "Time on off-task sites still adds up. When the pass ends, they block again.";
   if (a.watchOnly) return "Practice day: nothing is blocked today.";
-  if (a.offLeftMin > 0 && a.offLeftMin <= 10) return "When it runs out, off-task sites are blocked until the day starts.";
+  if (a.remind && a.offLeftMin <= 0) return "Nothing is blocked: you get reminders only.";
+  if (a.offLeftMin > 0 && a.offLeftMin <= 10) {
+    return a.remind || a.mode === "remind" ? "When it runs out, nothing is blocked: you get reminders only." : "When it runs out, off-task sites are blocked until " + until + ".";
+  }
   return "";
+}
+
+// big: the stat's number with its unit in small type after it ("4 min" over, "3:33" left).
+function big(id, value, unit) {
+  const e = $(id);
+  e.textContent = value;
+  if (unit) {
+    const u = document.createElement("span");
+    u.className = "u";
+    u.textContent = " " + unit;
+    e.appendChild(u);
+  }
 }
 
 let marking = false;
@@ -51,20 +66,28 @@ function render(s) {
   $("studybar").parentNode.hidden = !a.goalMin;
   const lvl = a.level === "amber" || a.level === "red" ? a.level : "";
   if (a.passLeftSec > 0 && !a.blocking) {
-    // A pass: its countdown, amber, like the pill and the app.
-    $("leftk").textContent = "Pass left";
-    $("left").textContent = countdown(a.passLeftSec);
+    // A pass: its countdown, amber, like the pill and the app ("Pass open · 3:33 left · 1 pass left today").
+    $("leftk").textContent = "Pass open";
+    big("left", countdown(a.passLeftSec), "left");
     $("left").className = "v amber";
-    $("used").textContent = typeof a.passesLeft === "number" ? a.passesLeft + (a.passesLeft === 1 ? " pass" : " passes") + " left today" : a.usedText;
+    $("used").textContent = typeof a.passesLeft === "number" ? (a.passesLeft ? a.passesLeft + (a.passesLeft === 1 ? " pass" : " passes") + " left today" : "No passes left today") : a.usedText;
     $("offbar").style.width = pct(a.offUsedMin, a.limitMin) + "%";
     $("offbar").className = "fill amber";
+  } else if (a.blocking && a.blockReason === "limit") {
+    $("leftk").textContent = "Off-task time";
+    big("left", "Blocked", "");
+    $("left").className = "v red";
+    $("used").textContent = a.usedText;
+    $("offbar").style.width = "100%";
+    $("offbar").className = "fill red";
   } else {
     const over = a.offLeftMin <= 0 && a.overMin > 0;
-    $("leftk").textContent = over ? "Over the limit" : "Off-task left";
-    $("left").textContent = over ? "+" + minText(a.overMin) : minText(a.offLeftMin);
+    // Over the limit: "4 min over", as on the app's Today screen (amber when nothing is blocked).
+    $("leftk").textContent = over ? "Off-task time" : "Off-task left";
+    if (over) big("left", minText(a.overMin), "over"); else big("left", minText(a.offLeftMin), "");
     $("left").className = "v " + lvl;
     $("used").textContent = a.usedText;
-    $("offbar").style.width = pct(a.offUsedMin, a.limitMin) + "%";
+    $("offbar").style.width = (over ? 100 : pct(a.offUsedMin, a.limitMin)) + "%";
     $("offbar").className = "fill " + lvl;
   }
   $("detail").textContent = line(a);

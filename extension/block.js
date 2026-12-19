@@ -1,8 +1,9 @@
 "use strict";
 // The page Study Guard shows in place of a blocked tab. It asks the program (GET /api/block, through the
-// background script) for the real reason and when it ends, and offers "Back to <last study page>" and
-// one-tap marking. Its layout and words match the native block window: state bar, title, the two numbers
-// in one box, the body, and the footer with the primary button on the right.
+// background script) for the real reason and when it ends, and offers "Back to <site of the last study
+// page>" and one-tap "This is study". Its layout and words match the native block window: state bar, title,
+// the two numbers in one box, the study page's title on one small line, the body, and one right-aligned row
+// of buttons [Open Study Guard] [Back to claude.ai] with the primary button on the right.
 const q = new URLSearchParams(location.search);
 const hint = (q.get("r") || "").slice(0, 120);
 const url = (q.get("u") || "").slice(0, 2000);
@@ -24,6 +25,11 @@ try {
 } catch (e) { /* not a web address */ }
 const shownHost = host.replace(/^www\./, "");
 
+// againLink: "try this page again" (a link inside the pass line) shown or not, with the words around it.
+function againLink(on) {
+  gone("again", !on);
+  gone("passend", !on);
+}
 function state(name) {
   if (document.body) document.body.className = name;
 }
@@ -42,7 +48,7 @@ $("url").textContent = shownHost || url.slice(0, 120);
 if (!shownHost && !url) hide("what", true);
 $("open").href = "http://127.0.0.1:" + port + "/";
 // Only web addresses go back into the tab.
-if (isWeb(url)) $("again").href = url; else gone("again", true);
+if (isWeb(url)) $("again").href = url; else againLink(false);
 if (!host) gone("markbox", true);
 else $("markq").textContent = "Is " + shownHost + " part of your study?";
 
@@ -136,20 +142,23 @@ function showNumbers(info) {
   $("nums").className = "nums" + (studied && v ? "" : " one") + (reason === "focus" ? " lead" : "");
 }
 
-// passLine: "2 passes left (5 min each)" when the program says how many; else the general words stay.
+// passLine: the words before "try this page again" in the pass line: "2 passes left (5 min each). Get one
+// in Study Guard, then " when the program says how many; "" with no passes left (then no link).
 function passLine(info) {
   const n = info.passesLeft;
-  if (typeof n !== "number") return "";
-  if (n <= 0) return "No passes left today.";
+  if (typeof n !== "number") return null;
+  if (n <= 0) return "";
   const each = typeof info.passMin === "number" && info.passMin > 0 ? " (" + info.passMin + " min each)" : "";
-  return n + (n === 1 ? " pass" : " passes") + " left" + each + ". Get one in Study Guard, then press \"Try this page again\".";
+  return n + (n === 1 ? " pass" : " passes") + " left" + each + ". Get one in Study Guard, then ";
 }
 
-function backLabel(info, b) {
-  const title = String(info.backTitle || "").trim();
-  if (title) return "Back to " + (title.length > 40 ? title.slice(0, 39).trimEnd() + "…" : title);
+// backLabel: "Back to claude.ai": the study page's site, never its title, so the button is never cut (the
+// title goes on the small line under the numbers).
+function backLabel(b) {
   try {
-    const h = new URL(b).hostname.replace(/^www\./, "");
+    const x = new URL(b);
+    let h = x.protocol === "file:" ? "" : x.hostname.replace(/^www\./, "").toLowerCase();
+    if (h.length > 22) h = h.slice(0, 21) + "…";
     if (h) return "Back to " + h;
   } catch (e) { /* not a web address */ }
   return "Back to study";
@@ -171,37 +180,56 @@ function show(info) {
     $("url").textContent = name;
     if (host) $("markq").textContent = "Is " + name + " part of your study?";
   }
+  const named = !!(shownHost || name);
   if (!reason || reason === "other") {
     state("clear");
     focusEndsAt = 0;
     $("reason").textContent = "This page isn't blocked now";
     hide("what", true);
-    ends.textContent = "Press \"Try this page again\" to open it.";
-    gone("pass", true);
+    ends.textContent = "It opens again now.";
+    // The pass line keeps only its link: "Try this page again".
+    gone("pass", !isWeb(url));
+    $("passtext").textContent = "";
+    $("again").textContent = "Try this page again";
+    againLink(isWeb(url));
+    gone("passend", true);
     $("nums").hidden = true;
-    gone("again", !isWeb(url));
   } else {
     state(HEADS[reason] ? reason : "limit");
     $("reason").textContent = HEADS[reason] || hint || "This page is blocked";
-    if (reason === "night") ends.textContent = until ? "It lasts " + until + "." : "";
-    else if (reason === "limit" || reason === "focus") ends.textContent = (until ? "Off-task sites stay blocked " + until + ". " : "") + "Study sites still open.";
-    else ends.textContent = until ? sentence("blocked " + until + ".") : "";
-    if (reason !== "limit") gone("pass", true);
-    else if (passLine(info)) $("pass").textContent = passLine(info);
-    // "Try this page again" can't work before a focus block or the night lock ends: it shows for the limit
-    // only (after a pass).
-    gone("again", reason !== "limit" || !isWeb(url));
+    hide("what", !named);
+    // One sentence for the site, no orphan: "youtube.com is off-task and blocked until 4 AM. Study sites
+    // still open." (the night lock says when it ends; it doesn't promise study sites).
+    const open = reason === "night" ? "" : "Study sites still open.";
+    if (named) {
+      $("tail").textContent = " is off-task and blocked" + (until ? " " + until : "") + ".";
+      ends.textContent = open;
+    } else {
+      ends.textContent = ((until ? "Off-task sites are blocked " + until + ". " : "") + open).trim();
+    }
+    // "Try this page again" can't work before a focus block or the night lock ends: the pass line (and its
+    // link) shows for the limit only.
+    if (reason !== "limit") { gone("pass", true); againLink(false); } else {
+      const pl = passLine(info);
+      if (pl !== null) $("passtext").textContent = pl ? pl : "No passes left today.";
+      againLink(isWeb(url) && pl !== "");
+    }
     showNumbers(info);
   }
   // "This is study" isn't offered for a site an off-task rule covers. An older program doesn't say:
-  // then the buttons stay, and the program answers a press with its reason.
+  // then the button stays, and the program answers a press with its reason.
   if (info.canMarkStudy === false) gone("markbox", true);
   const b = String(info.backURL || "");
   // never go back to the page that was blocked, or to this page
   if (isWeb(b) && !(url && sameAddress(b, url))) {
     backURL = b;
-    $("back").textContent = backLabel(info, b);
+    $("back").textContent = backLabel(b);
     $("back").title = b.slice(0, 300);
+    // The study page's title, on one small line under the numbers (cut with "…" by the page's CSS).
+    const title = String(info.backTitle || "").replace(/\s+/g, " ").trim().slice(0, 200);
+    $("page").textContent = title;
+    $("page").title = title;
+    hide("page", !title);
   }
 }
 
@@ -223,14 +251,14 @@ $("back").onclick = async () => {
   }
 };
 
+// markClick: "This is study" (only a real click). "Not study" isn't offered here: the site is off-task already.
 function markClick(e, study) {
   if (!e || !e.isTrusted) return;
-  $("study").disabled = $("notstudy").disabled = true;
+  $("study").disabled = true;
   $("marknote").textContent = "Saving…";
   ask({ type: "mark", host, study, port: +port }).then((res) => {
     $("marknote").textContent = res && res.text ? res.text : "Study Guard isn't answering on this laptop right now. Nothing was changed.";
-    if (!res || !res.ok) $("study").disabled = $("notstudy").disabled = false;
+    if (!res || !res.ok) $("study").disabled = false;
   });
 }
 $("study").onclick = (e) => markClick(e, true);
-$("notstudy").onclick = (e) => markClick(e, false);

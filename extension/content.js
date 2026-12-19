@@ -1,7 +1,7 @@
 "use strict";
 // Reports whether a video is playing on this page (picture-in-picture included) and shows the off-task pill
-// when asked. The pill floats at the bottom right (16px in, clear of page controls, draggable and remembered
-// per site) in a closed shadow root, so the page can't restyle it and it
+// when asked. The pill floats at the bottom right (16px in, above page controls and fixed page buttons such as
+// "Back to top", draggable and remembered per site) in a closed shadow root, so the page can't restyle it and it
 // never moves the page. It has "Study" and "Not study": they only act when the person clicks them.
 (() => {
   if (window.top !== window) return;
@@ -79,8 +79,12 @@
 .pill.wrap{white-space:normal;align-items:flex-start;padding:4px}
 button{all:initial;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px;border-radius:12px;
   font:inherit;color:inherit;cursor:pointer;white-space:nowrap}
-button:hover{background:rgba(255,255,255,.10)}
-.amber button:hover{background:rgba(0,0,0,.08)}
+/* Hover tints: only on the action buttons (the chip opens on hover; a tint there drew a pill inside the
+   pill), and only where there is a mouse, so no tint stays on after a tap. */
+@media (hover:hover){
+  .acts button:not(:disabled):hover{background:rgba(255,255,255,.10)}
+  .amber .acts button:not(:disabled):hover{background:rgba(0,0,0,.08)}
+}
 button:focus-visible{outline:2px solid ${DARK.accent};outline-offset:1px}
 .amber button:focus-visible,.red button:focus-visible{outline-color:currentColor}
 button:disabled{opacity:.55;cursor:default}
@@ -187,39 +191,86 @@ button:disabled{opacity:.55;cursor:default}
     }
     return false;
   }
-  // covers: page controls under the pill or within 8px of it (sampled at its corners, edges and middle),
-  // the pill itself left out.
+  // isFixed: a page element that stays put on screen (position fixed or sticky, itself or a near parent), such
+  // as Wikipedia's "Back to top" button or a chat bubble, that isn't a whole-page layer (those are left
+  // alone: the pill would never find a clear place).
+  function isFixed(e) {
+    const v = viewport();
+    for (let n = e, i = 0; n && n.nodeType === 1 && i < 6; n = n.parentElement, i++) {
+      if (n === document.body || n === document.documentElement) return false;
+      let pos = "";
+      try { pos = getComputedStyle(n).position; } catch (err) { return false; }
+      if (pos === "fixed" || pos === "sticky") {
+        let r = null;
+        try { r = n.getBoundingClientRect(); } catch (err) { /* no layout */ }
+        return !r || (r.width * r.height < (v.w * v.h) / 4 && r.height < v.h / 2);
+      }
+    }
+    return false;
+  }
+  // covers: page controls or fixed page elements under the pill or within 8px of it (sampled on a grid over
+  // its box and around it), the pill itself left out. Every element under a point counts, not only the
+  // topmost, so a see-through layer over a button doesn't hide it.
   const MARGIN = 8;
+  // blocks: isControl or isFixed, remembered for one avoid() (the page doesn't change while the pill looks).
+  let memo = null;
+  function blocks(e) {
+    if (memo && memo.has(e)) return memo.get(e);
+    const yes = isControl(e) || isFixed(e);
+    if (memo) memo.set(e, yes);
+    return yes;
+  }
   function covers() {
     if (typeof document.elementsFromPoint !== "function") return false;
     let r;
     try { r = ui.pill.getBoundingClientRect(); } catch (e) { return false; }
     if (!r || !(r.width > 0)) return false;
-    const xs = [r.left - MARGIN, r.left + r.width / 2, r.right + MARGIN], ys = [r.top - MARGIN, r.top + r.height / 2, r.bottom + MARGIN];
+    const xs = [r.left - MARGIN, r.left + 4, r.left + r.width / 3, r.left + (2 * r.width) / 3, r.right - 4, r.right + MARGIN];
+    const ys = [r.top - MARGIN, r.top + r.height / 2, r.bottom + MARGIN];
     for (const x of xs) for (const y of ys) {
       let list = [];
       try { list = document.elementsFromPoint(x, y) || []; } catch (e) { /* off screen */ }
+      let seen = 0;
       for (const e of list) {
         if (e === ui.host || (ui.host.contains && ui.host.contains(e))) continue;
-        if (isControl(e)) return true;
-        break; // only the topmost page element under that point counts
+        if (e === document.body || e === document.documentElement || ++seen > 8) break;
+        if (blocks(e)) return true;
       }
     }
     return false;
   }
   // avoid: where the person hasn't placed it, lift the pill (8px at a time, up to a third of the window)
-  // until no page control is under it or next to it. Checked on show, on resize and every 2 s, as pages
+  // until no page control or fixed page element is under it or next to it. Checked on show, again as the
+  // page settles (next frame, 0.3 s, 1 s, 2.5 s, the page's load event), on resize and every 2 s, as pages
   // draw late.
   function avoid() {
     if (!ui || saved || drag) return;
     const max = Math.floor(viewport().h / 3);
     const was = lift;
-    for (lift = 0; ; lift += 8) {
-      applyPos();
-      if (!covers()) break;
-      if (lift + 8 > max) { lift = was; break; } // nowhere clear: stay where it was
+    memo = typeof Map === "function" ? new Map() : null;
+    try {
+      for (lift = 0; ; lift += 8) {
+        applyPos();
+        if (!covers()) break;
+        if (lift + 8 > max) { lift = was; break; } // nowhere clear: stay where it was
+      }
+    } finally {
+      memo = null;
     }
     applyPos();
+  }
+  // settle: avoid() again once the page's layout has settled (fonts, late scripts, the load event).
+  let loadHooked = false;
+  function settle() {
+    try { if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => avoid()); } catch (e) { /* no frames */ }
+    for (const ms of [300, 1000, 2500]) setTimeout(avoid, ms);
+    if (!loadHooked) {
+      loadHooked = true;
+      try {
+        if (document.readyState !== "complete") window.addEventListener("load", () => { avoid(); setTimeout(avoid, 300); }, { once: true });
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => avoid(), () => {});
+      } catch (e) { /* no window events */ }
+    }
   }
   function loadPos() {
     try {
@@ -439,6 +490,7 @@ button:disabled{opacity:.55;cursor:default}
       shownLevel = level;
       setExpanded(true);
       avoid();
+      settle();
       return;
     }
     render();

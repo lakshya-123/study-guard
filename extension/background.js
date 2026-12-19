@@ -164,10 +164,18 @@ function fmtDur(min) {
   const m = Math.max(0, Math.floor(num(min) || 0));
   return m < 60 ? m + " min" : Math.floor(m / 60) + "h " + String(m % 60).padStart(2, "0") + "m";
 }
-// fmtShort: the collapsed pill's number: "18m", "1h 5m".
-function fmtShort(min) {
-  const m = Math.max(0, Math.floor(num(min) || 0));
-  return m < 60 ? m + "m" : Math.floor(m / 60) + "h " + (m % 60) + "m";
+// clockText: an hour of the day as the app writes it: "4 AM", "12 PM".
+function clockText(h) {
+  h = ((Math.floor(h) % 24) + 24) % 24;
+  return (h % 12 || 12) + (h < 12 ? " AM" : " PM");
+}
+// dayStart: the hour the day starts (and the limit's block ends). The program's own number when it sends
+// one; else the hour an earlier block page named ("until 4 AM"); else the program's default, 4 AM.
+let seenDayStart = null;
+function dayStartHour(a) {
+  const h = num(a && a.dayStartHour);
+  if (h !== null && h >= 0 && h <= 12) return Math.floor(h);
+  return seenDayStart !== null ? seenDayStart : 4;
 }
 // fmtGoal: a goal as the app writes it: "12h", "7h 30m", "45 min".
 function fmtGoal(min) {
@@ -203,13 +211,20 @@ function numbers(a) {
   const passesLeft = num(a.passesLeft) !== null ? Math.max(0, a.passesLeft) : passesPerDay !== null && passesUsed !== null ? Math.max(0, passesPerDay - passesUsed) : null;
   const passMin = num(a.passMin);
   const watchOnly = !!a.watchOnly, blocking = !!a.blocking;
-  const level = watchOnly ? (offLeftMin > 0 ? "neutral" : "amber") : passLeftSec > 0 ? "amber" : offLeftMin <= 0 ? "red" : offLeftMin <= 10 ? "amber" : "neutral";
+  // remind: off-task time never blocks (Settings: "Only remind me"). The program says so in `mode`; an older
+  // one doesn't, but the limit used up with nothing blocked and no pass running can only be remind mode.
+  const mode = a.mode === "remind" || a.mode === "block" ? a.mode : "";
+  const remind = !watchOnly && (mode === "remind" || (!mode && !blocking && passLeftSec <= 0 && limitMin > 0 && offLeftMin <= 0));
+  // Colours (one rule on every screen): red only when blocked or about to be; amber at 10 min or less, in a
+  // pass, and over the limit when nothing is blocked (practice day, remind mode).
+  const level = watchOnly ? (offLeftMin > 0 ? "neutral" : "amber") : passLeftSec > 0 ? "amber" : offLeftMin <= 0 ? (remind ? "amber" : "red") : offLeftMin <= 10 ? "amber" : "neutral";
+  const over = Math.max(0, offUsedMin - limitMin);
   return {
     studyMin, studyText: fmtDur(studyMin), goalMin, goalText: goalMin ? fmtGoal(goalMin) : "",
     offUsedMin, limitMin, offLeftMin, leftText: fmtDur(offLeftMin) + " left",
     usedText: offUsedMin + " of " + limitMin + " min used", level,
-    overMin: Math.max(0, offUsedMin - limitMin), overText: "Over by " + fmtDur(Math.max(0, offUsedMin - limitMin)),
-    passLeftSec, focusLeftSec, passesLeft, passMin, watchOnly, blocking, blockReason: typeof a.blockReason === "string" ? a.blockReason : "",
+    overMin: over, overText: fmtDur(over) + " over",
+    passLeftSec, focusLeftSec, passesLeft, passMin, watchOnly, blocking, mode, remind, untilText: clockText(dayStartHour(a)), blockReason: typeof a.blockReason === "string" ? a.blockReason : "",
     noStudyMark: Array.isArray(a.noStudyMark) ? a.noStudyMark.filter((x) => typeof x === "string").map((x) => x.toLowerCase()) : [],
     uiPort: num(a.uiPort),
   };
@@ -226,8 +241,10 @@ function canMark(d, n, url) {
   return !/off-task|limit for/i.test(why);
 }
 
-// pillFor: what the floating pill on an off-task page shows.
-// Colours: neutral above 10 min left, amber at 10 or less and during a pass, red only at 0.
+// pillFor: what the floating pill on an off-task page shows. Durations as everywhere: "18 min", "1h 13m",
+// "4 min over" (never "18m" or "+4m"); countdowns "3:35".
+// Colours: neutral above 10 min left, amber at 10 or less, during a pass and over the limit when nothing is
+// blocked; red only when off-task sites are blocked.
 function pillFor(d, n, url) {
   const text = String(d.text || "");
   const pm = /^pass\b.*?(\d+):(\d{2})/i.exec(text);
@@ -239,14 +256,19 @@ function pillFor(d, n, url) {
       label: "Pass: " + fmtClock(passSec) + " left. Then off-task sites block again." });
   } else if (n.watchOnly) {
     Object.assign(p, n.offLeftMin > 0
-      ? { kind: "watch", level: "neutral", text: fmtDur(n.offLeftMin) + " left · practice day", short: fmtShort(n.offLeftMin), label: fmtDur(n.offLeftMin) + " of off-task time left today. Practice day: nothing is blocked." }
-      : { kind: "watch", level: "amber", text: "Over by " + fmtDur(over) + " · not blocking today", short: "+" + fmtShort(over), label: "Over the off-task limit by " + fmtDur(over) + ". Practice day: nothing is blocked." });
+      ? { kind: "watch", level: "neutral", text: fmtDur(n.offLeftMin) + " left · practice day", short: fmtDur(n.offLeftMin), label: fmtDur(n.offLeftMin) + " of off-task time left today. Practice day: nothing is blocked." }
+      : { kind: "watch", level: "amber", text: fmtDur(over) + " over · nothing is blocked today", short: fmtDur(over) + " over", label: "Over the off-task limit by " + fmtDur(over) + ". Practice day: nothing is blocked." });
+  } else if (n.offLeftMin <= 0 && n.remind) {
+    // Remind mode: nothing is blocked, so amber (never red), and the pill says so.
+    Object.assign(p, { kind: "remind", level: "amber", text: (over > 0 ? fmtDur(over) + " over" : "0 min left") + " · nothing is blocked",
+      short: over > 0 ? fmtDur(over) + " over" : "0 min left",
+      label: (over > 0 ? "Over the off-task limit by " + fmtDur(over) + "." : "No off-task time left today.") + " Nothing is blocked: you get reminders only." });
   } else if (n.offLeftMin <= 0) {
     Object.assign(p, over > 0
-      ? { kind: "over", level: "red", text: "Over by " + fmtDur(over), short: "+" + fmtShort(over), label: "Over the off-task limit by " + fmtDur(over) + " today." }
-      : { kind: "left", level: "red", text: "0 min left", short: "0m", label: "No off-task time left today." });
+      ? { kind: "over", level: "red", text: fmtDur(over) + " over", short: fmtDur(over) + " over", label: "Over the off-task limit by " + fmtDur(over) + " today." }
+      : { kind: "left", level: "red", text: "0 min left", short: "0 min", label: "No off-task time left today." });
   } else {
-    Object.assign(p, { kind: "left", level: n.offLeftMin <= 10 ? "amber" : "neutral", text: fmtDur(n.offLeftMin) + " left", short: fmtShort(n.offLeftMin),
+    Object.assign(p, { kind: "left", level: n.offLeftMin <= 10 ? "amber" : "neutral", text: fmtDur(n.offLeftMin) + " left", short: fmtDur(n.offLeftMin),
       label: fmtDur(n.offLeftMin) + " of off-task time left today." });
   }
   return p;
@@ -321,6 +343,9 @@ async function blockInfo(hint, site) {
     if (!a) continue;
     if (!a.ok) return { ok: false, text: String(a.data.error).slice(0, 300), port: p };
     const d = a.data;
+    // The limit's block ends when the day starts: remember that hour for the popup ("until 4 AM").
+    const ends = /^until (\d{1,2})(?::00)? ?([AP])M$/i.exec(pick(d, "endsText", "EndsText").trim());
+    if (pick(d, "reason", "Reason") === "limit" && ends) seenDayStart = (+ends[1] % 12) + (/p/i.test(ends[2]) ? 12 : 0);
     const backURL = cutBytes(pick(d, "backURL", "backUrl", "BackURL"), MAX_BYTES);
     // Numbers the block page shows beside the reason: the program's own when it sends them, else the last report's.
     const n = lastAnswer || numbers({});

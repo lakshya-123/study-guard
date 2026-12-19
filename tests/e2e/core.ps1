@@ -242,11 +242,12 @@ Test 'C14' 'At the limit the off-task tab goes to the block page, which says why
   Assert ($s.blocking -and $s.blockReason -eq 'limit') "blocking=$($s.blocking) reason=$($s.blockReason)"
   $b = WaitFor 10 { $x = BlockPageInfo $id; if ($x.cls -eq 'limit') { $x } } 'the block page to load'
   Assert ($b.reason -eq 'Off-task time is used up for today') "heading '$($b.reason)'"
-  Assert ($b.ends -eq 'Off-task sites stay blocked until 4 AM. Study sites still open.') "ends '$($b.ends)'"
+  Assert ($b.what -eq 'en.wikipedia.org is off-task and blocked until 4 AM. ' -and $b.ends -eq 'Study sites still open.') "body '$($b.what)$($b.ends)'"
   Assert ($b.untilk -eq 'Back at' -and $b.until -eq '4 AM') "until '$($b.untilk) $($b.until)'"
-  Assert ($b.passShown -and $b.pass -match '^2 passes left \(1 min each\)') "pass line '$($b.pass)'"
+  Assert ($b.passShown -and $b.pass -match '^2 passes left \(1 min each\)\. Get one in Study Guard, then try this page again\.$') "pass line '$($b.pass)'"
+  Assert ($b.back -match '^Back to ') "primary button '$($b.back)'"
   Assert ($b.host -eq 'en.wikipedia.org') "site shown '$($b.host)'"
-  "blocked at used $($s.offUsedMin) of $($s.limitMin): '$($b.reason)' / '$($b.ends)' / '$($b.untilk) $($b.until)' / '$($b.pass)'"
+  "blocked at used $($s.offUsedMin) of $($s.limitMin): '$($b.reason)' / '$($b.what)$($b.ends)' / '$($b.untilk) $($b.until)' / '$($b.pass)'"
 }
 
 Test 'C15' 'The block page offers "This is study" for a site no off-task rule covers (Wikipedia)' {
