@@ -383,7 +383,7 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
 {
   const s = Object.assign(base(), { marksLeft: 3 });
   ui.setSnap(s);
-  const why = "Study Guard wasn't running. Counts toward the off-task limit.";
+  const why = "Study Guard wasn't running (closed or stopped). Counts toward the off-task limit.";
   const u = ui.siteGroups([{ s: iso(-20), e: iso(-10), b: "untracked", l: "Not tracked", w: "Study Guard wasn't running while the laptop was in use, so this counts as off-task" }], [], true)[0];
   eq("not tracked: Record row reason", u.why, why);
   eq("not tracked: event reason", ui.eventText("7:57 PM Not tracked for 3 min: Study Guard couldn't see while the laptop was on. Counted as off-task.").text, "Not tracked for 3 min: " + why);
@@ -396,7 +396,7 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   const rv = [{ name: "chrome", kind: "browser", display: "Chrome (extension not connected)", bucket: "offtask", seconds: 60, canMarkStudy: false }, { name: "explorer.exe", kind: "app", display: "File Explorer", bucket: "essential", seconds: 60, canMarkStudy: false }];
   const g = ui.siteGroups([], rv, true);
   const t = ui.siteTable(g, true);
-  check("chrome row: shown, locked, points to Setup", text(t).includes("Chrome (extension not connected)") && text(t).includes("Off-task · Connect Chrome") && !t.includes('data-host="chrome"'), text(t));
+  check("chrome row: shown, locked, points to Setup", text(t).includes("Chrome (extension not connected)") && text(t).includes("Off-task Connect Chrome") && t.includes('class="pill locked"') && !t.includes('data-host="chrome"'), text(t));
   check("chrome row: says why", g[0].why.includes("extension wasn't connected"), g[0].why);
   const segRow = ui.markCtl({ name: "Chrome", kind: "app", bucket: "offtask", segs: [] }, "k");
   check("record: Chrome (other pages) row locked", segRow.includes("Connect Chrome") && !segRow.includes('data-act="mark"'), segRow);
@@ -460,9 +460,9 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   const t = ui.siteTable(g, true);
   clean("record table", t);
   check("record: one name for offline study (bug #15)", (text(t).match(/Offline study/g) || []).length === 1 && !t.includes("self-reported"), text(t));
-  check("record: no Study for an off-task-list site", /claude\.ai<\/b> <span class="muted">\(other pages\)[\s\S]*?Off-task · <a href="#rules">Change on Rules/.test(t));
+  check("record: no Study for an off-task-list site", /claude\.ai<\/b> <span class="muted">\(other pages\)[\s\S]*?Off-task<\/span> <a href="#rules">Change on Rules/.test(t));
   check("record: programs can be marked too", t.includes('data-host="vlc.exe"'));
-  check("record: essential rows say where to change", text(t).includes("Essential · Change on Rules") && !t.includes('data-host="notepad.exe"'));
+  check("record: essential rows say where to change", text(t).includes("Essential Change on Rules") && !t.includes('data-host="notepad.exe"'));
   check("record: no Counted-as column", !t.includes(">Counted as<"));
   check("record: friendly program names", text(t).includes("Vlc") && text(t).includes("Notepad") && !text(t).includes("vlc.exe"));
   {
@@ -527,6 +527,143 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
 }
 
 // ---------- Real engine output ----------
+// ---------- Round 5 ----------
+{
+  const dir = require("path").dirname(process.argv[2]);
+  const idx = fs.readFileSync(dir + "/index.html", "utf8");
+  const css = fs.readFileSync(dir + "/style.css", "utf8");
+  // The tray's app window caption: an unqualified theme-color and a manifest.
+  check("r5 index: unqualified theme-color", idx.includes('<meta name="theme-color" content="#FFFFFF">'));
+  check("r5 index: manifest linked", idx.includes('<link rel="manifest" href="manifest.webmanifest">'));
+  const man = JSON.parse(fs.readFileSync(dir + "/manifest.webmanifest", "utf8"));
+  check("r5 manifest: theme colour", man.theme_color === "#FFFFFF" && man.name === "Study Guard", JSON.stringify(man));
+  // Week: a bar over the goal keeps its true height (its number can't squeeze it).
+  check("r5 css: bars never shrink", /\.bars \.bar \{[^}]*flex: none/.test(css) && /\.bars \.val \{[^}]*flex: none/.test(css));
+  // Banners: 64px, 12px padding all round.
+  check("r5 css: banner 64px with 12px padding", /\.strip \{[^}]*min-height: 64px;[^}]*padding: 12px 12px 12px 16px/.test(css));
+  // One 40px header row on every tab.
+  check("r5 css: page head 40px", /\.page-head \{[^}]*min-height: 40px/.test(css));
+  // Rules: one 112px number field.
+  check("r5 css: number fields 112px", /\.field \.suffix \{ width: 112px/.test(css));
+  // Review heads: 8px title to helper, 16px to the table.
+  check("r5 css: review head rhythm", /\.review-head \{[^}]*margin-bottom: 16px/.test(css) && /\.review-head > h2 \{[^}]*line-height: 32px/.test(css) && /\.review-head > \.meta \{[^}]*margin-top: 1px/.test(css));
+  // Offline dialog: the picked subject has a check, a 1.5px green edge and a green fill.
+  check("r5 css: picked subject", /\.subj input:checked \+ span \{[^}]*var\(--subj-on\)[^}]*1\.5px solid var\(--study\)/.test(css) && /\.subj input:checked \+ span svg \{ display: block/.test(css));
+  check("r5 css: locked chip", /\.pill\.locked \{[^}]*var\(--chip-locked\)/.test(css) && /\.pill\.locked svg \{ width: 12px; height: 12px/.test(css));
+}
+{
+  // B7: Study Guard's own window, from the engine's Chrome row or as a program row: Essential, no Connect Chrome.
+  const s = Object.assign(base(), { watchOnly: true, extConnected: false });
+  ui.setSnap(s);
+  for (const row of [{ name: "Study Guard", kind: "chrome", display: "Study Guard", bucket: "essential", seconds: 230 }, { name: "studyguard.exe", kind: "app", display: "Study Guard", bucket: "essential", seconds: 230, canMarkStudy: false }]) {
+    const g = ui.siteGroups([], [row, { name: "explorer.exe", kind: "app", display: "File Explorer", bucket: "essential", seconds: 70 }], true);
+    const t = ui.siteTable(g, true);
+    const ours = t.slice(0, t.indexOf("File Explorer"));
+    eq("B7 " + row.kind + ": own window reason", g[0].why, "Study Guard's own window \u00b7 always essential");
+    check("B7 " + row.kind + ": no Connect Chrome, no link", !ours.includes("Connect Chrome") && !/<a /.test(ours.slice(ours.indexOf("<tbody>"))) && ours.includes('class="pill locked"') && text(ours).includes("Essential"), ours);
+    check("B7 " + row.kind + ": no mark buttons", !ours.includes('data-act="mark"'));
+  }
+  // A past day's segment of our own window says the same.
+  const pg = ui.siteGroups([{ s: iso(-20), e: iso(-10), b: "essential", l: "Study Guard", w: "Study Guard's own window" }], null, false);
+  eq("B7 past day reason", pg[0].why, "Study Guard's own window \u00b7 always essential");
+  check("B7 past day: no link", !ui.siteTable(pg, false).includes("<a "));
+}
+{
+  // B9: the rows add up to the legend (largest remainder), first-run: 3m50s + 1m10s under "Essential 5 min".
+  const s = Object.assign(base(), { watchOnly: true, ms: { essential: 5 * 60000 + 10000 } });
+  ui.setSnap(s);
+  ui.setReview([{ name: "Study Guard", kind: "chrome", display: "Study Guard", bucket: "essential", seconds: 230 }, { name: "explorer.exe", kind: "app", display: "File Explorer", bucket: "essential", seconds: 70 }]);
+  const h = ui.todayHtml(s);
+  const rows = [...h.matchAll(/<td class="r num">([^<]*)<\/td>/g)].map((m) => m[1]);
+  check("B9 legend says 5 min", text(h).includes("Essential 5 min"), text(h));
+  eq("B9 rows add up to the legend", JSON.stringify(rows), JSON.stringify(["4 min", "1 min"]));
+  // Random days: every bucket's rows add up to its legend number.
+  for (let k = 0; k < 300; k++) {
+    const rv = [], ms = {};
+    for (const b of ["study", "offtask", "essential"]) {
+      let tot = 0;
+      const n = 1 + Math.floor(Math.random() * 6);
+      for (let i = 0; i < n; i++) { const sec = Math.floor(Math.random() * 1500); tot += sec * 1000; rv.push({ name: b + i + ".com", kind: "site", bucket: b, seconds: sec }); }
+      ms[b] = tot + Math.floor(Math.random() * 50000);
+    }
+    const lm = ui.legendMins(ms, {});
+    const g = ui.siteGroups([], rv, true, lm);
+    for (const b of ["study", "offtask", "essential"]) {
+      const sum = g.filter((x) => x.bucket === b).reduce((a, x) => a + x.min, 0);
+      if (sum !== lm[b].min) { check("B9 random rows add up", false, JSON.stringify([b, sum, lm[b], rv.filter((x) => x.bucket === b)])); k = 1e9; break; }
+    }
+  }
+  // A minute no row can take becomes one "Other" row, so the table still adds up.
+  const g2 = ui.siteGroups([], [{ name: "a.com", kind: "site", bucket: "offtask", seconds: 60 }], true, ui.legendMins({ offtask: 3 * 60000 }, {}));
+  check("B9 Other row", g2.length === 2 && g2[1].name === "Other" && g2[1].min === 2 && g2[0].min === 1, JSON.stringify(g2));
+}
+{
+  // Watch-only: an off-task-list row says so, not "Not on your study list".
+  const s = Object.assign(base(), { watchOnly: true });
+  ui.setSnap(s);
+  const g = ui.siteGroups([], [{ name: "youtube.com", kind: "site", bucket: "offtask", seconds: 600, canMarkStudy: false }, { name: "example.org", kind: "site", bucket: "offtask", seconds: 60, canMarkStudy: true }], true);
+  eq("watch-only: off-task list reason", g[0].why, "On your off-task list");
+  eq("watch-only: other sites keep the plain reason", g[1].why, "Not on your study list");
+  // Calculator's note is its name: no "Essential: Calculator" beside "Calculator".
+  const c = ui.siteGroups([{ s: iso(-20), e: iso(-10), b: "essential", l: "calculatorapp.exe", display: "Calculator", w: "Essential: Calculator" }], null, false);
+  eq("record: no name twice", c[0].why, "Essential: on your list");
+}
+{
+  // Over the limit in remind mode: amber everywhere on the web, with "nothing is blocked".
+  const s = Object.assign(base(), { mode: "remind", offUsedMin: 40, offLeftMin: 0 });
+  ui.setSnap(s);
+  const h = ui.todayHtml(s);
+  check("remind over: hero amber, never red", h.includes('class="stat warn">10 min') && h.includes('class="meter warn"') && !/stat bad|meter bad|strip bad/.test(h));
+  check("remind over: nothing is blocked", text(h).includes("Nothing is blocked"));
+  const r = ui.recordHtml({ day: s.day, ms: { offtask: 40 * 60000 }, segments: [] }, [], s.day, "");
+  check("remind over: Record amber with nothing is blocked", r.includes('class="over remind"') && text(r).includes("nothing is blocked"), r.slice(0, 900));
+  const w = ui.weekHtml([{ day: s.day, saved: false, studyMin: 300, offUsedMin: 40, goalMin: 720, limitMin: 30, ms: {} }], s);
+  check("remind over: Week today amber", /class="r num over remind"[^>]*>40 \/ 30 min/.test(w), w.match(/r num over[^<]*/));
+  const sb = Object.assign(base(), { mode: "block", offUsedMin: 40, offLeftMin: 0 });
+  ui.setSnap(sb);
+  check("block mode over: Record stays red", /class="over">40 min/.test(ui.recordHtml({ day: sb.day, ms: { offtask: 40 * 60000 }, segments: [] }, [], sb.day, "")));
+}
+{
+  // Week on a practice day: "would have counted", never "0 / 30 min"; days with no record share one row.
+  const s = Object.assign(base(), { watchOnly: true, studyMin: 0, offUsedMin: 0 });
+  ui.setSnap(s);
+  const days = ["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14"].map((day) => ({ day, saved: false, ms: {} })).concat([{ day: "2026-12-15", saved: false, ms: {}, goalMin: 720, limitMin: 30 }]);
+  const w = ui.weekHtml(days, s);
+  check("week practice: would have counted", text(w).includes("0 min would have counted") && !w.includes("0 / 30 min"), text(w).slice(-600));
+  check("week: no-record days in one row", (text(w).match(/No record/g) || []).length === 1 && text(w).includes("Wed 9 Dec to Mon 14 Dec"), text(w).slice(-600));
+}
+{
+  // Review heads: the helper inside the head, no inline gaps.
+  const s = Object.assign(base(), { marksLeft: 3 });
+  ui.setSnap(s);
+  const r = ui.recordHtml({ day: s.day, ms: {}, segments: [] }, [], s.day, "");
+  check("review head on Record", /<div class="review-head"><h2 class="sec-title" id="rcT">Is each one right\?<\/h2>[\s\S]*?<p class="meta">\u201cStudy\u201d stops/.test(r) && !r.includes('style="margin-bottom:8px"'));
+  ui.setSnap(Object.assign(base(), { watchOnly: true }));
+  ui.setReview([]);
+  const t = ui.todayHtml(Object.assign(base(), { watchOnly: true }));
+  check("review head on Today", /<div class="review-head"><h2 class="sec-title" id="rvT">Review your day<\/h2>\s*<p class="meta">/.test(t) && !t.includes('<div style="margin-top:8px">'));
+  // Setup all set: one confirmation, not a page badge as well.
+  ui.setSnap(Object.assign(base(), { extConnected: true }));
+  ui.setInfo({ serviceRunning: true, incognitoOff: true, guestOff: true, addPersonOff: true });
+  check("setup all set: checks say 6 of 6", ui.setupChecksHtml().includes("6 of 6 done"));
+  // Help: the report box has an example.
+  check("help: report placeholder", ui.helpHtml({ version: "1", port: 1 }, []).includes('placeholder="For example: 3:10 PM, Calculator counted as essential"'));
+  // Rules: a newspaper's subline doesn't repeat its chips.
+  const d = JSON.parse(JSON.stringify(base().settings));
+  d.studyFolders = [];
+  d.rules = [{ id: "thehindu", kind: "site", pattern: "*.thehindu.com/*", cat: "study", subject: "Newspaper", capMin: 60, enabled: true, note: "Newspaper, 60 min a day" },
+    { id: "", kind: "site", pattern: "*.ncert.nic.in/*", cat: "study", subject: "", capMin: 0, enabled: true, note: "NCERT books" }];
+  const rl = ui.ruleListHtml(d);
+  check("rules: newspaper subline is its address", !rl.includes("Newspaper, 60 min a day") && rl.includes('<span class="mono">*.thehindu.com/*</span>'), rl);
+  check("rules: other notes stay", rl.includes('<span class="meta">NCERT books</span>'));
+  // Offline dialog chips and the away picker carry the check.
+  const aw = Object.assign(base(), { prompt: { id: 9, ms: 600000 } });
+  ui.setSnap(aw);
+  ui.setAwayPick(9, "Quant");
+  check("away picker: chips carry the check", /name="awaySub"[^>]*><span><svg[^>]*>.*?<\/svg>/.test(ui.todayHtml(aw)));
+  ui.setAwayPick(0);
+}
+
 let realDay = null, realWeek = null;
 const snaps = [];
 for (const a of process.argv.slice(3)) {

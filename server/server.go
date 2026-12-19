@@ -157,6 +157,10 @@ func (s *Server) Handler() http.Handler {
 			w.Write(b)
 			return
 		}
+		if r.URL.Path == "/manifest.webmanifest" {
+			// The web app manifest gives the tray's app window its caption colour.
+			w.Header().Set("Content-Type", "application/manifest+json")
+		}
 		static.ServeHTTP(w, r)
 	}))
 	api := func(path string, method string, h func(r *http.Request) (any, error)) {
