@@ -399,7 +399,7 @@ func (s *Server) Handler() http.Handler {
 			// The same floored numbers the app shows (core.FloorMin), so the popup and pill match it.
 			"studyMin": sn.StudyMin, "offUsedMin": sn.OffUsedMin, "offLeftMin": sn.OffLeftMin, "passLeftSec": sn.PassLeftSec,
 			"goalMin": sn.GoalMin, "passesUsed": sn.PassesUsed, "passesPerDay": sn.PassesPerDay, "passMin": sn.Settings.PassMin,
-			"noStudyMark": sn.NoStudyMark, "focusLeftSec": focusLeftSec(sn),
+			"noStudyMark": sn.NoStudyMark, "focusLeftSec": focusLeftSec(sn), "mode": sn.Mode, "dayStartHour": sn.Settings.DayStartHour,
 		}, nil)
 	})
 	s.testRoutes(mux)

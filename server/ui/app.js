@@ -888,7 +888,7 @@ async function doMark(btn) {
 const ACTIONS = {
   enforceNow: async () => { if (await ask("Start blocking now?", "The practice day ends now and the off-task limit starts to apply. This can't be undone today.", "Start blocking", true)) await act("/api/enforce-now", {}, "Blocking is on."); },
   // "Yes" opens the subject chips in the question itself; "Count as Offline study" sends the answer.
-  awayYes: () => { awayPick = snap.prompt.id; awaySubject = awaySubject || defaultSubject(); restoreKey = "awaySub" + Math.max(0, subjectList().indexOf(awaySubject)); renderToday(true); },
+  awayYes: () => { awayPick = snap.prompt.id; awaySubject = awaySubject || (snap.prompt && subjectList().includes(snap.prompt.subject) ? snap.prompt.subject : "") || defaultSubject(); restoreKey = "awaySub" + Math.max(0, subjectList().indexOf(awaySubject)); renderToday(true); },
   awayBack: () => { awayPick = 0; restoreKey = "st-awayYes-1"; renderToday(true); },
   awayYesGo: async () => {
     const c = document.querySelector('input[name="awaySub"]:checked');
@@ -1248,7 +1248,7 @@ function siteGroups(segs, rv, today, tot) {
 // ourOwn: Study Guard's own window (the engine's Chrome row "Study Guard", or the program studyguard.exe).
 function ourOwn(x) {
   const n = normName(x && x.name);
-  return n === "study guard" || n === "studyguard" || (!!x && x.kind !== "site" && /^study guard$/i.test(String(x.display || "").trim()));
+  return (!!x && x.kind === "ours") || n === "study guard" || n === "studyguard" || (!!x && x.kind !== "site" && /^study guard$/i.test(String(x.display || "").trim()));
 }
 // rowTime: a row's minutes as shown (its share after rounding, when the rows were made to add up).
 function rowTime(x) {
