@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -109,6 +110,10 @@ type Agent struct {
 	files       map[string]bool
 	lastBucket  core.Bucket
 	lastPrompt  int64
+	// awayPick: the away question whose subject step is open ("What did you study?"), 0 when none;
+	// awaySubs: the subjects that step shows, by button number less one.
+	awayPick    int64
+	awaySubs    []string
 	stop        chan struct{}
 	openedSetup bool
 
@@ -349,8 +354,15 @@ func (a *Agent) apply(e *core.Engine, act core.Action, fg core.Window, audio []c
 			a.lastPrompt = sn.Prompt.ID
 			a.P.Notify("Were you studying?", fmt.Sprintf("Answer in the Study Guard window by %s.", a.clock(sn.Prompt.Until)), false)
 		}
-		a.P.Show(a.awayWin(sn))
-		wins["away"] = true
+		if a.awayPick == sn.Prompt.ID {
+			a.P.Show(a.awaySubjectWin(sn))
+			wins[WinAwaySubject] = true
+		} else {
+			a.P.Show(a.awayWin(sn))
+			wins[WinAway] = true
+		}
+	} else {
+		a.awayPick = 0
 	}
 
 	for name := range a.lastWins {
@@ -496,14 +508,84 @@ func (a *Agent) offlineWin(sn core.Snapshot, check bool) Win {
 		Buttons: []string{"Pause", "Stop"}, Styles: []string{"secondary", "secondary"}} // right-aligned [Pause] [Stop]
 }
 
-// awayWin asks whether time away from the laptop was study.
+// The away question's two windows: the question, and its subject step.
+const (
+	WinAway        = "away"         // Yes, I was studying / No, I was on a break (/ Another subject…)
+	WinAwaySubject = "away-subject" // Back, then one pill per subject
+)
+
+// awayWin asks whether time away from the laptop was study. When the subject is obvious (the one studied
+// right before the time away) the window names it and "Yes" records it in one click, with "Another
+// subject…" for the odd time it was something else; otherwise "Yes" opens the subject step. Either way the
+// time is recorded under a subject, as on the web.
 func (a *Agent) awayWin(sn core.Snapshot) Win {
 	p := sn.Prompt
-	return Win{Name: "away", State: "away", Title: "Were you studying while away?", ExpireAt: p.Until,
+	w := Win{Name: WinAway, State: "away", Title: "Were you studying while away?", ExpireAt: p.Until,
 		Stats: []Stat{{Label: "Away for", Value: minWord(int(p.Ms / 60000))}},
 		Body: "Books and paper count as Offline study, marked as your own report. Breaks don't use your off-task time.\n" +
 			fmt.Sprintf("Answer by %s.", a.clock(p.Until)),
 		Buttons: []string{"Yes, I was studying", "No, I was on a break"}, Styles: []string{"primary", "secondary"}}
+	if p.Subject != "" {
+		w.Body = fmt.Sprintf("A yes counts it as Offline study in %s, the subject you studied last. Breaks don't use your off-task time.\nAnswer by %s.",
+			p.Subject, a.clock(p.Until))
+		w.Buttons = append(w.Buttons, "Another subject…")
+		w.Styles = append(w.Styles, "link")
+	}
+	return w
+}
+
+// awaySubjectWin is the subject step: one pill per subject (today's first, then the rest, General last);
+// a press records the time away under it. "Back" returns to the question.
+func (a *Agent) awaySubjectWin(sn core.Snapshot) Win {
+	p := sn.Prompt
+	a.awaySubs = awaySubjects(sn)
+	w := Win{Name: WinAwaySubject, State: "away", Title: "What did you study?", ExpireAt: p.Until,
+		Stats:   []Stat{{Label: "Away for", Value: minWord(int(p.Ms / 60000))}},
+		Body:    fmt.Sprintf("It counts as Offline study, marked as your own report.\nAnswer by %s.", a.clock(p.Until)),
+		Buttons: []string{"Back"}, Styles: []string{"secondary"}, Esc: "Back"}
+	for _, sub := range a.awaySubs {
+		w.Buttons = append(w.Buttons, sub)
+		w.Styles = append(w.Styles, "chip")
+	}
+	return w
+}
+
+// awaySubjects: the subjects to pick from: today's by time, then the keyword subjects, General last (at
+// most 10, no repeats).
+func awaySubjects(sn core.Snapshot) []string {
+	seen := map[string]bool{core.SelfSubject: true, "": true}
+	var out []string
+	add := func(x string) {
+		x = strings.Join(strings.Fields(x), " ")
+		if !seen[x] && len([]rune(x)) <= core.MaxSubjectLen && len(out) < 10 {
+			seen[x] = true
+			out = append(out, x)
+		}
+	}
+	if sn.Prompt != nil {
+		add(sn.Prompt.Subject)
+	}
+	for _, it := range sn.Subjects {
+		if it.Label != "General" {
+			add(it.Label)
+		}
+	}
+	var keys []string
+	for k := range sn.Settings.Keywords {
+		if k != "General" {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		add(k)
+	}
+	if len(out) == 10 {
+		out = out[:9]
+	}
+	seen["General"] = false
+	add("General")
+	return out
 }
 
 // clockDur is core.FmtCountdown: "3:01" or "37:15" (m:ss) under an hour, "1:05:12" from an hour.
@@ -888,15 +970,40 @@ func (a *Agent) OnButton(name string, i int, text string) {
 			a.openApp(a.url(""))
 		}
 		a.P.Hide("block")
-	case "away":
+	case WinAway:
 		sn := e.Snap(a.P.Mono())
-		// Closing the window answers "No"; a window that timed out answers nothing.
-		if sn.Prompt != nil && (i >= 0 || i == ButtonClosed) {
-			if err := e.AnswerAway(sn.Prompt.ID, i == 0); err != nil {
+		a.P.Hide(WinAway)
+		if sn.Prompt == nil {
+			return
+		}
+		var err error
+		switch {
+		case i == 0 && sn.Prompt.Subject != "": // Yes: the subject studied last, in one click
+			err = e.AnswerAwaySubject(sn.Prompt.ID, true, sn.Prompt.Subject)
+		case i == 0 || i == 2: // Yes without an obvious subject, or Another subject…: the subject step
+			a.awayPick = sn.Prompt.ID
+		case i == 1 || i == ButtonClosed: // No; closing the window answers "No" too
+			err = e.AnswerAway(sn.Prompt.ID, false)
+		} // a window that timed out answers nothing
+		if err != nil {
+			a.P.Notify("Study Guard", err.Error(), false)
+		}
+	case WinAwaySubject:
+		sn := e.Snap(a.P.Mono())
+		a.P.Hide(WinAwaySubject)
+		if sn.Prompt == nil || sn.Prompt.ID != a.awayPick {
+			a.awayPick = 0
+			return
+		}
+		switch {
+		case i >= 1 && i-1 < len(a.awaySubs): // a subject: Yes, under it
+			if err := e.AnswerAwaySubject(sn.Prompt.ID, true, a.awaySubs[i-1]); err != nil {
 				a.P.Notify("Study Guard", err.Error(), false)
 			}
-		}
-		a.P.Hide("away")
+			a.awayPick = 0
+		case i == 0 || i == ButtonClosed: // Back (or closed): the question again
+			a.awayPick = 0
+		} // timed out: the question has gone too
 	case WinOffline, WinOfflinePaused, WinOfflineCheck:
 		sn := e.Snap(a.P.Mono())
 		if sn.Offline == nil {

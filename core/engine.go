@@ -81,8 +81,11 @@ type AwayPrompt struct {
 	ID    int64     `json:"id"`
 	Ms    int64     `json:"ms"`
 	Until time.Time `json:"until"`
-	day   string
-	from  time.Time
+	// Subject: the subject studied right before the time away, today ("" when there was none, or only
+	// General). The screens offer it as the obvious answer to "Yes, I was studying".
+	Subject string `json:"subject,omitempty"`
+	day     string
+	from    time.Time
 }
 
 // Action is what the agent should do after a tick.
@@ -572,7 +575,8 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 		dur := now.Sub(e.awayStart)
 		if s.OfflineEnabled && dur >= awayPromptMin && dur <= awayPromptMax && e.awayMs > 0 {
 			e.promptSeq++
-			e.prompt = &AwayPrompt{ID: e.promptSeq, Ms: e.awayMs, Until: now.Add(AwayPromptWindow), day: d.Day, from: e.awayStart}
+			e.prompt = &AwayPrompt{ID: e.promptSeq, Ms: e.awayMs, Until: now.Add(AwayPromptWindow), Subject: e.subjectBefore(e.awayStart),
+				day: d.Day, from: e.awayStart}
 			a.Prompt = e.prompt
 		}
 		e.awayMs = 0
@@ -660,6 +664,22 @@ func (e *Engine) step(o Obs, now time.Time, delta time.Duration) Action {
 
 	a.Notes = append(a.Notes, e.notices(now, o, fgIsChrome)...)
 	return a
+}
+
+// subjectBefore: the subject of the last study before t today, from the recent records ("" when there
+// was none, it was self-reported, or it was only General).
+func (e *Engine) subjectBefore(t time.Time) string {
+	for i := len(e.Recent) - 1; i >= 0; i-- {
+		r := e.Recent[i]
+		if r.Bucket != BStudy || r.Start.After(t) || r.Self {
+			continue
+		}
+		if r.Subject == "" || r.Subject == "General" || DayKey(r.Start, e.set().DayStartHour, e.Loc) != e.S.Day.Day {
+			return ""
+		}
+		return r.Subject
+	}
+	return ""
 }
 
 // offlineCheckWaiting: the offline timer's "still studying?" check is due and not answered yet (and the

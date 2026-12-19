@@ -619,9 +619,14 @@ func (u *UI) drawItem(o *overlay, d *drawItemStruct) {
 		dpi = 96
 	}
 	st := BtnState{Hover: o.hot == i, Pressed: d.ItemState&odsSelected != 0, Focus: d.ItemState&odsFocus != 0 && o.kbNav, Disabled: d.ItemState&odsDisabled != 0}
-	look := ButtonLook(o.content().ButtonStyle(i), st, ColSurface)
+	style := o.content().ButtonStyle(i)
+	look := ButtonLook(style, st, ColSurface)
 	ring := Scale(spRing, dpi)
-	cv.PaintButton(look, ColSurface, ring, Scale(spRadiusBtn, dpi), max(1, Scale(1, dpi)))
+	radius := Scale(spRadiusBtn, dpi)
+	if style == StyleChip {
+		radius = (int32(h) - 2*ring) / 2 // a pill
+	}
+	cv.PaintButton(look, ColSurface, ring, radius, max(1, Scale(1, dpi)))
 	call(pGdiFlush)
 	inner := rect{0, 0, int32(w), int32(h)}.inset(ring)
 	if st.Pressed {

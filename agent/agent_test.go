@@ -290,6 +290,22 @@ func TestAwayPromptButton(t *testing.T) {
 	before := a.Engine().Snap(f.mono).Ms[core.BStudy]
 	a.OnButton("away", 0, "")
 	run(a, f, time.Second)
+	// No study before the time away: "Yes" asks for the subject, and a subject's pill answers.
+	ws, ok := f.shown[WinAwaySubject]
+	if !ok {
+		t.Fatal("no subject step after Yes")
+	}
+	pick := -1
+	for i, b := range ws.Buttons {
+		if b == "Quant" {
+			pick = i
+		}
+	}
+	if pick < 1 {
+		t.Fatalf("subject step buttons %q", ws.Buttons)
+	}
+	a.OnButton(WinAwaySubject, pick, "")
+	run(a, f, time.Second)
 	sn := a.Engine().Snap(f.mono)
 	if sn.Ms[core.BStudy]-before < 15*60000 {
 		t.Fatalf("yes didn't turn the away time into study: +%d ms", sn.Ms[core.BStudy]-before)

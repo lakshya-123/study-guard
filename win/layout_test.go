@@ -47,6 +47,15 @@ func sampleWindows() map[string]Content {
 			Stats:   []Stat{{"Away for", "13 min", ""}},
 			Body:    "If you were reading or solving on paper, it can count as study, marked as your own report. Breaks don't use your off-task time.\nAnswer by 9:13 PM.",
 			Buttons: []string{"Yes, I was studying", "No, I was on a break"}, Styles: []string{StylePrimary, StyleSecondary}},
+		"away-named": {State: StateAway, Title: "Were you studying while away?",
+			Stats:   []Stat{{"Away for", "13 min", ""}},
+			Body:    "A yes counts it as Offline study in Reasoning, the subject you studied last. Breaks don't use your off-task time.\nAnswer by 9:13 PM.",
+			Buttons: []string{"Yes, I was studying", "No, I was on a break", "Another subject…"}, Styles: []string{StylePrimary, StyleSecondary, StyleLink}},
+		"away-subject": {State: StateAway, Title: "What did you study?",
+			Stats:   []Stat{{"Away for", "13 min", ""}},
+			Body:    "It counts as Offline study, marked as your own report.\nAnswer by 9:13 PM.",
+			Buttons: []string{"Back", "Quant", "English", "GA", "IT", "Maths", "Newspaper", "Reasoning", "Computer awareness", "General"},
+			Styles:  []string{StyleSecondary, StyleChip, StyleChip, StyleChip, StyleChip, StyleChip, StyleChip, StyleChip, StyleChip, StyleChip}},
 		"uninstall": {State: StateWarn, Title: "Remove Study Guard?",
 			Body: "This stops all tracking and blocking. If this is a weak moment, keep it.\nTo remove it, type this sentence, then press Remove:",
 			Emph: "I am removing Study Guard on purpose", Edit: true,
@@ -112,16 +121,25 @@ func TestLayoutFitsAtEveryDPI(t *testing.T) {
 			}
 			for i, b := range L.Buttons {
 				vis := b.inset(L.Ring)
-				if h := vis.Bottom - vis.Top; h != Scale(spBtnH, dpi) {
+				st := c.ButtonStyle(i)
+				wantH, margin, box := Scale(spBtnH, dpi), Scale(8, dpi), content
+				if InFlow(st) {
+					wantH = Scale(spChipH, dpi) // a pill or text button in the text
+				}
+				if st == StyleLink {
+					// A text button's text lines up with the body, so its hover area starts a ring to the left.
+					margin, box = Scale(spRing, dpi), rect{content.Left - Scale(spRing, dpi), content.Top, content.Right, content.Bottom}
+				}
+				if h := vis.Bottom - vis.Top; h != wantH {
 					t.Errorf("%s: button %d is %d px high", where, i, h)
 				}
-				if !inside(vis, content) {
+				if !inside(vis, box) {
 					t.Errorf("%s: button %d %v outside %v", where, i, vis, content)
 				}
 				if !inside(b, L.Card) {
 					t.Errorf("%s: button %d's focus ring %v leaves the card %v", where, i, b, L.Card)
 				}
-				if w := m.Width(FontButton, c.Buttons[i]); w > vis.Right-vis.Left-2*Scale(8, dpi) {
+				if w := m.Width(FontButton, c.Buttons[i]); w > vis.Right-vis.Left-2*margin {
 					t.Errorf("%s: label %q (%d px) doesn't fit its %d px button", where, c.Buttons[i], w, vis.Right-vis.Left)
 				}
 				for j, b2 := range L.Buttons {

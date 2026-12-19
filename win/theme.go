@@ -96,7 +96,14 @@ const (
 	StyleSecondary = "secondary" // surface-2 fill, 1px border
 	StyleQuiet     = "quiet"     // accent text, no fill (a text button)
 	StyleDanger    = "danger"    // off-task outline: a destructive choice
+	// Buttons that sit in the window's text, not on the footer row: StyleChip is a pill to pick one of a few
+	// answers (a subject), wrapped in rows; StyleLink is a text button on its own line ("Another subject…").
+	StyleChip = "chip"
+	StyleLink = "link"
 )
+
+// InFlow: a button of this style sits with the text above the footer row.
+func InFlow(style string) bool { return style == StyleChip || style == StyleLink }
 
 // Font roles, each a size/weight/line height from the type tokens (in 96-DPI pixels).
 type FontRole int
@@ -213,7 +220,10 @@ const (
 	spChipPadX   = 10 // the sentence chip's padding
 	spChipPadY   = 6
 	spRadiusChip = 6
-	spNoteGap    = 8 // above the note line under the numbers
+	spNoteGap    = 8  // above the note line under the numbers
+	spChipH      = 36 // a pill in the text (StyleChip, StyleLink)
+	spPillPadX   = 16 // text to pill edge
+	spPillGap    = 8  // between pills, across and down
 )
 
 // Lighten moves a colour's HSL lightness by d (0.08 = 8 percentage points; negative darkens). Hover is
@@ -316,7 +326,7 @@ func ButtonLook(style string, st BtnState, bg Color) BtnLook {
 	switch style {
 	case StylePrimary:
 		k = BtnLook{Fill: ColAccent, HasFill: true, Text: ColOnAccent}
-	case StyleQuiet:
+	case StyleQuiet, StyleLink:
 		k = BtnLook{Fill: bg, Text: ColAccent}
 	case StyleDanger:
 		k = BtnLook{Fill: bg, Border: ColOffBar, HasBord: true, Text: ColOffText}

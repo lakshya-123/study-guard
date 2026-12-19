@@ -134,18 +134,30 @@ Test 'R08' 'Away: after time away from the laptop the "Were you studying?" windo
   $s = WaitFor 30 { [E2E]::Jiggle() | Out-Null; $x = Snap; if ($x.prompt) { $x } } 'the away prompt'
   Assert ($s.prompt.ms -ge 5 * 60000) "prompt for $($s.prompt.ms) ms"
   $o = WaitFor 15 { $global:Seen = OverlayLabels; Overlay 'Yes, I was studying' } 'the away window'
-  # The two answers, plus the caption's own Close (x) button since round 3.
+  # The two answers, plus the caption's own Close (x) button since round 3. When the subject studied
+  # right before is known (prompt.subject), the window names it and adds "Another subject…" (round 5).
   $ans = @($o.Labels -split ' / ' | Where-Object { $_ -ne 'Close' } | Sort-Object)
-  Assert (($ans -join ' / ') -eq 'No, I was on a break / Yes, I was studying') "buttons [$($o.Labels)]"
+  $wantAns = 'No, I was on a break / Yes, I was studying'
+  if ($s.prompt.subject) { $wantAns = 'Another subject… / No, I was on a break / Yes, I was studying' }
+  Assert (($ans -join ' / ') -eq $wantAns) "buttons [$($o.Labels)] (prompt subject '$($s.prompt.subject)')"
   $b = Snap
   PressButton 'Yes, I was studying' '^Yes' | Out-Null
+  $sub = $s.prompt.subject
+  if (-not $sub) {
+    # No obvious subject: "Yes" opens the subject step ("What did you study?"), one pill per subject.
+    $p = WaitFor 15 { $global:Seen = OverlayLabels; Overlay '(^| / )Back( / |$)' } 'the subject step'
+    Assert ($p.Labels -match '(^| / )General( / |$)') "subject step [$($p.Labels)]"
+    $sub = 'General'
+    PressButton '(^| / )Back( / |$)' '^General$' | Out-Null
+  }
   $c = WaitFor 15 { $x = Snap; if (-not $x.prompt) { $x } } 'the prompt to be answered'
-  WaitFor 10 { -not (Overlay 'Yes, I was studying') } 'the away window to close' | Out-Null
+  WaitFor 10 { -not (Overlay 'Yes, I was studying') -and -not (Overlay '(^| / )Back( / |$)') } 'the away windows to close' | Out-Null
+  Assert (@($c.subjects | Where-Object { $_.label -eq $sub }).Count -eq 1) "no study under '$sub': $(J $c.subjects)"
   $gain = (Ms $c 'study') - (Ms $b 'study')
   Assert ($gain -ge $s.prompt.ms - 5000) "study grew by $gain ms, prompt was $($s.prompt.ms) ms"
   Assert ((Ms $c 'away') -le (Ms $b 'away') - $s.prompt.ms + 5000) "away $((Ms $b 'away')) -> $((Ms $c 'away'))"
   Assert ([math]::Abs([long]$c.offUsedMs - [long]$b.offUsedMs) -lt 5000) "off-task changed $($b.offUsedMs) -> $($c.offUsedMs)"
-  "away $([int]($s.prompt.ms/1000)) s; Yes moved it to study (+$([int]($gain/1000)) s); off-task unchanged"
+  "away $([int]($s.prompt.ms/1000)) s; Yes moved it to study under $sub (+$([int]($gain/1000)) s); off-task unchanged"
 }
 
 Test 'R09' 'While another account holds Study Guard it pauses here and says so; it takes over when that ends' {

@@ -150,9 +150,11 @@ func (c Content) ButtonStyle(i int) string {
 // order), then secondary ones, then the primary button last, on the right where the eye ends. Tab goes in
 // the same order.
 func ButtonOrder(c Content) []int {
-	var left, mid, right []int
+	var flow, left, mid, right []int
 	for i := range c.Buttons {
 		switch c.ButtonStyle(i) {
+		case StyleChip, StyleLink: // in the text, above the footer: first in Tab order, in their own order
+			flow = append(flow, i)
 		case StyleQuiet, StyleDanger:
 			left = append(left, i)
 		case StylePrimary:
@@ -161,7 +163,7 @@ func ButtonOrder(c Content) []int {
 			mid = append(mid, i)
 		}
 	}
-	return append(append(left, mid...), right...)
+	return append(append(append(flow, left...), mid...), right...)
 }
 
 // WrapText breaks text into lines no wider than w. "\n" starts a new line. A word wider than a line is
@@ -466,30 +468,68 @@ func Lay(c Content, m Measurer, dpi int, screen rect) Layout {
 		y += px(spEditH)
 	}
 
+	L.Order = ButtonOrder(c)
+	L.Buttons = make([]rect, len(c.Buttons))
+	// Pills and text buttons in the text: rows of pills wrapped to the card's width, a text button on a line
+	// of its own, all left-aligned under the body.
+	var footer []int
+	ph, pg, ring := px(spChipH), px(spPillGap), px(spRing)
+	fx, fy := x0, y+px(spGap)
+	inRow, anyFlow := false, false
+	for _, i := range L.Order {
+		st := c.ButtonStyle(i)
+		if !InFlow(st) {
+			footer = append(footer, i)
+			continue
+		}
+		anyFlow = true
+		tw := m.Width(FontButton, c.Buttons[i])
+		if st == StyleLink {
+			// A text button on its own line; its text lines up with the body's left edge.
+			if inRow {
+				fx, fy = x0, fy+ph+pg
+			}
+			w := min(cw, tw+2*ring)
+			L.Buttons[i] = rect{x0 - ring, fy, x0 - ring + w, fy + ph}.inset(-L.Ring)
+			fx, fy, inRow = x0, fy+ph+pg, false
+			continue
+		}
+		w := min(cw, tw+2*px(spPillPadX))
+		if inRow && fx+w > x0+cw {
+			fx, fy = x0, fy+ph+pg
+		}
+		L.Buttons[i] = rect{fx, fy, fx + w, fy + ph}.inset(-L.Ring)
+		fx, inRow = fx+w+pg, true
+	}
+	if anyFlow {
+		y = fy - pg
+		if inRow {
+			y = fy + ph
+		}
+	}
+
 	// Buttons: a footer row, widths fitted to their labels.
-	if n := len(c.Buttons); n > 0 {
+	if n := len(footer); n > 0 {
 		y += px(spAboveBtns)
 		gap, bh := px(spBtnGap), px(spBtnH)
-		ws := make([]int32, n)
+		ws := make([]int32, len(c.Buttons))
 		var total int32
-		for i, lb := range c.Buttons {
-			ws[i] = max(px(spBtnMinW), m.Width(FontButton, lb)+2*px(spBtnPadX))
+		for _, i := range footer {
+			ws[i] = max(px(spBtnMinW), m.Width(FontButton, c.Buttons[i])+2*px(spBtnPadX))
 			total += ws[i]
 		}
 		total += gap * int32(n-1)
 		if total > cw {
 			each := (cw - gap*int32(n-1)) / int32(n)
-			for i := range ws {
+			for _, i := range footer {
 				ws[i] = each
 			}
 		}
-		L.Order = ButtonOrder(c)
-		L.Buttons = make([]rect, n)
 		// The left group from the left edge, the rest from the right edge.
 		lx := x0
 		k := 0
-		for ; k < len(L.Order); k++ {
-			i := L.Order[k]
+		for ; k < len(footer); k++ {
+			i := footer[k]
 			if s := c.ButtonStyle(i); s != StyleQuiet && s != StyleDanger {
 				break
 			}
@@ -497,19 +537,19 @@ func Lay(c Content, m Measurer, dpi int, screen rect) Layout {
 			lx += ws[i] + gap
 		}
 		rx := x0 + cw
-		for j := len(L.Order) - 1; j >= k; j-- {
-			i := L.Order[j]
+		for j := len(footer) - 1; j >= k; j-- {
+			i := footer[j]
 			L.Buttons[i] = rect{rx - ws[i], y, rx, y + bh}
 			rx -= ws[i] + gap
 		}
 		if rx+gap < lx { // the two groups would meet: one even row instead
 			bx := x0
-			for _, i := range L.Order {
+			for _, i := range footer {
 				L.Buttons[i] = rect{bx, y, bx + ws[i], y + bh}
 				bx += ws[i] + gap
 			}
 		}
-		for i := range L.Buttons {
+		for _, i := range footer {
 			L.Buttons[i] = L.Buttons[i].inset(-L.Ring)
 		}
 		y += bh

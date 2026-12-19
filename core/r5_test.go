@@ -112,3 +112,42 @@ func TestR5PdfReaders(t *testing.T) {
 		t.Errorf("any PDF on: %+v", v)
 	}
 }
+
+// B13: the away question carries the subject studied right before the time away, so a native "Yes" can
+// record it in one click; none after General-only or non-study time.
+func TestR5AwayPromptSubject(t *testing.T) {
+	for _, c := range []struct {
+		title, want string
+		app         bool
+	}{
+		{"Profit and loss: quant practice set", "Quant", false},
+		{"Untitled notes", "", false}, // General
+		{"", "", true},                // an essential program only
+	} {
+		s := newSim(t, day2, true)
+		if c.app {
+			s.app("explorer.exe", "Downloads")
+		} else {
+			s.chrome("https://claude.ai/artifact/abc", c.title)
+		}
+		s.run(10 * time.Minute)
+		s.active = false
+		s.run(13 * time.Minute)
+		s.active = true
+		a := s.tick(time.Second)
+		if a.Prompt == nil {
+			t.Fatalf("%q: no prompt", c.title)
+		}
+		if a.Prompt.Subject != c.want {
+			t.Errorf("%q: prompt subject %q, want %q", c.title, a.Prompt.Subject, c.want)
+		}
+		if c.want != "" {
+			if err := s.e.AnswerAwaySubject(a.Prompt.ID, true, a.Prompt.Subject); err != nil {
+				t.Fatal(err)
+			}
+			if s.e.S.Day.SubjectMs[c.want] < 22*60000 {
+				t.Errorf("%q: %s has %d ms after the yes", c.title, c.want, s.e.S.Day.SubjectMs[c.want])
+			}
+		}
+	}
+}
