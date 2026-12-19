@@ -341,6 +341,13 @@ function stateOf(s) {
         <div class="subj inline-subj" role="radiogroup" aria-label="Subject">${subs.map((x, i) => `<label><input type="radio" name="awaySub" value="${esc(x)}" data-key="awaySub${i}" ${x === pick ? "checked" : ""}><span>${icon("tick", "")}${esc(x)}</span></label>`).join("")}</div>`,
         acts: [{ act: "awayBack", label: "Back" }, { act: "awayYesGo", label: `Count as ${SELF}`, primary: true }] };
     }
+    // The subject studied right before the time away: as in the native window, "Yes" records it in one click
+    // and says so; "Another subject…" opens the chips for the odd time it was something else.
+    const sub = String(s.prompt.subject || "").trim();
+    if (sub) {
+      return { tone: "warn", icon: "info", html: `<b>Were you studying while away?</b> <span class="sub">You were away for ${esc(fmtMs(s.prompt.ms))}. A yes counts it as ${SELF} in ${esc(sub)}, the subject you studied last. Breaks don't use off-task time.${by}</span>`,
+        acts: [{ act: "awayYes", label: "Another subject\u2026", style: "tertiary" }, { act: "awayNo", label: "No, I was on a break" }, { act: "awayYesSub", label: "Yes, I was studying", primary: true }] };
+    }
     return { tone: "warn", icon: "info", html: `<b>Were you studying while away?</b> <span class="sub">You were away for ${esc(fmtMs(s.prompt.ms))}.${by} Books and paper count as ${SELF}; breaks don't use off-task time.</span>`,
       acts: [{ act: "awayNo", label: "No, I was on a break" }, { act: "awayYes", label: "Yes, I was studying", primary: true }] };
   }
@@ -566,7 +573,7 @@ function heroHtml(s) {
 
 function stripHtml(st) {
   if (!st) return "";
-  const acts = (st.acts || []).map((a, i) => `<button class="${a.primary ? "primary" : ""}" data-act="${a.act}" data-key="st-${a.act}-${i}">${esc(a.label)}</button>`).join("");
+  const acts = (st.acts || []).map((a, i) => `<button class="${a.primary ? "primary" : a.style || ""}" data-act="${a.act}" data-key="st-${a.act}-${i}">${esc(a.label)}</button>`).join("");
   return `<div class="strip ${st.tone}" role="status">${icon(st.icon)}<div class="txt">${st.html}</div>${acts ? `<div class="row">${acts}</div>` : ""}</div>`;
 }
 
@@ -611,14 +618,17 @@ function nowHtml(s) {
   if (cur.bucket === "away") { dot = "away"; line = "Away from the laptop"; }
   else if (cur.bucket && nowv.label) {
     const sub = nowv.subject && cur.bucket === "study" ? ` · ${esc(nowv.subject)}` : "";
-    // A practice day is calm: what would have counted is amber, never red.
-    dot = s.watchOnly && cur.bucket === "offtask" ? "warn" : cur.bucket;
+    // Nothing can be blocked (a practice day, or remind mode): off-task is amber, never red.
+    dot = calmOf(s) && cur.bucket === "offtask" ? "warn" : cur.bucket;
     const what = s.watchOnly && cur.bucket === "offtask" ? "Off-task, would count" : bucketName(cur.bucket);
     line = `Now: <b>${esc(showName(nowv.label, dispOf(nowv)))}</b> · ${esc(what)}${sub}`;
   } else line = `<span class="muted">Nothing in front yet</span>`;
   return nowCard("", dot, line, "", "", row);
 }
 
+// calmOf: nothing can be blocked right now: a practice day, or "only remind me" with no focus block or night
+// lock on. Off-task is then amber everywhere (timeline and legend too), never red.
+const calmOf = (s) => !!s && (!!s.watchOnly || (s.mode === "remind" && !s.blocking));
 // timelineHtml: the day as one bar, with 2-hour ticks, a "now" caret (today) and every colour in the legend.
 function timelineHtml(segs, opt) {
   opt = opt || {};
@@ -803,8 +813,9 @@ function todayHtml(s) {
     <section class="card" aria-labelledby="wtT"><div class="sec-head"><h2 class="sec-title" id="wtT">Where time went</h2>
       <div class="seg" role="group" aria-label="Show"><button aria-pressed="${tab === "study"}" data-act="where" data-tab="study" data-key="whereS">Study</button><button aria-pressed="${tab === "off"}" data-act="where" data-tab="off" data-key="whereO">Off-task</button></div></div>
       ${tab === "off" ? listHtml(s.offTop, "off", "offtask", mins) : listHtml(s.studyTop, "study", "", mins)}</section></div>`);
-  // A practice day is calm: "calm" turns every off-task red (bar, dots, pills, lists) into amber.
-  return `<div class="stack${s.watchOnly ? " calm" : ""}">${parts.filter(Boolean).join("")}</div>`;
+  // Nothing can be blocked (a practice day, or remind mode): "calm" turns every off-task red (timeline,
+  // legend, dots, pills, lists) into amber.
+  return `<div class="stack${calmOf(s) ? " calm" : ""}">${parts.filter(Boolean).join("")}</div>`;
 }
 
 // todayKey: things that must show at once even while focus is in the page (the away prompt, a block, ...).
@@ -911,10 +922,12 @@ const ACTIONS = {
   enforceNow: async () => { if (await ask("Start blocking now?", "The practice day ends now and the off-task limit starts to apply. This can't be undone today.", "Start blocking", true)) await act("/api/enforce-now", {}, "Blocking is on."); },
   // "Yes" opens the subject chips in the question itself; "Count as Offline study" sends the answer.
   awayYes: () => { awayPick = snap.prompt.id; awaySubject = awaySubject || (snap.prompt && subjectList().includes(snap.prompt.subject) ? snap.prompt.subject : "") || defaultSubject(); restoreKey = "awaySub" + Math.max(0, subjectList().indexOf(awaySubject)); renderToday(true); },
-  awayBack: () => { awayPick = 0; restoreKey = "st-awayYes-1"; renderToday(true); },
-  awayYesGo: async () => {
+  awayBack: () => { awayPick = 0; restoreKey = snap.prompt && snap.prompt.subject ? "st-awayYes-0" : "st-awayYes-1"; renderToday(true); },
+  // "Yes" when the subject is known: recorded under it at once, as the native window does.
+  awayYesSub: () => ACTIONS.awayYesGo(String(snap.prompt.subject || "").trim()),
+  awayYesGo: async (known) => {
     const c = document.querySelector('input[name="awaySub"]:checked');
-    const subject = (c && c.value) || awaySubject || "General";
+    const subject = (typeof known === "string" && known) || (c && c.value) || awaySubject || "General";
     // An engine that doesn't take a subject yet ignores it; the answer still counts.
     await act("/api/away", { id: snap.prompt.id, yes: true, subject }, `Counted as ${SELF} (${subject}).`);
     try { localStorage.setItem("sg.subject", subject); } catch (e) { /* private window */ }
@@ -1103,7 +1116,9 @@ function weekHtml(days, s, prevDays) {
   }).join("");
   const labels = st.rows.map((r) => {
     const dd = dayDate(r.d.day);
-    const off = r.has ? `<span class="${r.under || r.today ? "" : "over"}">${esc(fmtMin(r.off))} off-task</span>` : "&nbsp;";
+    // A practice day blocks nothing: its off-task time "would have counted", as in the table below.
+    const practice = (r.today && s.watchOnly) || r.d.watchOnly === true;
+    const off = !r.has ? "&nbsp;" : practice ? `<span>${esc(fmtMin(r.off))} would have counted</span>` : `<span class="${r.under || r.today ? "" : "over"}">${esc(fmtMin(r.off))} off-task</span>`;
     return `<div class="${r.today ? "today" : ""}"><b>${r.today ? "Today" : dd ? WD[dd.getDay()] : ""}</b>${dd ? dd.getDate() + " " + MO[dd.getMonth()] : ""}<br>${off}</div>`;
   }).join("");
   const dd = () => `of ${st.daysDone} full ${st.daysDone === 1 ? "day" : "days"}`;
@@ -1135,7 +1150,7 @@ function weekHtml(days, s, prevDays) {
     const self = r.d.selfMs > 0 ? `<span class="why">${esc(fmtMs(r.d.selfMs))} offline</span>` : "";
     // A practice day blocks nothing: its off-task time "would have counted", never "0 / 30 min".
     // Today over the limit in remind mode is amber: nothing is blocked.
-    const offCell = r.today && s.watchOnly
+    const offCell = (r.today && s.watchOnly) || r.d.watchOnly === true
       ? `<td class="r num">${esc(fmtMin(r.off))} <span class="muted">would have counted</span></td>`
       : r.today && !r.under && remind
         ? `<td class="r num over remind" title="Over the limit. Nothing is blocked: reminders only.">${esc(r.off)} / ${esc(r.limit)} min</td>`
@@ -1383,7 +1398,7 @@ function recordHtml(d, rv, day, msg) {
   // The day picker in the app's own words: "‹ Thu 17 Dec ›". The date field under the label only opens
   // the browser's calendar; it never shows its own "12/17/2026".
   const later = today ? `<button class="small nav-arrow" disabled aria-label="The day after (today is the latest)">›</button>` : `<a class="btn small nav-arrow" href="#check/${esc(next >= s.day ? "" : next)}" aria-label="The day after">›</a>`;
-  return `<div class="stack${today && s.watchOnly ? " calm" : ""}">
+  return `<div class="stack${today && calmOf(s) ? " calm" : ""}">
     <div class="page-head"><h1 class="page-title">Record</h1>
       <div class="daynav"><a class="btn small nav-arrow" href="#check/${esc(addDays(day, -1))}" aria-label="The day before">‹</a><span class="daypick"><button class="small" id="dayBtn" aria-label="${esc("Pick a day. Showing " + fmtDay(day))}">${esc(fmtDay(day))}</button><input type="date" id="chkDay" tabindex="-1" aria-hidden="true" value="${esc(day)}" max="${esc(s.day || "")}"></span>${later}</div></div>
     <section class="card"><div class="sec-head"><div class="summary"><span>Studied <b>${esc(fmtMin(study))}</b>${goal ? ` of ${esc(fmtGoal(goal))}` : ""}</span><span>Off-task <b class="${off > limit ? (remindOver ? "over remind" : "over") : ""}">${esc(fmtMin(off))}</b> of ${esc(String(limit))} min${remindOver ? `, nothing is blocked` : ""}</span>${goalTxt}</div>${chip}</div>
@@ -2126,7 +2141,7 @@ if (typeof module === "object" && module.exports) {
   // node (server/testdata/ui_check.cjs): the pure parts.
   module.exports = {
     todayHtml, todayKey, weekHtml, weekStats, trendText, recordHtml, rulesHtml, ruleListHtml, subgroupOf, helpHtml, stateOf, nextStep, backLink, paceInfo, nums, siteGroups, siteTable, markCtl, canStudy,
-    noStudyMark, legendMins, ourOwn, looser, capText, ruleName, parentOf, nestOf, pendingChips, offParts, usedLine, splitLine, usedMeta, chromeOnly, subjectList, showName, timeOptions, legendHtml, timelineHtml, heroHtml, nowHtml, streak,
+    noStudyMark, legendMins, ourOwn, calmOf, looser, capText, ruleName, parentOf, nestOf, pendingChips, offParts, usedLine, splitLine, usedMeta, chromeOnly, subjectList, showName, timeOptions, legendHtml, timelineHtml, heroHtml, nowHtml, streak,
     esc, joinClock, APP_NAMES, appName, fmtMin, fmtMs, fmtSmall, fmtGoal, fmtHour, fmtClock, fmtClockMin, fmtCountdown, fmtDay, fmtStamp, goDur, eventText, cleanLabel, cmpOf, isSiteName, hostOnly,
     setSnap: (s) => { snap = s; snapAt = Date.now(); }, setReview: (r) => { review = r; }, setWeek: (d) => { week = d && { day: snap && snap.day, at: Date.now(), days: d }; },
     setBlockInfo: (b) => { blockInfo = b; }, setupChecksHtml, setInfo: (i) => { info = i; }, placeholderHtml, setConn: (c, n) => { conn = c; fails = n || 0; }, setAwayPick: (id, sub) => { awayPick = id; awaySubject = sub || ""; },

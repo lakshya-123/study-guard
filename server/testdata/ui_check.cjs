@@ -377,6 +377,12 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   check("away: Yes opens subject chips", /name="awaySub" value="Quant"/.test(p) && /name="awaySub" value="Reasoning"[^>]*checked/.test(p) && /name="awaySub" value="General"/.test(p), p.slice(0, 900));
   check("away: picker confirms as offline study", /class="primary" data-act="awayYesGo"[^>]*>Count as Offline study</.test(p) && p.includes('data-act="awayBack"'));
   check("away: picker keeps the answer-by", text(p).includes("Answer by"));
+  // Round 6: the subject studied last is named on "Yes", as in the native window; "Another subject…" opens the chips.
+  ui.setAwayPick(0);
+  const sq = Object.assign({}, s, { prompt: Object.assign({}, s.prompt, { subject: "Quant" }) });
+  const q = ui.todayHtml(sq);
+  check("away: Yes names the subject", text(q).includes("A yes counts it as Offline study in Quant, the subject you studied last.") && text(q).includes("Answer by"), text(q).slice(0, 400));
+  check("away: one-click Yes and Another subject", /class="primary" data-act="awayYesSub"[^>]*>Yes, I was studying</.test(q) && /class="tertiary" data-act="awayYes"[^>]*>Another subject\u2026</.test(q), q.slice(0, 1200));
   clean("away picker", p);
   ui.setAwayPick(0);
   eq("subject list ends with General once", ui.subjectList().join(","), "Quant,Reasoning,General");
@@ -690,17 +696,21 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
 }
 {
   // Over the limit in remind mode: amber everywhere on the web, with "nothing is blocked".
+  const r0 = (x) => ui.recordHtml({ day: x.day, ms: { offtask: 40 * 60000 }, segments: [] }, [], x.day, "");
   const s = Object.assign(base(), { mode: "remind", offUsedMin: 40, offLeftMin: 0 });
   ui.setSnap(s);
   const h = ui.todayHtml(s);
   check("remind over: hero amber, never red", h.includes('class="stat warn">10 min') && h.includes('class="meter warn"') && !/stat bad|meter bad|strip bad/.test(h));
   check("remind over: nothing is blocked", text(h).includes("Nothing is blocked"));
   const r = ui.recordHtml({ day: s.day, ms: { offtask: 40 * 60000 }, segments: [] }, [], s.day, "");
+  check("remind: off-task amber in the timeline and legend (calm)", h.startsWith('<div class="stack calm">') && r0(s).startsWith('<div class="stack calm">'));
+  check("remind: a focus block blocks, so not calm", !ui.calmOf(Object.assign({}, s, { blocking: true, blockReason: "focus" })) && ui.calmOf({ watchOnly: true }) && !ui.calmOf({ mode: "block" }));
   check("remind over: Record amber with nothing is blocked", r.includes('class="over remind"') && text(r).includes("nothing is blocked"), r.slice(0, 900));
   const w = ui.weekHtml([{ day: s.day, saved: false, studyMin: 300, offUsedMin: 40, goalMin: 720, limitMin: 30, ms: {} }], s);
   check("remind over: Week today amber", /class="r num over remind"[^>]*>40 \/ 30 min/.test(w), w.match(/r num over[^<]*/));
   const sb = Object.assign(base(), { mode: "block", offUsedMin: 40, offLeftMin: 0 });
   ui.setSnap(sb);
+  check("block mode: off-task stays red (not calm)", !ui.todayHtml(sb).startsWith('<div class="stack calm">'));
   check("block mode over: Record stays red", /class="over">40 min/.test(ui.recordHtml({ day: sb.day, ms: { offtask: 40 * 60000 }, segments: [] }, [], sb.day, "")));
 }
 {
@@ -710,6 +720,8 @@ check("away: the Now card stays", html.away.includes('aria-label="Right now"') &
   const days = ["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14"].map((day) => ({ day, saved: false, ms: {} })).concat([{ day: "2026-12-15", saved: false, ms: {}, goalMin: 720, limitMin: 30 }]);
   const w = ui.weekHtml(days, s);
   check("week practice: would have counted", text(w).includes("0 min would have counted") && !w.includes("0 / 30 min"), text(w).slice(-600));
+  const lbl = w.slice(w.indexOf('class="days"'), w.indexOf('class="chart-foot'));
+  check("week practice: the label under today's bar says would have counted", text(lbl).includes("Today 15 Dec 0 min would have counted") && !text(lbl).includes("off-task"), text(lbl));
   check("week: no-record days in one row", (text(w).match(/No record/g) || []).length === 1 && text(w).includes("Wed 9 Dec to Mon 14 Dec"), text(w).slice(-600));
 }
 {
